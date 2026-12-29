@@ -96,7 +96,7 @@
 
 (def ^:private me "/gmail/v1/users/me/")
 
-(defn- gmail-message [fetch folder cached {:keys [id]}]
+(defn- gmail-message [fetch {:keys [folder account]} cached {:keys [id]}]
   (check (and (fmt/text? id 160) (re-matches #"[A-Za-z0-9_-]+" id)))
   (let [previous (get cached id)
         path (str me "messages/" id)
@@ -105,7 +105,9 @@
         (json/read-value reply json/keyword-keys-object-mapper)]
     (check (and (= id (:id m)) (vector? labelIds)))
     ;; The list can race a move. A cached body never confers membership.
-    (when (some #{folder} labelIds)
+    (when (if account
+            (not-any? #{"DRAFT" "SPAM" "TRASH"} labelIds)
+            (some #{folder} labelIds))
       (check (and (fmt/text? threadId 160) (seq threadId)))
       (if previous
         (do (check (= threadId (:thread previous))) previous)
@@ -117,26 +119,29 @@
     (let [rows (:messages (fmt/read-copy (assoc source :file file)))]
       (into {} (map (fn [m] [(:id m) (-> m (assoc :partial (:partial? m)) (dissoc :partial?))])) rows))))
 
+(defn- gmail-copy [fetch {:keys [address folder account] :as source} file]
+  (fmt/selection! source)
+  (check (= address (:emailAddress (google/request fetch (str me "profile") {}))))
+  (let [cached (previous-messages source file)
+        params (if account {:includeSpamTrash false :q "-in:drafts"} {:labelIds folder})
+        {:keys [messages nextPageToken]} (google/request fetch (str me "messages")
+                                                         (assoc params :maxResults fmt/max-messages))]
+    (check (or (nil? messages)
+               (and (vector? messages) (<= (count messages) fmt/max-messages)
+                    (= (count messages) (count (set (map :id messages)))))))
+    (collect-folder
+     (assoc source :partial (some? nextPageToken) :observed (System/currentTimeMillis))
+     messages
+     (fn [row]
+       (try (gmail-message fetch source cached row)
+            (catch clojure.lang.ExceptionInfo e
+              (when-not (= :limit (:reason (ex-data e))) (throw e))))))))
+
 (defn gmail
-  "Reconcile the current label window. Only reuse bytes from the same private
-   selection after confirming its account, message, label and thread again."
+  "Reconcile the current label window. Recheck membership before reusing a body."
   ([fetch address folder] (gmail fetch address folder nil))
   ([fetch address folder file]
-   (check (= address (:emailAddress (google/request fetch (str me "profile") {}))))
-   (let [source {:address address :folder folder :provider "gmail"}
-         cached (previous-messages source file)
-         {:keys [messages nextPageToken]} (google/request fetch (str me "messages")
-                                                         {:labelIds folder :maxResults fmt/max-messages})]
-     (check (or (nil? messages)
-                (and (vector? messages) (<= (count messages) fmt/max-messages)
-                     (= (count messages) (count (set (map :id messages)))))))
-     (collect-folder
-      (assoc source :partial (some? nextPageToken) :observed (System/currentTimeMillis))
-      messages
-      (fn [row]
-        (try (gmail-message fetch folder cached row)
-             (catch clojure.lang.ExceptionInfo e
-               (when-not (= :limit (:reason (ex-data e))) (throw e)))))))))
+   (gmail-copy fetch {:address address :folder folder :provider "gmail"} file)))
 
 (defn mirror [db content-store account folder]
   (let [address (:mail.account/email (d/entity db [:mail.account/id account]))
@@ -191,6 +196,10 @@
               lock (or (.tryLock (.getChannel lock-file)) (check false))]
     (let [snapshot (case provider
                      "gmail" (gmail (google/gmail-reader input) account folder output)
+                     "gmail-account" (do
+                                       (check (= "--all-mail" folder))
+                                       (gmail-copy (google/gmail-reader input)
+                                                   {:address account :account true :provider "gmail"} output))
                      "briefkasten" (briefkasten account folder input))]
       (publish! snapshot output)
       (select-keys (assoc snapshot :count (count (:messages snapshot))) [:count :partial]))))

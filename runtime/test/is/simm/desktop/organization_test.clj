@@ -432,6 +432,41 @@
       (refused :stale (recheck before))
       (is (recheck (audience))))))
 
+(deftest following-membership-still-requires-a-current-reader-and-owner
+  (let [review #(org/room-audience @*conn* (ids :owner) room :members)
+        original (review)
+        read! #(org/recheck-audience! @*conn* (ids %) room original)
+        version #(org/room-version @*conn* (ids :member) room)]
+    (refused :invalid (org/room-audience @*conn* (ids :owner) room :unknown))
+    (refused :private (org/room-audience @*conn* (ids :owner) (home :owner) :members))
+    (refused :denied (org/room-audience @*conn* (ids :member) room :members))
+    (refused :denied (org/recheck-audience! @*conn* (ids :owner) (home :owner) original))
+    (refused :denied (read! :admin2))
+    (refused :denied (read! :suspended))
+    (run! :owner :add-member :room room :person (ids :admin2))
+    (is (read! :admin2))
+    (is (read! :member))
+    (let [before (version)]
+      (run! :owner :remove-member :room room :person (ids :member))
+      (refused :denied (read! :member))
+      (is (read! :admin2))
+      (run! :owner :add-member :room room :person (ids :member))
+      (is (read! :member))
+      (is (not= before (version)) "Earlier individual admissions still expire"))
+    (run! :admin :set-status :person (ids :member) :status :suspended)
+    (refused :denied (read! :member))
+    (run! :admin :set-status :person (ids :member) :status :active)
+    (is (read! :member))
+    (run! :admin :set-status :person (ids :owner) :status :suspended)
+    (refused :denied (read! :member))
+    (run! :admin :set-status :person (ids :owner) :status :active)
+    (refused :stale (read! :member))
+    (let [fresh (review)]
+      (run! :owner :transfer :resource [:room room] :person (ids :member))
+      (refused :denied (org/recheck-audience! @*conn* (ids :member) room fresh))
+      (run! :member :transfer :resource [:room room] :person (ids :owner))
+      (refused :stale (org/recheck-audience! @*conn* (ids :member) room fresh)))))
+
 (deftest selected-conversation-reference
   ;; Simulate the separately confirmed attachment only here. In particular
   ;; there is no command for a client to install this grant.
@@ -442,8 +477,8 @@
                  (let [{:keys [generation connected?]} (org/mail-connection db owner folder)]
                    (when connected?
                      {:owner owner :memory (str folder) :generation generation :thread "group"})))
-        messages [{:id "a" :text "One" :attachments [{:name "private"}]}
-                  {:id "b" :text "Two" :reply-to "hidden"}]
+        messages [{:id "a" :thread "group" :text "One" :attachments [{:name "private"}]}
+                  {:id "b" :thread "group" :text "Two" :reply-to "hidden"}]
         review #(selection/review (source @*conn*) messages %)
         one (review {:message "a"})
         both (review {:whole-thread? true})
@@ -461,6 +496,8 @@
                            (memory/recheck! catalog scope basis)
                            (org/recheck-audience! db reader room audience)
                            (selection/reviewed-messages manifest (source db) current)))]
+    (refused :changed (selection/review (source @*conn*) (assoc-in messages [1 :thread] "other")
+                                        {:whole-thread? true}))
     (is (= [{:text "One"}] (:messages one)))
     (is (= [{:text "One"} {:text "Two"}] (:messages both)))
     (is (empty? (org/memory-rights @*conn* reader folder)))
@@ -469,6 +506,14 @@
     (doseq [changed [(pop messages) (conj messages (first messages)) (assoc-in messages [1 :text] "Edit")]]
       (refused :changed (read-as-member scope thread changed)))
     (refused :changed (selection/reviewed-messages single (assoc (source @*conn*) :thread "other") messages))
+    (doseq [scope [:folder :account]]
+      (let [copy (assoc (source @*conn*) :scope scope :thread nil)
+            rows (mapv #(assoc % :thread (:id %)) messages)
+            review (selection/review copy rows {:scope scope})
+            pinned (selection/manifest review)]
+        (is (= (:messages review) (selection/reviewed-messages pinned copy (conj rows {:id "later"}))))
+        (refused :changed (selection/reviewed-messages pinned copy (assoc-in rows [1 :thread] "a")))
+        (refused :changed (selection/review copy rows {:whole-thread? true}))))
     (refused :denied (read-as-member (update scope :grants dissoc path) single messages))
     (refused :stale (read-as-member (update-in scope [:grants path :revision] inc) single messages))
     (run! :owner :add-member :room room :person (ids :admin2))

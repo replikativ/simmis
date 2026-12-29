@@ -9,9 +9,10 @@ about consent, retention, agents and delivery. The native view grants no new acc
 
 Ada connects personal and work folders under **Settings → Connections**. Each
 appears under **Memory** and opens in its own tab. Only Ada sees these copies.
-In this private reader (R13), Ada can preview one message or the current
-thread and check the readers of a room she owns. The preview ends there.
-Nobody else can open it.
+In this private reader (R13), Ada can preview one message, the current
+thread, a folder or an explicitly offered Gmail account copy. She can inspect
+the current readers of a room she owns and compare the two audience policies.
+Nobody else can open the preview.
 
 In the proposed room workflow, Sales gets a separate, explicitly shared
 selection from the support account. Ada owns that connection and Sales.
@@ -105,8 +106,8 @@ uncertain grouping as such. If grouping changes, keep the old evidence or show
 ## From private preview to a controlled reference
 
 The [selection code](../runtime/resident/is/simm/desktop/conversation_selection.clj)
-takes one authorized thread and an explicit choice. Its host-only manifest
-binds the owner, source Memory, generation, group, ordered item IDs and
+takes one authorized copy and an explicit choice. Its host-only manifest
+binds the owner, source Memory, generation, choice, groups, ordered item IDs and
 the version of the projected fields. The browser receives the text projection
 and current reader names. The desktop discards the selection after each
 preview and uses the private folder revision for cache validation. Only
@@ -114,13 +115,41 @@ the fixture makes a retained manifest.
 
 A [fixture](../runtime/test/is/simm/desktop/organization_test.clj) simulates a
 separate read-only attachment and retains the manifest for another reader.
-A new reply cannot extend the selection. Removing or editing a selected
-message makes that reference unavailable. The private preview follows the
+A new reply cannot extend the selection. Removing, editing or regrouping
+a selected message makes that reference unavailable. The private preview follows the
 stricter folder rule in R13 and asks Ada to reopen a changed copy.
 A real attachment still needs verified source identity, freshness and
 retention rules, plus independent confirmation as described below. Importing
 an independent copy would be a separate decision. File Memories keep their
 existing grants.
+
+### Scope and audience are independent
+
+| Choice | Included now | Excluded |
+|---|---|---|
+| Message | One visible message in the open thread | Other messages, except text quoted in the body |
+| Thread | Current items in this copy of the thread | Other folders and accounts |
+| Folder | All messages in the selected copy of a folder or label | Other folders, even with the same address |
+| Account | A separate, explicitly configured Gmail account copy, including sent and archived mail | Drafts, spam and trash |
+
+All four private previews cover only messages in the bounded local copy.
+No choice includes attachments or automatically adds later messages. Clear
+a search before reviewing a whole copy. Never infer account scope by matching
+addresses or combining folder offers.
+
+* **Fixed readers** is the default for every new room choice. An audience
+  change invalidates a retained review for everyone, even if reversed.
+* **Follow room membership** is an explicit alternative for a team inbox.
+  Current members could read the selected history. Departing and suspended
+  readers lose access. Joining again requires a fresh individual admission.
+  A room transfer or owner suspension invalidates the standing review.
+
+A standing audience only covers who could read the selected history. The
+ability to synchronize future mail, involve an agent or send a reply would
+each need its own authorization. Before enabling a standing grant, show
+which histories a new reader would gain and require independent confirmation
+of that membership change. Ordinary room membership alone must never let
+account automation enlarge the audience.
 
 ## Read and display
 
@@ -129,11 +158,11 @@ existing grants.
    consent before gathering anything for the room. Initially show the exact
    selected message versions and all active readers of the room.
    Warn that a visible email can quote earlier correspondence. Attachments,
-   future mail and future members are excluded. One room per shared selection.
+   future mail and, by default, future members are excluded. One room per shared selection.
    Ada may approve Lina’s next message for the same readers under the same
    policy. Advance the published revision, refresh the existing row and invalidate
    affected reply reviews. Keep the same discussion. Never include an edited
-   version silently. A new scope or audience needs a new selection and grant.
+   version silently. A new scope or audience policy needs a new selection and grant.
 2. Reuse [organization](../runtime/resident/is/simm/desktop/organization.clj)
    for relationships. Require management of the Memory and contribution to the
    room, plus the initial ownership restriction above. At read time require the
@@ -242,20 +271,19 @@ transaction](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authoriz
 through the [trusted interaction in the connector contract](connector-authority.md#first-delivery--an-assistant-calls-simmis).
 Bind the confirmation to the subject, scope, audience, immutable request and
 expiry, consumed once at the responsible writer. Keep these actions off until
-that check exists. Ordinary room membership remains independent. Changing the
-roster invalidates the shared selection for the whole room before the new member
-can read it. The host can capture `organization/room-audience` from the same
-database value used for admission. It binds the room, its owner's tenure, the
-membership counter and every member's account epoch. Show only the active
-readers for review. Keep the basis on the host. Call `organization/recheck-audience!`
-for the reader and exact room before disclosure. Also pin the source
-Memory's own ownership revision and the exact attachment. A transfer
-can leave a third reader's own membership unchanged. Reversing a transfer or
-restoring the same roster never revives an approval. Start a new selection.
+that check exists. Capture `organization/room-audience` from the database
+value used for admission. Pin the room and the owner's tenure. Fixed reviews
+also bind the roster revision and all member epochs. Standing reviews bind the
+owner's epoch. Show only active readers and keep the basis on the host.
+Call `organization/recheck-audience!` for the reader and exact room before
+disclosure. Separately recheck the reader's original membership revision,
+the source Memory's ownership revision and the exact attachment. A transfer
+can leave a third reader's own membership unchanged. Reversing a transfer
+never revives an approval.
 An ordinary local comment remains visible under room history rules, including to later readers. Say so in the
 composer. Use simulated consent with fixtures only.
 
-**Catalog.** A connected folder is a `:conversations` system with an owner,
+**Catalog.** A connected mail copy is a `:conversations` system with an owner,
 consent epoch and generation. The desktop adds connected offers to the owner's
 Memory list. The service checks the offer and generation on each read. A
 capability such as `:files` or `:conversations` selects the right reader.
@@ -448,7 +476,7 @@ is required.
 | 1. Native conversations | Add a room Conversations view grouping the existing room posts by root. Use Chat, thread tabs and their current composer. | Backdate a new reply to an old root with 51 replies. Page across it once. Edits invalidate the cursor. Test deleted and inaccessible roots, Issues and proposals. Opening or refreshing starts no Run. Narrow screens preserve drafts. |
 | 2. Private accounts | Connect each offered folder as a private read-only Memory. Use independent tabs and the existing browser subscription. | Overlapping IDs from two accounts stay distinct. Disconnect one during response encoding. The other remains usable. No room or tool can discover either. |
 | 3a. Publication | Prove bounded publication, deletion and recovery with Briefkasten and host fixtures. Begin with Gmail for Workspace. Run IMAP identity tests independently. | Simulate missing blobs, an index crash, UID reset, label loss and expired cursor. Require a complete authorized snapshot or no result across restart. |
-| 3b. Private preview | Select a single message or the current thread and inspect the active audience. | Test a membership change during response encoding. Exercise a retained selection with a simulated grant only. |
+| 3b. Private preview | Preview a message, thread, folder or account copy with fixed or standing readers. | Test a membership change during response encoding. Exercise a retained selection with a simulated grant only. |
 | 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private human draft, review and simulated outbox. Gate any later agent assistance independently. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |

@@ -12,9 +12,12 @@
 
 (defn text? [s n] (and (string? s) (<= (count s) n)))
 
-(defn selection! [{:keys [address folder provider]}]
-  (check (and (text? address 254) (seq address) (text? folder 255) (seq folder)
-              (#{"gmail" "briefkasten"} provider))))
+(defn selection! [{:keys [address folder provider account] :as source}]
+  ;; A missing label must never turn a folder request into a mailbox request.
+  (check (and (text? address 254) (seq address)
+              (if (contains? source :account)
+                (and (true? account) (= "gmail" provider) (not (contains? source :folder)))
+                (and (#{"gmail" "briefkasten"} provider) (text? folder 255) (seq folder))))))
 
 (defn- attachment [{:keys [name data]}]
   (check (and (text? name 200) (or (nil? data) (string? data))))
@@ -34,7 +37,7 @@
 
 (defn validate [selection {:keys [messages observed] :as snapshot}]
   (selection! selection)
-  (let [fields [:address :folder :provider]]
+  (let [fields [:address :folder :provider :account]]
     (check (and (= (select-keys selection fields) (select-keys snapshot fields))
                 (pos-int? observed) (vector? messages) (<= (count messages) max-messages)
                 (= (count messages) (count (set (map :id messages))))))

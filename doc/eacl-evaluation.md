@@ -22,8 +22,36 @@ garbage collection grace period and the wrapping of transaction exceptions.
 At `f4784c6e`, all 16 Datahike namespaces passed on **each** of 0.8.1759 and 0.8.2078
 with 102 tests and 39,452 assertions per version. The source closure check passed.
 Runs used Clojure 1.12.4 and JDK 27 with the released generated Java classes.
-This addresses the snapshot failure below. JVM compatibility, creating a room with
-its first relationship and Simmis parity still need independent verification.
+This addresses the snapshot failure below.
+
+### Follow-up with the current Simmis dependencies
+
+At the same EACL revision, all 16 Datahike test namespaces also passed with
+[Datahike 0.8.2080](../runtime/deps.edn), Clojure 1.12.5 and JDK 27
+(102 tests, 39,452 assertions). This was an isolated adapter run using the
+generated Java classes. These include class file version 69 (Java 25),
+which still exceeds the Java 22 CI target. EACL remains outside the Simmis
+runtime.
+
+The first relationship probe failed again with reason `:application-datoms`.
+The proposed application data wrote the protected `:eacl/id` attribute.
+A second probe used an inert endpoint reservation and a single publication.
+
+1. Reserve an opaque `:eacl/id` for the future room. A lookup by `:room/id`
+   found nothing. The prospective member had no read access.
+2. On a fresh snapshot, call `e/tx-relationships` with the membership update
+   and application datoms for `:room/id`, `:room/owner` and `:room/parties`
+   using the reserved lookup reference. Submit the resulting transaction to
+   Datahike. Forcing a failing compare-and-set left the room and read right absent.
+3. Submitting the original plan published both. A retained earlier snapshot
+   still denied access. Removing membership in a separate two-path probe
+   revoked only the affected live path.
+
+This is a candidate protocol with a small schema. Before adopting it, verify
+the complete Simmis room creation transaction, recovery and cleanup of unused
+reservations, supported JVMs and parity with `organization/can?`. Even in
+that trial Simmis must independently check fixed versus standing audiences,
+source validity and each reader's original path.
 
 ## Compatibility before the fix
 

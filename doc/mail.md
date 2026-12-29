@@ -1,12 +1,14 @@
 # Private mail Memories
 
-Each Gmail label or local Briefkasten folder you connect appears under **Memory**
+Each Gmail label, Gmail account copy or Briefkasten folder appears under **Memory**
 in the sidebar. Only you can read it. Rooms, agent tools and global search have
 no access. **Inbox** still tracks work in Simmis.
 
 In **Settings → Connections**, check the address and folder, then choose
-**Connect mail** for each copy you want. Choose **Open Memory** or click the
-folder in the sidebar. Shift-click a second folder to open it alongside the first.
+**Connect mail** for each copy you want. **Account copy** can include sent
+and archived correspondence across labels. Check the scope before connecting.
+Choose **Open Memory** or click the copy in the sidebar. Shift-click a
+second copy to open it alongside the first.
 Each tab keeps its own search and open thread. If you used the earlier Mail
 pilot, reconnect the folders you want. Links from an earlier connection expire.
 
@@ -21,18 +23,27 @@ the person has to reconnect each one. Previously downloaded files
 remain on the device. The operator must stop any external export and remove
 the copy separately to end retention on the host.
 
-## Preview a message or thread for a room
+## Preview mail for a room
 
-Open a conversation and choose **Preview this message for a room** under
+From the unfiltered list, choose **Preview folder copy for a room** or
+**Preview account copy for a room**. Clear a search to see this option.
+The preview includes only the current bounded copy. **Partial copy** means
+messages may be missing.
+
+To narrow the selection, open a conversation. Choose **Preview this message for a room** under
 one message. For several messages, **Preview thread for a room** shows
 everything in that conversation in the current copy, even when only one
 message matched your search. Check the quoted text for earlier correspondence.
 Attachments and later replies are excluded.
 
-Choose a room you own to see who could read the selection today. You can
-change rooms or go back to the thread. This preview is private. Nobody
-receives a message or access to the folder. Publishing to a room is still
-in development.
+Choose a room you own to see who could read the selection today. The default
+is a fixed list. A change of membership would require another review. For
+a team inbox, try **Follow room membership**. New members would see the
+selected history and departing members would lose access. Choosing another
+room resets this option. Neither choice includes future messages.
+
+Only you can see the preview. Nothing is shared or saved in the room.
+Publishing to a room is still in development.
 
 ## Prepare one copy
 
@@ -71,6 +82,19 @@ clojure -M:mail -m is.simm.desktop.mail-import gmail \
   ada@example.org INBOX /run/secrets/ada-gmail-token /srv/simmis-mail/ada/inbox.json
 ```
 
+### Gmail account copy
+
+For a separate copy across Gmail labels, explicitly choose the account export
+and give it its own file. This can include sent and archived mail. The exporter
+excludes drafts, spam and trash, checks each message again before reuse and
+keeps the same 50-message and 4 MiB bounds. It cannot backfill an entire
+mailbox. A missing label never requests an account copy.
+
+```sh
+clojure -M:mail -m is.simm.desktop.mail-import gmail-account \
+  ada@example.org --all-mail /run/secrets/ada-gmail-token /srv/simmis-mail/ada/account.json
+```
+
 ### Other IMAP services through Briefkasten
 
 First sync the chosen folder using [Briefkasten](https://github.com/replikativ/briefkasten).
@@ -94,9 +118,9 @@ clojure -M:mail -m is.simm.desktop.mail-import briefkasten \
 
 Have the person open **Settings → Person ID**. Map that Simmis ID to a vector of
 copies, even for one folder. Each entry specifies the provider, mailbox address,
-label ID or folder, and absolute path. Offer each provider, address and folder
-combination once. For installations using the single-copy pilot, wrap the entry
-in square brackets and have the person reconnect.
+scope and absolute path. Supply either `:folder` or, for a Gmail account
+copy, `:account true`. Offer each provider, address and scope combination
+once. Use separate output files for different scopes.
 For a Briefkasten copy use `"briefkasten"` as the provider. Set this on the desktop
 server and restart it. An unset variable disables the mail connector.
 
@@ -104,6 +128,8 @@ server and restart it. An unset variable disables the mail connector.
 export SIMMIS_MAIL_SOURCES='{"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb"
   [{:provider "gmail" :address "ada@example.org" :folder "INBOX"
     :file "/srv/simmis-mail/ada/inbox.json"}
+   {:provider "gmail" :address "ada@example.org" :account true
+    :file "/srv/simmis-mail/ada/account.json"}
    {:provider "briefkasten" :address "sales@example.org" :folder "Orders"
     :file "/srv/simmis-mail/ada/orders.json"}]}'
 ```
@@ -121,7 +147,7 @@ this copy. The operator can still read the files on the host.
 ## What the copy includes
 
 * Up to 50 messages and 4 MiB of JSON. Gmail uses the first page of
-  [messages for the label](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list).
+  [messages for the selected scope](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list).
   Briefkasten uses its date-ordered folder listing and skips deleted messages.
   It scans folder membership and keeps only the leading sort keys and requested rows.
 * Gmail groups by thread ID. Briefkasten uses the first message ID in References,
