@@ -242,6 +242,10 @@ file would be exported from, so every part of the tree has a place in the text:
   is read by the rights to the pointer, checked again for every part of a video. Uploading replaces nothing
   that was saved meanwhile. `large_test/a-large-file-is-beside-the-history`,
   `server_test/large-files-and-tickets`, `git_server_test/large-files-with-git-lfs`
+* **C12** A large file is erased for good when the owner of its Memory or room asks and an admin approves. Its bytes
+  are then gone from every version, and the history says that it was erased. Nobody else, no assistant and no
+  single step does it, and the admin sees only what the request says.
+  `erasure_test/a-large-file-is-erased-for-good`
 
 ## Conversation
 

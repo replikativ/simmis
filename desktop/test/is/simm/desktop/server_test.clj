@@ -217,6 +217,11 @@
                 (with-redefs [large/put! (fn [& args] (post "/logout" other {}) (apply stored args))]
                   (is (= :denied (:error (second (send! t video))))))))
               (is (= 404 (first (send! t (byte-array 5))))))
+            (testing "what an admin decides about erasing is answered with a receipt"
+              (let [command (cmd "Gone.webm") [t] (ask token command 9) _ (send! t (byte-array 9 (byte 3)))
+                    asked (post "/command" token (merge scope {:op :ask-erasure :command (str (random-uuid)) :path "Gone.webm" :revision (head)}))
+                    decide #(post "/command" token {:op :decide-erasure :command (str (random-uuid)) :erasure (get-in asked [:receipt :id]) :decision %})]
+                (is (= ["refused" :decided] [(get-in (decide "refused") [:receipt :decision]) (:error (decide "approved"))]))))
             (is (= [{:path "Calls/Team.webm" :size size}] (:files (post "/command" token (merge scope {:op :files :folder "Calls"})))))
             (is (= {:binary true :size size} (select-keys (:document (post "/command" token (assoc watch :op :files))) [:binary :size :state])))
             (let [address (play! token)]

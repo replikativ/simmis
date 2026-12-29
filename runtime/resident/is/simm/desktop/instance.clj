@@ -90,6 +90,7 @@
             (fn [registry]
               (let [host (merge base registry)]
                 (doseq [room (organization/rooms @organization)] (ops/open-room! host (:id room)))
+                (ops/finish-erasures! host)
                 (ops/with-memory-tools host
                   (fn []
                     (reset! runtime host)

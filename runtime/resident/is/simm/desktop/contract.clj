@@ -15,8 +15,9 @@
 (def people-ops #{:add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs :set-room-memory})
 (def organization-ops
   "Changes to who and what exists. They belong to no single room."
-  (into people-ops #{:create-room :create-memory :rename-room :rename-memory :link-memory
+  (into people-ops #{:ask-erasure :decide-erasure :create-room :create-memory :rename-room :rename-memory :link-memory
                      :add-member :remove-member :transfer :set-room-limit :set-programs :set-network :create-token :revoke-token}))
+(def by-hand-ops "What a person does in the browser, and no program in their name." #{:decide-erasure})
 (def proposal-ops "Proposals are branches of a Memory, made here or pushed." #{:read-proposal :save-draft :edit-proposal :decide-proposal})
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
@@ -163,6 +164,12 @@
                       :of {:type "string" :enum ["code" "programs"]}} [:command]]
    :allow-programs ["Let owners choose programs, Python or Node, that agents may run in their rooms, or stop that everywhere. With any_site owners may let them reach every public site; without the argument that stays as it is. Allow programs only if you trust everyone here." :manage-people
                     {:command id-field :enabled {:type "boolean"} :any_site {:type "boolean"}} [:command :enabled]]
+   :ask-erasure ["Ask an admin to erase a large file of a Memory for good, in all versions and wherever the Memory has the same content. For who owns the Memory or its room. The admin sees who asks, the name and size of the file and the name of the Memory." :signed-in
+                 (assoc file-fields :command id-field :room id-field :path text-field :revision text-field)
+                 [:command :memory :generation :path :revision]]
+   :decide-erasure ["Decide a request to erase a large file for good. An admin says approved, which cannot be undone, or refused. Who may ask can say withdrawn." :signed-in
+                    {:command id-field :erasure id-field :decision {:type "string" :enum ["approved" "refused" "withdrawn"]}}
+                    [:command :erasure :decision]]
    :git-status ["Read Git import availability or a Git review for a managed Memory. Optional path selects a file comparison." :admin
                 (assoc file-fields :path text-field) [:memory :generation]]
    :git-sync ["Preview a configured pull or push. For an empty Memory without a remote, mode github previews an https://github.com/owner/repo URL in repository and an optional branch. Public by default. To use a personal connection supply its credential (id) and credential-version (revision) from git-status, never a token. Set keep to true for later reviewed pulls. Read git-status for progress or pass its connection to disconnect. Apply or discard only the reviewed token. Push exports reachable history." :admin

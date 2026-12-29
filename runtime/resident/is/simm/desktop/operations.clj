@@ -387,12 +387,20 @@
   (cond-> (update row :room str)
     (organization/can? db person :read [:room room]) (assoc :title (organization/title db room))))
 
+(defn- asked-to-erase
+  "A request as `person` sees it. Whoever only decides learns what the request says, and
+   nothing by which to tell the file or its Memory from others."
+  [db person {:keys [memory] :as request}]
+  (cond-> (-> request (update :id str) (update :memory str) (dissoc :decided-by))
+    (not (organization/can? db person :hide [:memory memory])) (dissoc :memory :oid)))
+
 (defn- settings [{:keys [organization template routes git-sync]} actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+                              :erasures (mapv (partial asked-to-erase db id) (organization/erasures db id))
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
@@ -1132,6 +1140,35 @@
             now (organization/attached-level @organization (access/id destination) (access/id memory))]
         (boolean (and now (<= (order (directory/levels (or permission "read"))) (order now)))))))
 
+(defn finish-erasures!
+  "Erase what admins approved, or only `request`. What fails stays approved, and is tried
+   again when the server starts or an admin approves it again. Not in the fence, as
+   this waits for uploads."
+  ([host] (run! (partial finish-erasures! host) (map :id (organization/erasures @(:organization host)))))
+  ([{:keys [organization file-conn notify!]} request]
+   (when-let [{:keys [memory oid decided-by]} (some #(when (and (= request (:id %)) (= :approved (:status %))) %)
+                                                    (organization/erasures @organization))]
+     (try (large/erase! (file-conn (str memory)) oid (str decided-by))
+          (organization/erased! organization request)
+          (catch Exception e
+            (log/error ::erasure-failed "An approved file is not erased yet"
+                       {:request request :reason (or (organization/reason e) (class e))}))
+          (finally (notify!))))))
+
+(defn- in-background! [f] (future (f)))
+
+(declare invoke!)
+
+(defn- large-file
+  "What `args` name in a Memory that `actor` can read, for a request to erase it."
+  [host actor args known?]
+  (let [{:keys [error document]} (invoke! host actor :files (assoc (select-keys args [:room :memory :generation :path :revision]) :download true))
+        {:keys [oid size state]} (:large document)]
+    (require! (nil? error) error)
+    (require! oid :invalid)
+    (require! (or known? (nil? state)) (or state :missing))
+    {:oid oid :size size}))
+
 (defn- organize!
   "Change people, rooms or Memories. The organization authorizes and records
    the command. Opening a room takes a while, so do that after leaving the
@@ -1148,8 +1185,9 @@
             ;; whether owners may choose any site is for the organization to say
             (require! (or (not= op :set-network) (= "any" (:reach args)) (some #{(:reach args)} (programs/networks @organization))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
-            (let [cmd (assoc args :op op)
-                  known? (organization/receipt? @organization (access/id (:command args)))
+            (let [known? (organization/receipt? @organization (access/id (:command args)))
+                  cmd (cond-> (assoc args :op op)
+                        (= op :ask-erasure) (merge (large-file host actor args known?)))
                   token (when (and (#{:add-person :invite :create-token} op) (not known?)) (organization/secret))]
               ;; A Run keeps the mounts that it began with. Let it finish before
               ;; giving the room more to reach.
@@ -1168,6 +1206,7 @@
       (try
         (case op
           :create-room (open-room! host id)
+          :decide-erasure (in-background! #(finish-erasures! host id))
           :add-person (open-room! host (organization/home @organization id))
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
@@ -1196,8 +1235,6 @@
         (notify!))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
-
-(declare invoke!)
 
 (defn- do-allowed!
   "Do what a Run asked for, as far as the owner allowed it before. What is

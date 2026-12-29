@@ -34,7 +34,8 @@
 
 (def organization-writes
   #{:create-room :create-memory :rename-room :rename-memory :link-memory :add-member :remove-member
-    :transfer :create-token :revoke-token :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs :set-room-memory})
+    :transfer :create-token :revoke-token :add-person :invite :set-role :set-status :change-credit :set-allowance :set-default-model :allow-programs :set-room-memory
+    :ask-erasure :decide-erasure})
 
 (def book-writes #{:create-book :post-entry :reverse-entry})
 
@@ -440,6 +441,7 @@
                            :program-memory (get-in q [:settings :organization :program-memory])
                            :routes (get-in q [:settings :organization :routes])
                            :room-model (get-in q [:settings :room-model]) :catalog (get-in q [:settings :catalog])
+                           :erasures (get-in q [:settings :personal :erasures])
                            :people (get-in q [:settings :organization :people]) :me (get-in q [:settings :personal :id]))
       :system (assoc (select-keys q [:waiting :working? :issue :recovered]) :system (get-in q [:settings :system]))
       :issues (assoc (select-keys q [:issues :names :waiting :working? :issue :recovered]) :editor (get-in q [:editors :issues]))
@@ -466,7 +468,8 @@
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization])))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
-                                 {:drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
+                                 {:erasures (get-in q [:settings :personal :erasures])
+                                  :drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window
                                   :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])

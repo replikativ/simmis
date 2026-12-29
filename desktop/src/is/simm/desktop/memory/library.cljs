@@ -61,6 +61,30 @@
                          "\n\nThis does not erase it: the server, backups and existing Git clones still have it."))
     (hide! paths)))
 
+(defn- megabytes [size] (str (.toLocaleString (max 1 (js/Math.round (/ size 1048576)))) " MB"))
+
+(defn- erasure
+  "What an owner sees below a large file: ask an admin to erase it, or what became of that."
+  [{:keys [path revision size large]} scope asked waiting dispatch!]
+  (let [{:keys [id status]} asked
+        ask! (fn [_]
+               (when (js/confirm (str "Ask an admin to erase " path " for good?"
+                                      "\n\nIts contents (" (megabytes size) ") are then gone from every version, and from other files with the same content in this Memory. "
+                                      "This cannot be undone. The history still says that there was a file with this name."
+                                      "\n\nThe admin sees your name, the name and size of the file and the name of the Memory."
+                                      "\n\nBackups and what people already downloaded are not reached."))
+                 (dispatch! [:act (assoc (select-keys scope [:room :memory :generation]) :op :ask-erasure :path path :revision revision)]))
+               nil)]
+    (when-not (:state large)
+      (el/div {:class "file-toolbar file-erasure" :role "group" :aria-label "Erase for good"}
+        (when (= :refused status) (el/span {:role "status"} "An admin decided to keep this file."))
+        (if (#{:asked :approved} status)
+          (el/span {:role "status"} (if (= :asked status) "An admin was asked to erase this file for good." "This file is being erased."))
+          (el/button {:class "desk-action" :disabled (boolean waiting) :on-click ask!} "Erase for good…"))
+        (when (= :asked status)
+          (el/button {:class "desk-action" :disabled (boolean waiting)
+                      :on-click #(dispatch! [:act {:op :decide-erasure :erasure id :decision "withdrawn"}])} "Withdraw"))))))
+
 (defn- hidden-files [hidden locked? show!]
   (when (seq hidden)
     (el/details {:class "hidden-files document-history"}
@@ -620,6 +644,13 @@
               (if (= :erased (get-in document [:large :state]))
                 (str "This file was erased for good on " (.toLocaleDateString (js/Date. (get-in document [:large :at]))) ".")
                 "Only a pointer to this file is here. Whoever pushed it with Git did not upload the file itself with Git LFS."))
+            (and (:large document) (:hidden files))
+            (el/div {}
+              (if (media/kind path)
+                (media/view (merge scope (select-keys document [:path :revision])) dispatch!)
+                (el/p {} (str (megabytes (:size document)) " · Download to open this file.")))
+              (erasure document scope (some #(when (and (= (:memory scope) (:memory %)) (= (get-in document [:large :oid]) (:oid %))) %) (:erasures state))
+                       waiting dispatch!))
             (and (:binary document) (media/kind path))
             (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!
                         (when (and (not readonly?) (not locked?) (not (:large document)) (some :narration? directory))

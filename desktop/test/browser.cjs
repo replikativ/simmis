@@ -1206,10 +1206,26 @@ async function large(page, call, ref) {
     audio.currentTime = 300; await new Promise(done => audio.addEventListener('seeked',done,{once:true})); return audio.currentTime >= 300; }));
   assert.equal(await page.getByRole('button',{name:'Write down what is said',exact:true}).count(),0);
   assert.equal(call('files',{...ref,path:'Long.wav'}).document.size,size);
+  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/large.png'});
   const [saved] = await Promise.all([page.waitForEvent('download'),
     page.getByRole('button',{name:'Download file',exact:true}).first().click()]);
   assert.equal(saved.suggestedFilename(),'Long.wav');
   assert.ok(fs.readFileSync(await saved.path()).equals(wav));
+  // Its owner asks for it to be erased, and an admin decides. Here that is the same person.
+  const place = page.url();
+  page.once('dialog',d => d.accept());
+  await page.getByRole('button',{name:'Erase for good…',exact:true}).click();
+  await page.getByText('An admin was asked to erase this file for good.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'People',exact:true}).click();
+  const asked = page.getByRole('region',{name:'Files to erase for good',exact:true});
+  await asked.getByText('Long.wav',{exact:true}).waitFor();
+  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/people.png'});
+  page.once('dialog',d => d.accept());
+  await asked.getByRole('button',{name:'Erase Long.wav for good',exact:true}).click();
+  await asked.waitFor({state:'detached'});
+  await page.goto(place);
+  await page.getByText(/^This file was erased for good on /).waitFor();
+  if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/erased.png'});
   assert.ok(call('arrange-files',{...ref,kind:'delete',command:require('node:crypto').randomUUID(),basis:call('files',ref).revision,
     files:[{path:'Long.wav'},{path:'.gitattributes'}]}).receipt);
   console.log('A large file passed');

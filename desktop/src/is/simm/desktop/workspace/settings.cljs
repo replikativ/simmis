@@ -314,9 +314,31 @@
     (when-let [note (routes/pricing catalog room-model)] (el/p {} note))
     (el/p {} "Rooms that exist keep their model. In a room without one, agents cannot answer until its owner chooses.")))
 
+(defn- erasures
+  "What people asked to erase for good."
+  [{:keys [erasures waiting]} dispatch!]
+  (when-let [open (seq (remove #(= :refused (:status %)) erasures))]
+    (let [decide! (fn [{:keys [id]} decision] (dispatch! [:act {:op :decide-erasure :erasure id :decision decision}]))]
+      (el/section {:aria-label "Files to erase for good"}
+        (el/h3 {} "Files to erase for good")
+        (el/p {} "Erasing cannot be undone and reaches every version of the file, but not your backups.")
+        (mapv (fn [{:keys [id by path size title at status] :as row}]
+                (ui/row id
+                  (el/div {} (el/strong {} path)
+                    (el/p {} (str (max 1 (js/Math.round (/ size 1048576))) " MB in " title " · asked by " by " on " (.toLocaleDateString (js/Date. at)))))
+                  (el/span {:class "file-toolbar"}
+                    (el/button {:class "desk-action" :disabled (boolean waiting) :aria-label (str "Erase " path " for good")
+                                :on-click #(when (js/confirm (str "Erase " path " for good? This cannot be undone.")) (decide! row "approved"))}
+                      (if (= :approved status) "Erase again" "Erase for good"))
+                    (when (= :asked status)
+                      (el/button {:class "desk-action" :disabled (boolean waiting) :aria-label (str "Keep " path)
+                                  :on-click #(decide! row "refused")} "Keep")))))
+              open)))))
+
 (defn- organization [{:keys [people me invitation waiting credit] :as state} dispatch!]
   (el/div {:class "access-list"}
     (when invitation (invitation-link people invitation dispatch!))
+    (erasures state dispatch!)
     (mapv (partial account me waiting dispatch!) people)
     (el/h3 {} "Add a person")
     (el/form {:class "file-toolbar" :key (str "add-" (count people))
