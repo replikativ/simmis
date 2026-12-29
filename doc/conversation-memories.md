@@ -115,8 +115,7 @@ preview and uses the private folder revision for cache validation.
 The [controlled reader](../desktop/src/is/simm/desktop/controlled_mail.clj)
 runs with a synthetic authority and reviewer in the [HTTP test](../desktop/test/is/simm/desktop/server_test.clj).
 The test makes an actual organization attachment for the selection and
-observes it as a second signed-in person. The application supplies neither
-the authority nor a way to issue this decision. A terminal rehearsal grants
+observes it as a second signed-in person. The normal desktop starts no live source verifier and offers no share action. A terminal rehearsal grants
 nothing. Live mail and standing readers remain disabled.
 
 1. The source authority supplies a bounded immutable snapshot for the exact owner
@@ -139,7 +138,7 @@ nothing. Live mail and standing readers remain disabled.
 4. Expiry stops reads and schedules removal of the in-memory approval. Losing
    that approval on restart closes access. The opaque organization attachment
    alone gives no access. Source-side purge, durable withdrawal across outages,
-   account verification and provider policy review still need a real adapter.
+   and provider policy review remain prerequisites for live sharing.
 
 ### Scope and audience are independent
 
@@ -334,8 +333,30 @@ retains arguments in `recorded`. Pass only opaque request references there.
 Store provider details, reviewed content and draft bytes separately with their
 own access checks and expiry.
 
-**Google pilot.** The address and file offer in #305 supports a local copy only.
-Identify a live Google account by [verified issuer and subject](https://developers.google.com/identity/openid-connect/openid-connect).
+**Google pilot.** The [exporter](mail.md#google-workspace-or-gmail) pins
+the account using [Google's issuer and subject](https://developers.google.com/identity/openid-connect/openid-connect).
+The issuer comes from the fixed UserInfo endpoint. A single access token
+covers both account checks and all Gmail requests within a refresh. Only
+the derived key goes into the copy and the host configuration. This assumes
+a trusted operator and local file. The file cannot prove current access.
+
+For controlled access, `controlled-mail/gmail-authority` tracks one exact
+ordered selection on one connection. A trusted worker can supply
+`mail-import/verify-gmail` with a fresh `google-read/gmail-reader` on each
+refresh. It checks membership before fetching each raw message, on the raw
+response, and again after the batch. The verifier reads only the named IDs.
+Raw MIME can include attachments. Only the bounded text projection survives
+in the verifier's current snapshot. The verification clock starts before I/O.
+
+The worker must refresh before the previous window expires. On an error,
+loss of a label, changed projected message, disconnect or lapse, the authority
+discards its snapshot and approvals. A late response cannot reopen it.
+A fresh authority has a new authorization ID and needs a fresh decision.
+The checks are observations at refresh time. They do not establish an
+uninterrupted history between polls. Before live use, implement provider
+change reconciliation, cancellation and purge across restarts, and wire
+the trusted worker to a separately reviewed connector grant.
+
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)
 from Drive import and Calendar viewing. Keep external calendar events out of

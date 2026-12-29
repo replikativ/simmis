@@ -499,20 +499,87 @@
                       (swap! called conj [room (:date interval)])
                       {:events [{:title "Standup"}]})})))
 
+(def ^:private google-account (str (random-uuid)))
+
 (defn- private-mail [file work]
   {:mail-sources
    (fn [conn]
      {(str (:id (organization/account @conn "ada@example.invalid")))
-      [{:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :file (.getAbsolutePath file)}
+      [{:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :google-account google-account :file (.getAbsolutePath file)}
        {:address "work@example.invalid" :folder "INBOX" :provider "briefkasten" :file (.getAbsolutePath work)}]})})
 
 (def ^:private sample-mail
-  {:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :observed 1000
+  {:address "personal@example.invalid" :folder "INBOX" :provider "gmail" :google-account google-account :observed 1000
    :messages (mapv (fn [id thread date text]
                      {:id id :thread thread :date date :from "Bob" :to "Ada" :subject "Review" :text text
                       :hidden "unprojected" :attachments [{:name "notes.txt" :data "SGk="}]})
                    ["b" "a" "c"] ["pair" "pair" "different"] [2000 1000 1500]
                    ["Later" "Private agenda" "Unrelated"])})
+
+(deftest gmail-withdrawal-is-final
+  (let [owner (random-uuid)
+        offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
+                     :file "/unused")
+        base {:fence (Object.) :organization (atom nil)}
+        connection (atom {:connected? true :generation 1 :revision (random-uuid)})
+        clock (atom 100000)
+        limits {:now #(deref clock) :max-age-ms 30000 :expires-at 500000 :purge-by 510000}
+        rows [(first (:messages sample-mail))]
+        verify (fn [source ids]
+                 (is (not (Thread/holdsLock (:fence base))))
+                 (is (= (dissoc offer :file) source))
+                 (is (= ["b"] ids))
+                 rows)]
+    (with-open [service (mail/service base {(str owner) [offer]} identity)]
+      (with-redefs [organization/mail-connection (fn [_ _ _] @connection)]
+        (let [folder (get-in service [:sources (str owner) 0 :id])
+              host (assoc base :mail service)
+              open #(controlled/gmail-authority host owner folder ["b"] limits)
+              current #((:current %) owner folder)
+              first-source (open)]
+          (is (nil? (current first-source)))
+          (is (true? ((:refresh! first-source) verify)))
+          (is (not (contains? (first (:messages (current first-source))) :attachments)))
+          (is (nil? ((:current first-source) (random-uuid) folder)))
+          (is (nil? ((:current first-source) owner (random-uuid))))
+          (let [before (current first-source)]
+            (swap! clock + 20000)
+            (is ((:refresh! first-source) verify))
+            (swap! clock + 15000)
+            (is (= (:authorization before) (:authorization (current first-source))))
+            (is (< (:verified-at before) (:verified-at (current first-source))))
+            (swap! (:approvals first-source) assoc (random-uuid) {:audience {:readers #{owner}}})
+            (swap! clock + 15000)
+            (is (nil? (current first-source)))
+            (is (empty? @(:approvals first-source)))
+            (is (not ((:refresh! first-source) verify)))
+            (let [fresh (open)]
+              (is ((:refresh! fresh) verify))
+              (is (not= (:authorization before) (:authorization (current fresh))))))
+          (doseq [lost [(fn [& _] (throw (ex-info "source unavailable" {})))
+                        (constantly []) (constantly (assoc-in rows [0 :thread] "moved"))
+                        (constantly (assoc-in rows [0 :text] "edit"))]]
+            (let [source (open)]
+              (is ((:refresh! source) verify))
+              (is (false? ((:refresh! source) lost)))
+              (is (nil? (current source)))
+              (is (not ((:refresh! source) verify)))))
+          (testing "withdrawal wins over a verification already in flight"
+            (let [source (open)
+                  entered (promise)
+                  resume (promise)
+                  pending (future ((:refresh! source) (fn [& _] (deliver entered true) (deref resume 5000 nil))))]
+              (is (= true (deref entered 5000 false)))
+              ((:withdraw! source) owner folder)
+              (deliver resume rows)
+              (is (false? (deref pending 5000 :timeout)))
+              (is (nil? (current source)))))
+          (testing "a late reply cannot follow a replacement connection"
+            (let [source (open)]
+              (is (false? ((:refresh! source) (fn [& _]
+                                                (swap! connection assoc :revision (random-uuid) :generation 3)
+                                                rows))))
+              (is (nil? (current source))))))))))
 
 (deftest controlled-mail-through-one-room
   (let [running (atom nil)
@@ -657,7 +724,7 @@
 (deftest refresh-discards-an-invalid-or-idle-copy
   (let [file (java.io.File/createTempFile "mail-refresh" ".json")
         actor (str (random-uuid))
-        config {actor [(assoc (select-keys sample-mail [:address :provider :folder]) :file (str file))]}
+        config {actor [(assoc (select-keys sample-mail [:address :provider :folder :google-account]) :file (str file))]}
         host {:fence (Object.) :organization (atom nil)}
         revision (random-uuid)
         wakes (atom [])]
@@ -690,6 +757,9 @@
               (spit file (json/write-value-as-string (update sample-mail :messages pop)))
               (refresh)
               (is (= {:error :changed} (mail/observe host actor detail head))))
+            (spit file (json/write-value-as-string (assoc sample-mail :google-account (str (random-uuid)))))
+            (refresh)
+            (is (= {:error :unavailable} (read-copy)))
             (spit file "{}")
             (refresh)
             (is (= {:error :unavailable} (read-copy)))
@@ -703,7 +773,7 @@
   (let [actor (str (random-uuid))
         account (-> sample-mail (dissoc :folder) (assoc :account true :partial true))
         file (java.io.File/createTempFile "mail-account" ".json")
-        offer #(assoc (select-keys % [:address :provider :account :folder]) :file (str file))
+        offer #(assoc (select-keys % [:address :provider :account :folder :google-account]) :file (str file))
         host {:fence (Object.) :organization (atom nil)}
         revision (random-uuid)]
     (try
@@ -716,6 +786,9 @@
                 k [actor (:id copy)]
                 read! #(mail/observe host actor (merge {:memory (:id copy) :generation 1 :conversations? true} %) nil)]
             (is (not= (:id folder) (:id copy)))
+            (is (not (str/includes? (pr-str (mail/settings host actor)) google-account)))
+            (with-open [other (mail/service host {actor [(assoc (offer account) :google-account (str (random-uuid)))]} identity)]
+              (is (not= (:id copy) (str (get-in other [:sources actor 0 :id])))))
             (is (:account? copy))
             (swap! (:cache service) assoc k {:connection (str revision) :last-read (System/currentTimeMillis)})
             (#'mail/refresh! host k)
@@ -823,7 +896,7 @@
     (try
       (spit file (json/write-value-as-string sample-mail))
       (spit work (json/write-value-as-string
-                  (-> sample-mail (assoc :address "work@example.invalid" :provider "briefkasten")
+                  (-> sample-mail (dissoc :google-account) (assoc :address "work@example.invalid" :provider "briefkasten")
                       (assoc-in [:messages 1 :text] "Work agenda"))))
       (is (thrown? Exception (mail/load-folder (assoc sample-mail :file (str file) :folder "Other"))))
       (with-server

@@ -96,23 +96,47 @@
 
 (def ^:private me "/gmail/v1/users/me/")
 
-(defn- gmail-message [fetch {:keys [folder account]} cached {:keys [id]}]
+(defn- gmail-item [fetch {:keys [folder account]} id format]
   (check (and (fmt/text? id 160) (re-matches #"[A-Za-z0-9_-]+" id)))
-  (let [previous (get cached id)
-        path (str me "messages/" id)
-        reply (fetch path {:format (if previous "minimal" "raw")} (* 6 1024 1024))
-        {:keys [threadId internalDate labelIds raw] :as m}
-        (json/read-value reply json/keyword-keys-object-mapper)]
-    (check (and (= id (:id m)) (vector? labelIds)))
+  (let [path (str me "messages/" id)
+        reply (fetch path {:format format} (* 6 1024 1024))
+        {:keys [threadId labelIds] :as m} (json/read-value reply json/keyword-keys-object-mapper)]
+    (check (and (= id (:id m)) (vector? labelIds) (every? string? labelIds)))
     ;; The list can race a move. A cached body never confers membership.
     (when (if account
             (not-any? #{"DRAFT" "SPAM" "TRASH"} labelIds)
             (some #{folder} labelIds))
       (check (and (fmt/text? threadId 160) (seq threadId)))
+      m)))
+
+(defn- gmail-message [fetch source cached {:keys [id]}]
+  (let [previous (get cached id)]
+    (when-let [{:keys [threadId internalDate raw]} (gmail-item fetch source id (if previous "minimal" "raw"))]
       (if previous
         (do (check (= threadId (:thread previous))) previous)
         (parse-message id threadId (parse-long internalDate)
                        (.decode (Base64/getUrlDecoder) ^String raw))))))
+
+(defn verify-gmail
+  "Recheck one fixed set for the controlled reader. Never infer access from
+   a page, a previous export or another message in the same thread. Discard
+   attachments and require a complete result before publishing any text."
+  [fetch {:keys [provider address google-account] :as source} ids]
+  (fmt/selection! source)
+  (check (and (= provider "gmail") (vector? ids) (seq ids) (<= (count ids) fmt/max-messages)
+              (= (count ids) (count (set ids)))
+              (= google-account (google/gmail-account fetch address))))
+  (let [rows (mapv (fn [id]
+                     (let [before (gmail-item fetch source id "minimal")]
+                       (check before)
+                       (let [message (gmail-message fetch source nil {:id id})]
+                         (check (and message (= (:threadId before) (:thread message))))
+                         (dissoc message :attachments))))
+                   ids)]
+    (doseq [{:keys [id thread]} rows]
+      (check (= thread (:threadId (gmail-item fetch source id "minimal")))))
+    (check (= google-account (google/gmail-account fetch address)))
+    rows))
 
 (defn- previous-messages [source file]
   (when (and file (.isFile (io/file file)))
@@ -120,22 +144,25 @@
       (into {} (map (fn [m] [(:id m) (-> m (assoc :partial (:partial? m)) (dissoc :partial?))])) rows))))
 
 (defn- gmail-copy [fetch {:keys [address folder account] :as source} file]
-  (fmt/selection! source)
-  (check (= address (:emailAddress (google/request fetch (str me "profile") {}))))
-  (let [cached (previous-messages source file)
+  (let [key (google/gmail-account fetch address)
+        source (assoc source :google-account key)
+        _ (fmt/selection! source)
+        cached (previous-messages source file)
         params (if account {:includeSpamTrash false :q "-in:drafts"} {:labelIds folder})
         {:keys [messages nextPageToken]} (google/request fetch (str me "messages")
                                                          (assoc params :maxResults fmt/max-messages))]
     (check (or (nil? messages)
                (and (vector? messages) (<= (count messages) fmt/max-messages)
                     (= (count messages) (count (set (map :id messages)))))))
-    (collect-folder
-     (assoc source :partial (some? nextPageToken) :observed (System/currentTimeMillis))
-     messages
-     (fn [row]
-       (try (gmail-message fetch source cached row)
-            (catch clojure.lang.ExceptionInfo e
-              (when-not (= :limit (:reason (ex-data e))) (throw e))))))))
+    (let [snapshot (collect-folder
+                    (assoc source :partial (some? nextPageToken) :observed (System/currentTimeMillis))
+                    messages
+                    (fn [row]
+                      (try (gmail-message fetch source cached row)
+                           (catch clojure.lang.ExceptionInfo e
+                             (when-not (= :limit (:reason (ex-data e))) (throw e))))))]
+      (check (= key (google/gmail-account fetch address)))
+      snapshot)))
 
 (defn gmail
   "Reconcile the current label window. Recheck membership before reusing a body."

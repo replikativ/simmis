@@ -13,7 +13,7 @@
         rows (sort-by (juxt :date :id) messages)
         ;; A freshness check changes the subscription head. Only a changed
         ;; selection or visible content should invalidate an open thread.
-        revision (str (hasch/uuid [(:provider selection) (:address selection)
+        revision (str (hasch/uuid [(:provider selection) (:address selection) (:google-account selection)
                                    (or (:folder selection) :account) partial? (vec rows)]))]
     {:revision revision :head [revision observed] :observed observed :partial? partial?
      :threads (->> rows (group-by :thread) vals
@@ -154,6 +154,8 @@
         (org/change! organization (parse-uuid actor)
                      {:op :select-mail :command (random-uuid) :source (parse-uuid selection)
                       :connect connect :revision (some-> revision parse-uuid)})
+        (when-let [withdraw! (and (not connect) (get-in host [:controlled-mail :withdraw!]))]
+          (withdraw! (parse-uuid actor) (parse-uuid selection)))
         (swap! (:cache mail) dissoc [actor selection])
         ((:wake! mail) actor)
         {:changed true})
@@ -170,7 +172,8 @@
   [actor (mapv (fn [{:keys [address folder provider file] :as selection}]
                  (fmt/selection! selection)
                  (check (and (string? file) (.isAbsolute (java.io.File. file))))
-                 (assoc selection :id (hasch/uuid [actor address (or folder :account) provider file])))
+                 (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]
+                                                    (:google-account selection) (conj (:google-account selection))))))
                selections)])
 
 (defn- refresh! [{:keys [fence mail] :as host} [actor selection :as k]]
