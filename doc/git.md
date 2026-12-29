@@ -144,11 +144,13 @@ the proposal says why:
 * files larger than 16 MiB, or more than 5,000 changed files
 
 The default limit is **512 MiB per incoming pack**. A Memory can grow larger.
-You can push successive commits to the same proposal. Acceptance streams the
-objects missing from main and has no aggregate pack byte limit. It still checks
-the reviewed tip, at most 200,000 missing objects, the changed files and the
-project's required checks. When an agent resumes a proposal, it copies the
-changed files into its private workspace in batches of up to 16 MiB. Text
+You can push successive commits to the same proposal. Acceptance has no
+aggregate pack byte limit. When a large file created in the Memory already
+has chunks in the same store, branches can share those chunks. Other missing
+objects are streamed. Acceptance still checks the reviewed tip, at most
+200,000 missing objects, the changed files and the project's required checks.
+When an agent resumes a proposal, it copies the changed files into its
+private workspace in batches of up to 16 MiB. Text
 indexing still holds the changed text for one merge in memory. If you require a [machine check](code.md), its
 checkout still has a separate 64 MiB limit. See also [staging batches from
 Drive](workspace-import.md).

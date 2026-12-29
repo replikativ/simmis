@@ -14,6 +14,7 @@
             [geschichte.git.receive-pack :as wire]
             [geschichte.git.receive-pack-server :as receive]
             [geschichte.git.store :as store]
+            [geschichte.git.transfer :as transfer]
             [geschichte.merge :as merge]
             [geschichte.merge.core :as trees]
             [geschichte.repo :as repo]
@@ -25,7 +26,7 @@
             [is.simm.desktop.office :as office]
             [is.simm.desktop.search-index :as search]
             [is.simm.desktop.typed :as typed])
-  (:import [java.io ByteArrayOutputStream OutputStream]
+  (:import [java.io ByteArrayOutputStream]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -52,30 +53,26 @@
   [conn]
   (store/open conn {:limits {:chunk-bytes cache-bytes :resolved-bytes cache-bytes}}))
 
+(defn- missing [{:keys [source oid haves]} max-objects]
+  (let [{:keys [oids] :as result} (reachable/missing source [oid] (vec haves))]
+    ;; Count all objects, including blobs shared without a pack.
+    (check (<= (count oids) max-objects) :limit)
+    result))
+
 (defn write-pack!
   "Write just the reachable difference while both stores are open. The writer
    copies compressed ranges directly, including thin deltas against haves."
-  [{:keys [source oid haves]} max-objects out]
-  (let [{:keys [oids known?]} (reachable/missing source [oid] (vec haves))]
-    (check (<= (count oids) max-objects) :limit)
+  [{:keys [source] :as incoming} max-objects out]
+  (let [{:keys [oids known?]} (missing incoming max-objects)]
     (pack/write! source oids out {:known known?})))
 
 (defn transfer!
-  "Copy into Geschichte's chunk sink synchronously, with no intermediate pack.
-   The destination is a disposable workspace or an authorized review store.
+  "Copy the reachable difference, sharing large files within the same store.
    Ref checks and publication still belong to receive/update-refs!."
-  [destination incoming max-objects]
-  (store/import-pack-producer! destination
-    (fn [write!]
-      (write-pack! incoming max-objects
-        (proxy [OutputStream] []
-          (write
-            ([v] (if (bytes? v)
-                   (write! v 0 (alength ^bytes v))
-                   (write! (byte-array [(unchecked-byte v)]) 0 1)))
-            ([b off len] (write! b off len)))))
-      nil)
-    {:max-pack-objects max-objects :delta-cache-bytes cache-bytes}))
+  [destination {:keys [source] :as incoming} max-objects]
+  (let [{:keys [oids known?]} (missing incoming max-objects)]
+    (transfer/copy! destination source oids
+                    {:known known? :max-pack-objects max-objects :delta-cache-bytes cache-bytes})))
 
 (defn- outbound-pack
   "The configured remote push API requires bytes. Enforce its own smaller
