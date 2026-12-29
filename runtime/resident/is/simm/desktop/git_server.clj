@@ -264,10 +264,14 @@
 
 (defn propose!
   "Make the changes of an agent or of an edit in Simmis a proposal, see
-   `branches/propose!`. The caller authorizes and lets people know."
-  [{:keys [organization] :as host} actor memory given]
+   `branches/propose!`. The caller authorizes and lets people know. What somebody
+   `asked?` for who does not decide is a draft: they see it first and propose it."
+  [{:keys [organization] :as host} actor memory {:keys [asked?] :as given}]
   (organization/serve-git! organization (access/id memory))
-  (some-> (branches/propose! (with-checker host memory) memory actor given) (assoc :memory memory)))
+  (let [first? (and asked? (not (access/memory-can? host actor :decide memory)))]
+    (some-> (branches/propose! (with-checker host memory) memory actor
+                               (cond-> (dissoc given :asked?) first? (assoc :status :draft)))
+            (assoc :memory memory))))
 
 ;; Commands. They take a while, so never call them inside the fence.
 
@@ -409,12 +413,15 @@
     (assoc :thread thread
            :discussion (mapv #(select-keys % [:id :author :text :time])
                              (:chat (conversation/window desk {:thread thread :actor actor :limit 6}))))
-    (and models (= :review space) (pending? row) (access/can? desk actor :admin))
-    (assoc :agents (let [s @state routes (remove #{"rehearsal"} (:routes models))]
-                     (vec (for [{:keys [id handle active] :as a} (agents/visible s) :when active
+    (and models (= :review space) (pending? row) (or (access/can? desk actor :admin) (= actor (:author row))))
+    (assoc :agents (let [s @state routes (remove #{"rehearsal"} (:routes models))
+                         owner? (access/can? desk actor :admin)]
+                     ;; Others ask for the next version of what is theirs, as the owner set up the agent.
+                     (vec (for [{:keys [id handle active] :as a} (agents/visible s) :when (and active (access/asks? desk actor id))
                                 :let [route (:route (agents/effective s a))]
-                                model (if (some #{route} routes) [route] (sort routes))]
+                                model (cond (some #{route} routes) [route] owner? (sort routes))]
                             {:id id :handle handle :route model :usual? (= model route)})))
+           :manage-agents? (access/can? desk actor :admin)
            :funded? (nil? (:unfunded (allowance/funds desk))))))
 
 (defn read!

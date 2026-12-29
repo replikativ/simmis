@@ -112,18 +112,61 @@
           #(let [{:keys [run reviews]} (ask! kim "Write Plan")]
              (is (= 1 (count reviews)))
              (is (= ["Plan.md"] (mapv :path (:changes (c/proposal host sam (first reviews))))))
-             (testing "who asked can read it, but not decide"
+             (testing "it is a draft of who asked. They propose it, but do not decide"
                (let [mine (c/proposal host kim (first reviews))]
-                 (is (:mine? mine))
+                 (is (= [true :draft] ((juxt :mine? :status) mine)))
+                 (is (= :draft (:error (c/decide! host sam mine "accepted"))))
+                 (is (:receipt (c/decide! host kim mine "proposed")))
                  (is (= :denied (:error (c/decide! host kim mine "accepted"))))))
              (is (:receipt (c/decide! host sam (c/proposal host sam (first reviews)) "accepted")))
              (is (= "# Plan" (get-in (ops/invoke! host kim :files (assoc wiki :path "Plan.md")) [:document :text])))
              (testing "a changed setting doesn't take back what is already proposed"
-               (doseq [actor [kim sam]]
+               (doseq [[actor status] [[kim :draft] [sam :open]]]
                  (let [{:keys [reviews]} (ask! actor (str "Write " actor))]
                    (is (= 1 (count reviews)))
                    (change! sam {:ask "room"})
-                   (is (= :open (:status (c/proposal host sam (first reviews)))) actor))))))))))
+                   (is (= status (:status (c/proposal host sam (first reviews)))) actor))))))))))
+
+(deftest what-people-asked-for-stays-apart
+  ;; The agent has one workspace for all of them.
+  (with-team
+    (fn [{:keys [host sam kim room agent change! ask!]}]
+      (change! sam {:ask "room"})
+      (let [{:keys [memory]} (c/native host sam room)
+            write! (fn [actor path text & [more]]
+                     (scripted/with-model* (fn [{:keys [step]}]
+                                             (case (long step)
+                                               0 (scripted/tool-call "shell" {:command (str "cat /memories/" memory "/" path " || true")} 0)
+                                               1 (scripted/tool-call "write_file" {:path (str "/memories/" memory "/" path) :content text} 0)
+                                               "Written."))
+                       #(let [{:keys [reviews]} (ask! actor (str "Write " path) more)]
+                          (is (= 1 (count reviews)))
+                          (c/proposal host actor (first reviews)))))
+            what (juxt :status :version (comp (partial mapv (juxt :path :before :after)) :changes))
+            hours (write! kim "Hours.md" "Monday")
+            prices (write! sam "Prices.md" "Tea 3")]
+        (is (= [:draft 1 [["Hours.md" nil "Monday"]]] (what hours)))
+        (is (= [:open 1 [["Prices.md" nil "Tea 3"]]] (what prices)) "without Kim's draft")
+        (testing "each goes on with their own"
+          (let [again (write! kim "Hours.md" "Monday and Friday")]
+            (is (= (:id hours) (:id again)))
+            (is (= [:draft 2 [["Hours.md" nil "Monday and Friday"]]] (what again)))))
+        (testing "a change of the same page builds on the draft that it contains"
+          (let [on-top (write! sam "Hours.md" "Monday to Friday")]
+            (is (= (:id hours) (get-in on-top [:builds-on :id])))
+            (is (= [:draft 1 [["Hours.md" "Monday and Friday" "Monday to Friday"]]] (what on-top)))))
+        (testing "in the thread of their own draft everybody can ask, elsewhere not"
+          (doseq [[route offered] [["luna" {kim [false ["luna"]], sam [true ["luna"]]}]
+                                   ["gone" {kim [false []], sam [true ["luna"]]}]]
+                  :let [with-route (fn [desk]
+                                     (-> desk (assoc-in [:models :routes] ["luna"])
+                                         (update :state #(atom (assoc-in @% [:roster agent :route] route)))))
+                        host (update host :lookup #(comp with-route %))]]
+            (is (= offered (into {} (for [actor [kim sam] :let [{:keys [manage-agents? agents]} (c/proposal host actor (:id hours))]]
+                                      [actor [manage-agents? (mapv :route agents)]])))
+                "others only with the model that the owner chose"))
+          (is (= [:draft 3 [["Hours.md" nil "Every day"]]] (what (write! kim "Hours.md" "Every day" {:review (:id hours)}))))
+          (is (= :denied (refused host kim :ask-model {:room room :agent agent :text "Change it" :review (:id prices)}))))))))
 
 (deftest what-an-agent-keeps-is-not-for-everyone
   ;; Notes were lent to the room and taken back. The agent's workspace and the

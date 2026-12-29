@@ -131,7 +131,14 @@
                 (reduce #(update %1 :wiki-runs dissoc (:id %2)) s (get-in s [:turns run :maintenance :posts])))]
         (reduce (fn [state {:keys [workspace memory] :as submission}]
                   ;; The next Run in this workspace goes on from here.
-                  (cond-> state workspace (assoc-in [:submitted [workspace memory]] submission)))
+                  ;; It is the same for all who ask, but what each asked for stays apart.
+                  (cond-> state
+                    workspace
+                    (update-in [:submitted [workspace memory]]
+                               (fn [prior]
+                                 (let [actor (get-in s [:turns run :actor])]
+                                   (assoc submission :by (cons (assoc (select-keys submission [:proposal :oid]) :actor actor)
+                                                               (remove (comp #{actor} :actor) (:by prior)))))))))
                 (update-in s [:turns run] merge
                            (cond-> (dissoc result :asked :submitted)
                              (seq submitted) (assoc :reviews (into [] (comp (map :proposal) (distinct)) submitted))))
@@ -396,7 +403,9 @@
                                 :files (memory-fs/written change (:revision (or seed prior) basis))}
                                (cond seed {:from {:oid (:tip revision-plan)}
                                            (if (:stack revision-plan) :builds-on :proposal) (:review revision-plan)}
-                                     prior {:from {:oid (:oid prior) :onto basis} :proposal (:proposal prior)}
+                                     prior (let [{[{:keys [proposal oid] :as mine}] true others false} (group-by #(= actor (:actor %)) (:by prior))]
+                                             (assoc (if mine {:from {:oid oid :onto basis} :proposal proposal} {:from {:revision basis}})
+                                                    :others others))
                                      :else {:from {:revision basis}}))))
             changes (into [] (filter (comp seq :files)) changes)
             _ (check (<= (count changes) 8) :limit)
@@ -409,9 +418,10 @@
             title (subject turn)
             name (str/replace handle #"^@" "")
             submitted (into []
-                        (keep (fn [{:keys [memory files from proposal builds-on revision ran]}]
+                        (keep (fn [{:keys [memory files from proposal others builds-on revision ran]}]
                                 (when-let [made (propose! actor memory
                                                   {:from from :files files :ran ran :proposal proposal :parent (some-> builds-on parse-uuid)
+                                                   :others others :asked? (not (or maintenance (:activation turn)))
                                                    :title title :message (str title "\n\nRun " run)
                                                    :branch (str name "/" (or (not-empty (files/slug title)) "changes"))
                                                    :agent name :author (str name " <" agent "@agents.simmis.invalid>")
@@ -421,7 +431,7 @@
                                                    :thread (when-not (or seed (next changes) (:message turn)
                                                                          (and (:parent turn) (not (:direct turn))))
                                                              (:trigger turn))})]
-                                  {:proposal (:id made) :memory memory :oid (:tip made) :version (:version made)
+                                  {:proposal (:id made) :memory memory :oid (:own made) :version (:version made)
                                    :workspace workspace :revision revision})))
                         changes)]
         (cond-> (or answer {})
@@ -649,9 +659,11 @@
 
 (defn- plain-request?
   "What people other than the owner can ask for: their own words to the agent
-   as the owner set it up, in the room or one of its threads."
-  [request]
-  (every? #{:op :command :actor :agent :text :route :direct :thread :unaddressed :context-digest} (keys request)))
+   as the owner set it up, in the room, one of its threads, or about a proposal
+   of their own."
+  [{:keys [proposal]} {:keys [actor review] :as request}]
+  (and (every? #{:op :command :actor :agent :text :route :direct :thread :review :unaddressed :context-digest} (keys request))
+       (or (nil? review) (= actor (:author (proposal review))))))
 
 (defn- repair-plan
   "The parent and tip come from the worker, never from command arguments.
@@ -673,7 +685,7 @@
   (let [s @state
         owner? (access/can? host actor :admin)
         open? (steps/open-to? host actor)
-        _ (check (and (access/asks? host actor agent) (or owner? (plain-request? request))) :denied)
+        _ (check (and (access/asks? host actor agent) (or owner? (plain-request? host request))) :denied)
         a (agents/effective s (get-in s [:roster agent]))
         request (if (or (:activation request) (:messages request))
                   (maintenance/prepare host a request) request)

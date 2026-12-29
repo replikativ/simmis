@@ -209,9 +209,13 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C6** A draft becomes a proposal only when a person proposes it. Until then the Memory stays as it
   is, nobody is asked to decide, and the room hears nothing unless somebody writes in the draft's
   thread. Those who could read the proposal can read it. An agent asked there makes its next version,
-  and what the agent adds beside it is a draft too.
+  and what the agent adds beside it is a draft too. If somebody saved in the draft meanwhile, both
+  are in it. Only if they changed the same lines, the agent's version becomes a draft of its own.
   `git_server_test/a-draft-is-quiet-until-a-person-proposes-it`,
   `run_proposals_test/an-agent-continues-a-draft-without-proposing-it`.
+  What an agent changes for a person who does not decide about the Memory is a draft of this person.
+  For a person who decides, and in recurring work, it is a proposal.
+  `asking_test/the-owner-reviews-what-an-agent-wrote-for-somebody-else`
   **Planned:** forms, tables, new and moved files, and actions in a draft.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
@@ -355,6 +359,7 @@ the others follow. An organization is such a room together with the rooms that f
   The owner may request an additional opening hold for simultaneous hires. Existing credit
   and room limits still apply. `run_money_test/concurrent-helpers-can-have-a-larger-opening-hold`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
+  They can ask for the next version of a proposal only if it is their own.
   `asking_test/the-owner-decides-who-may-ask`
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
   they get it back. `automation_test/returning-ownership-does-not-renew-an-activity`
@@ -379,6 +384,8 @@ the others follow. An organization is such a room together with the rooms that f
 * **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
   leaves there is private and waits for the next one. It ends when the agent is paused or removed.
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
+  What different people asked for stays apart in proposals of their own. Where one contains work of
+  another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
 
 ## Money
 

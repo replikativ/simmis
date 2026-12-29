@@ -4,6 +4,8 @@ A proposal is a branch of a Memory that waits for somebody to accept it. People
 push branches with [Git](git.md) or propose a [draft](#drafts). When an
 agent has changed files in a Memory, its Run ends with a commit on a branch,
 such as `mira/opening-hours`. All of them look the same in **Proposals**.
+If you can't decide about that Memory yourself, what an agent changed for you is
+a draft first.
 
 ## Drafts
 
@@ -15,7 +17,13 @@ a Memory has this instead of **Save**.
 A draft is read by the same people as the proposal that it can become: you and
 those who can change the Memory. The room hears nothing until somebody writes
 in the draft's thread. There you can ask an agent to continue it. It
-makes the next version, and the draft stays a draft.
+makes the next version, and the draft stays a draft. You can go on editing while
+the agent works. If you both changed the same lines, its version becomes a
+second draft, so that nothing is lost.
+
+An agent keeps what different people asked for apart: your next request goes on
+with your draft, and not with somebody else's proposal. If its change contains
+something that it made for somebody else, the draft says that it builds on that.
 
 Open the draft from the message after saving, or in **Proposals** under **Drafts**.
 **Edit file** changes a file in it further. Each time you save, the draft takes in

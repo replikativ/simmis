@@ -31,12 +31,14 @@ Both are settings of one agent in one room, under **Room settings → Agents**.
 **Who can ask** starts as *Only me*, the owner of the room. *Everyone in the
 room* lets the others start this agent too, and the owner pays. They use the
 model and instructions the owner chose and can only send words, in the room or
-in a thread. One-off models, pinned files, handoffs, proposal revisions and
-wiki work stay with the owner. They can add to and stop their own Runs. The
+in a thread. They can also ask for the next version of a draft or proposal of
+their own. One-off models, pinned files, handoffs, revisions of what belongs to
+others and wiki work stay with the owner. They can add to and stop their own Runs. The
 owner can stop any. If the room changes hands, the new owner decides again.
 
 A Run for somebody else reads only Memories that this person may read too.
-What it proposes is reviewed by the owner as usual. An agent also keeps
+What it changes for them is [a draft](proposals.md#drafts) of theirs, unless they
+decide about that Memory. When they propose it, it is reviewed as usual. An agent also keeps
 files, and the room keeps the records of its Runs. Both can quote a Memory
 that was detached since. For a person who may not read every Memory used in
 the room so far, the agent therefore works in a fresh workspace and cannot
