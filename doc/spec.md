@@ -98,7 +98,9 @@ added there.
   both read it. `organization_test/agent-authority-follows-both-people` On their next Run, agents
   reach the file Memories their room can reach. See E8 for conversations. A Run keeps its
   original ceiling for every path, including those outside the prompt.
-  Withdrawal or replacement closes that path.
+  Withdrawal or replacement closes that path. An agent can read all or part of a large file by
+  its path at a published revision. Its rights are checked again before returning the bytes.
+  `run_tools_test/an-agent-reads-selected-large-file-bytes`
   `run_proposals_test/an-authorized-attachment-beyond-the-prompt-can-be-proposed`
   `discovery_test/a-runs-rights-have-a-ceiling-even-outside-the-prompt` `asking_test/an-agent-reaches-what-its-room-gets-later`
 * **R6** A room or a Memory is handed over only to somebody who can read it already. Private rooms are
@@ -328,7 +330,7 @@ file would be exported from, so every part of the tree has a place in the text:
   `git_server_test/an-agents-branch`
   Git LFS files belong to one shared repository. Readers may download them and
   people who may propose may upload them. Uploading a file creates no proposal.
-  The private review repository never writes to that store.
+  Reviewers may also download those files through the private review repository. It never writes to that store.
   `git_server_test/large-files-belong-to-one-shared-repository`
 * **D2** Whoever may change a Memory decides about its proposals: its owner, the owner of the
   room that it came with, and everybody in a room that has it attached to write. They may

@@ -413,6 +413,16 @@
     (check raw :missing)
     raw))
 
+(defn large-bytes
+  "Resolve the pointer at the requested published revision, including the current
+   visibility check. An object ID alone never grants a Run access."
+  [conn {:keys [path revision offset length]}]
+  (check-path! path)
+  (let [snapshot (atom @conn)
+        pointer (large/pointer (file-bytes snapshot path (revision! snapshot revision)))]
+    (check pointer :missing)
+    (large/read-bytes conn pointer offset length)))
+
 (defn contents
   "What is sent of a file: its bytes, or what is known of a large one, which is
    fetched by itself."

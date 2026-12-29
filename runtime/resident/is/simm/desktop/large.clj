@@ -7,6 +7,7 @@
    Nothing here checks that."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [dvergr.io.binary :as binary]
             [geschichte.content :as content]
             [geschichte.lfs :as lfs]
             [geschichte.lfs.store :as store]
@@ -60,6 +61,21 @@
     (cond-> {:oid oid :size size}
       (nil? found) (assoc :state :missing)
       (:erased found) (assoc :state :erased :at (inst-ms (:erased found))))))
+
+(defn read-bytes
+  "A bounded copy for the interpreter. Only the host opens the stream."
+  [conn {:keys [oid size]} offset length]
+  (let [n (or length size)]
+    (check (and (int? offset) (int? n) (<= 0 offset size) (<= 0 n (- size offset))) :invalid)
+    (check (<= n binary/max-bytes) :limit)
+    (let [files (store conn false)
+          info (when files (store/info files oid))]
+      (check (and (= size (:size info)) (not (:erased info))) :missing)
+      (with-open [^java.io.InputStream in (or (store/open-stream files oid offset n)
+                                              (throw (ex-info "missing" {:reason :missing})))]
+        (let [raw (byte-array n)]
+          (check (= n (.readNBytes in raw 0 (int n))) :missing)
+          raw)))))
 
 (defn size
   "The size of a file in the tree of a Memory: that of the large one if it is a
