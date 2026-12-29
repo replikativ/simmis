@@ -250,6 +250,7 @@
                                                        {:path path :revision revision}])}
                           (str "Open revision · " path))
                           (icons/tool :download (str "Download " path) #(dispatch! [:download ref]))
+                          (when (= :audio (media/kind path)) (media/player ref dispatch!))
                           (when (= :image (media/kind path))
                             (media/picture ref nil token dispatch! #(dispatch! [:follow (layout/attachment (:id room) attachment) {:path path :revision revision}]))))))))))
         (distinct (re-seq memory-link text))))

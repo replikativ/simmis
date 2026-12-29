@@ -296,7 +296,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/large-files-and-tickets`, `git_server_test/large-files-with-git-lfs`
 * **C12** A large file is erased for good when the owner of its Memory or room asks and an admin approves. Its bytes
   are then gone from every version, and the history says that it was erased. Nobody else, no assistant and no
-  single step does it, and the admin sees only what the request says.
+  single step does it, and the admin sees only what the request says. Whoever brought a file from Telegram can have it erased
+  by themselves (E17), unless the Memory had it before.
   `erasure_test/a-large-file-is-erased-for-good`
 * **C13** With less than 256 MB free on the disk nothing new begins: no messages, files, rooms, proposals or Runs. What makes
   room, ends work or takes a right away still works, and so does reading. A database that could not write takes nothing any more until the
@@ -472,6 +473,13 @@ file would be exported from, so every part of the tree has a place in the text:
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
   pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
+* **E17** A file that a linked person sends to the group is saved with their rights in the Memory
+  that attachments of the room come from, and named in their message, which waits for it. What is said in a voice message
+  stands in the message. A longer recording gets a page beside it. Files of
+  others are only mentioned. Pictures, sound, video and other files that nobody edits here lie beside the history, however small.
+  After /forget they are erased for good. Documents, texts and pages of what is said are ordinary files, so /forget
+  deletes and hides them. A file that a person names in a message of the main chat is sent after it, as far as
+  Telegram takes it. What an assistant names is not. `server_test/a-room-and-its-telegram-group-are-one`
 
 ## Decisions
 

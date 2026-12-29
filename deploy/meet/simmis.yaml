@@ -1,7 +1,14 @@
-# On top of compose.yaml: transcripts and recordings of calls come into the rooms. See doc/deploy.md.
+# On top of compose.yaml: transcripts and recordings of calls come into the rooms, and the speech program of the calls
+# writes down files. Start the calls first. See doc/deploy.md.
 services:
   simmis:
     environment:
       SIMMIS_TRANSCRIPTS_DIR: ${SIMMIS_TRANSCRIPTS_DIR-/transcripts}
       SIMMIS_RECORDINGS_DIR: ${SIMMIS_RECORDINGS_DIR-}
+      SIMMIS_SPEECH_URL: ${SIMMIS_SPEECH_URL-}
     volumes: ["./deploy/meet/transcripts:/transcripts:ro", "./deploy/meet/recordings:/recordings"]
+    networks: [default, speech]
+networks:
+  speech:
+    name: simmis-speech
+    external: true

@@ -222,7 +222,10 @@ who speaks. This needs `ffmpeg`.
 
 ### Speech recognition
 
-`scripts/desktop.sh` uses [faster-whisper](../scripts/transcribe.py) when the host's
+If this computer has the [calls with transcripts](deploy.md#transcripts), use their speech program for files, voice messages
+and shared screens as well: set `SIMMIS_SPEECH_URL=ws://127.0.0.1:8011`. It takes files of up to 64 MiB, needs nothing else on the host, and calls go first.
+
+Otherwise `scripts/desktop.sh` uses [faster-whisper](../scripts/transcribe.py) when the host's
 Python has it (`pip install faster-whisper "av<19"`; version 1.2.1 cannot read sound
 with a newer `av`). The first use downloads the model,
 about 145 MB. `DVERGR_WHISPER_PYTHON` names another Python, `DVERGR_WHISPER_MODEL`
@@ -399,6 +402,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
+| `SIMMIS_SPEECH_URL` | Address of the [speech program of the calls](#speech-recognition), which then also writes down files, such as `ws://127.0.0.1:8011`. |
 | `SIMMIS_CALL_SPEECH_SECRET` | Lets the transcriber of calls that has it send [what is said](deploy.md#transcripts) during a call, 32 letters or digits or more. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |

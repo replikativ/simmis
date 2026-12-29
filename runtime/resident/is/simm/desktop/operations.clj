@@ -60,6 +60,8 @@
             [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
             [is.simm.desktop.large :as large]
+            [is.simm.desktop.office :as office]
+            [geschichte.lfs.store :as lfs-store]
             [is.simm.schema.managed :as managed]
             [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
@@ -1620,6 +1622,63 @@
             (locking fence (save! (files/head conn)))))
         (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))))
 
+;; Files that a chat outside of Simmis brings into a room and takes out of it. For the host only.
+
+(defn- memory-of
+  "The Memory of a room that `chosen?` picks from those that this person has there."
+  [host actor room chosen?]
+  (some #(when (= room (:id %)) (first (filter chosen? (:memories %)))) (:directory (directory/describe (directory/view host actor)))))
+
+(defn keep-file!
+  "Save the bytes of a file in the Memory that attachments of the room come from, with the rights of
+   this person, near `path` if that is taken. Documents and texts are ordinary files, so that
+   people and assistants can work with them. Others go beside the history, however small they are, so that they
+   can be erased. Answers the `:path`, the `:memory`, a `:link` for a message and, of one that was not there before, the `:oid`."
+  [{:keys [fence file-conn] :as host} actor {:keys [room command path ^bytes bytes]}]
+  (let [{memory :id :keys [generation permission]} (memory-of host actor room :default?)]
+    (if (not= "write" permission)
+      {:error :denied}
+      (let [conn (file-conn memory)
+            text? (or (office/office? path) (and (not (files/binary? path)) (some? (files/decode bytes))))
+            oid (.formatHex (java.util.HexFormat/of) (.digest (java.security.MessageDigest/getInstance "SHA-256") bytes))
+            known? (some-> (large/store conn false) (lfs-store/info oid))
+            taken? (into #{} (map (comp str/lower-case :path)) (:files (files/tree conn)))
+            [_ base extension] (re-matches #"(?s)(.*?)(\.[^./]+)?" path)
+            path (first (remove (comp taken? str/lower-case) (cons path (map #(str base " " % extension) (iterate inc 2)))))
+            cmd {:room room :memory memory :generation generation :command command :path path :create-only true}
+            {:keys [error receipt]}
+            (cond
+              ;; It was saved before an interruption.
+              (files/receipt conn actor command) {:receipt {:path (files/saved-path conn command)}}
+              text? (locking fence (invoke! host actor :save-file (assoc cmd :basis (files/head conn) :base64 (.encodeToString (java.util.Base64/getEncoder) bytes))))
+              :else (upload! host actor cmd (java.io.ByteArrayInputStream. bytes) (alength bytes) (constantly true)))]
+        (if error
+          {:error error}
+          {:path (:path receipt) :memory memory :oid (when-not (or text? known?) oid)
+           :link (str "simmis:memory/" memory "/" generation "/" (files/head conn) "/"
+                      (str/replace (java.net.URLEncoder/encode ^String (:path receipt) "UTF-8") "+" "%20"))})))))
+
+(defn forget-file!
+  "Take a file away that `keep-file!` saved, for the owner of the room. One beside the history is
+   erased for good. An ordinary one, and the `:page` with what is said in it, are deleted and hidden in all versions."
+  [{:keys [fence file-conn] :as host} owner {:keys [room memory path oid page]}]
+  (try
+    (when-let [{:keys [generation]} (memory-of host owner room #(= memory (:id %)))]
+      (let [conn (file-conn memory)
+            arrange! (fn [kind paths]
+                       (locking fence
+                         (let [there (into #{} (map :path) (:files (files/tree conn)))
+                               paths (cond->> paths (= "delete" kind) (filter there))]
+                           (when (seq paths)
+                             (let [{:keys [error]} (invoke! host owner :arrange-files {:room room :memory memory :generation generation :kind kind :files (mapv #(hash-map :path %) paths)
+                                                                                       :command (str (random-uuid)) :basis (files/head conn)})]
+                               (require! (nil? error) error))))))]
+        (when oid (arrange! "delete" [path]))
+        (arrange! "hide" (cond-> [] page (conj page) (nil? oid) (conj path)))
+        (when oid (large/erase! conn oid owner))))
+    {}
+    (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
+
 (defn fetch
   "A file as a browser gets it by itself: its `:path` with its `:base64` or, of a large
    one, its `:oid` and the `:store` that has it. `target` is that of `:files` or, with a
@@ -1633,6 +1692,26 @@
     (cond (nil? document) nil
           (nil? oid) document
           (nil? state) {:path (:path document) :oid oid :store (large/store (file-conn memory) false)})))
+
+(defn kept-bytes
+  "A file of a room as it is now, for what is done with it in the background. Nil if this person cannot read it."
+  [host actor {:keys [room memory path]}]
+  (when-let [{:keys [generation]} (memory-of host actor room #(= memory (:id %)))]
+    (let [{:keys [base64 store oid]} (fetch host actor {:room room :memory memory :generation generation :path path})]
+      (cond base64 (.decode (java.util.Base64/getDecoder) ^String base64)
+            oid (with-open [in ^java.io.InputStream (lfs-store/open-stream store oid)] (.readAllBytes in))))))
+
+(defn linked-file
+  "The file that a link in a message of a room names, as this person can read it there now: its
+   `:name`, `:size` and a function `:open` for its bytes. Nil if they cannot."
+  [host actor room link]
+  (when-let [[_ memory generation revision path] (re-matches #"simmis:memory/([a-z0-9-]{1,64})/([0-9]{1,9})/([0-9a-f-]{36})/([^\s]+)" link)]
+    (let [path (java.net.URLDecoder/decode ^String (str/replace path "+" "%2B") "UTF-8")
+          {:keys [base64 store oid]} (fetch host actor {:room room :memory memory :generation (parse-long generation) :revision revision :path path})
+          bytes (when base64 (.decode (java.util.Base64/getDecoder) ^String base64))]
+      (cond
+        bytes {:name (last (str/split path #"/")) :size (alength bytes) :open #(java.io.ByteArrayInputStream. bytes)}
+        oid {:name (last (str/split path #"/")) :size (:size (lfs-store/info store oid)) :open #(lfs-store/open-stream store oid)}))))
 
 (defn- observe-experiment! [host parked [room desk {:keys [run batch-basis] :as turn}]]
   (try

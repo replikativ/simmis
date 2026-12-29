@@ -1,6 +1,6 @@
 # Mail and room conversations
 
-[E7–E9 and E11–E16 in the specification](spec.md#conversation) cover room threads,
+[E7–E9 and E11–E17 in the specification](spec.md#conversation) cover room threads,
 controlled mail access and [Telegram groups](#connect-a-telegram-group). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
 
@@ -668,9 +668,21 @@ If Telegram does not say whether a message arrived, it is not sent again. The la
 says **Check** until the owner has looked. If the connection is lost,
 what is said in the room meanwhile stays in the room. Choose **Reconnect** in Room settings.
 
-On a host with a file transcriber you can allow voice messages of up to two minutes and
-4 MiB when connecting. They are written down on the server, and the notice to the group says so. Of pictures
-and files only the kind and the caption is shown.
+#### Files and voice messages
+
+When you have linked your account, the files you send to the group are saved in the Memory of
+the room, in `Telegram/<date>`, and your message in Simmis names them. For this you need the right to edit that Memory. Assistants
+can read them like every file there. Of people without a link the room only shows that they sent a file.
+
+- **Voice messages** and round video messages are written down on the server, if it can turn [speech into text](desktop.md#speech-recognition).
+  The words stand above the recording, and answering an assistant by voice asks it.
+- **Longer recordings and videos** get a page with what is said beside the file, named in the message when it is done.
+- **Files you attach in the main chat** go to the group after the message. What an assistant names does not.
+- **Limits:** a bot gets files of up to [20 MB](https://core.telegram.org/bots/api#getfile) and sends up to
+  [50 MB](https://core.telegram.org/bots/api#sending-files). The message says when a file is too large. Attach it in Simmis instead.
+- **`/forget`** erases your pictures, sound, videos and PDFs for good, in all versions. Word, Excel and text files and the pages with what was
+  said are deleted and hidden in all versions, because they are part of the history. While a Memory has hidden files, it
+  [cannot be cloned](memory.md). The bot does not find a file again that somebody moved or copied.
 
 #### Host and recovery
 
@@ -751,7 +763,7 @@ is required.
 | 3c. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use the paired reviewer with synthetic mail until provider policy review is complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
-| 5a. Telegram group | One conversation with the main chat of a room (E11, E13, E15, E16). | Exercise both directions, the browser, restart, lost and delayed deliveries, linking, withdrawal and erasure. |
+| 5a. Telegram group | One conversation with the main chat of a room (E11, E13, E15–E17). | Exercise both directions, files, the browser, restart, lost and delayed deliveries, linking, withdrawal and erasure. |
 | 5b. Read a public channel | Show it among the posts of a room with Slack (E14). | Check public membership, reader review, edits, withdrawal and logout. |
 | 6. Deliver mail | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
