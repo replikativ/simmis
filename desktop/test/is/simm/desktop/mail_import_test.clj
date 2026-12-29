@@ -244,6 +244,8 @@
                                              {:uid 3 :flags [:deleted] :raw-blob (blob/put-bytes! content-store raw)}])
             (store/update-folder-sync-state! conn eid {:uidvalidity 99}))
           (finally (bk/close! handle))))
+      (with-redefs [blob/open-stream (fn [& _] (is false "must check address before reading blobs"))]
+        (is (thrown? Exception (mi/briefkasten "test" "INBOX" (str root) "another@example.invalid"))))
       (let [snapshot (mi/briefkasten "test" "INBOX" (str root))]
         (mi/publish! snapshot output)
         (is (thrown? Exception (mi/publish! (assoc snapshot :messages [{}]) output)))

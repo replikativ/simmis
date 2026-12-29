@@ -25,6 +25,7 @@
             is.simm.desktop.room-calendar-test
             is.simm.desktop.drive-import-test
             [is.simm.desktop.mail :as mail]
+            [is.simm.desktop.mail-sync :as sync]
             [is.simm.desktop.mail-format :as fmt]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
@@ -766,6 +767,75 @@
                                                    :connection (str (:revision (organization/mail-connection @conn owner folder)))})
                 (f (assoc host :mail mailbox) folder)))))
         (finally (d/release conn))))))
+
+(deftest standing-private-mail-sync
+  (let [owner (random-uuid) actor (str owner)
+        root (.toFile (Files/createTempDirectory "sync" (make-array FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        now (atom 1000) copies (atom []) before (atom (fn [])) answer (atom (constantly ""))
+        file (io/file root "stage")]
+    (try
+      (spit file (json/write-value-as-string sample-mail))
+      (with-mail-organization config owner (random-uuid)
+        (fn [host _]
+          (let [offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
+                             :file (str (io/file root "copy")) :sync {:credential-file "/private"})
+                h (assoc host :mail-root root :organization-id (random-uuid)
+                         :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+                         :reviewers {actor #(@answer %)}
+                         :refresh-mail! (fn [_ _ allowed? commit!]
+                                          (is (allowed?))
+                                          (@before)
+                                          (commit! file #(swap! copies conj @now))
+                                          {:partial true}))]
+            (with-open [m (mail/service h {actor [offer]} identity)]
+              (let [host (assoc h :mail m)
+                    start #(assoc host :mail-sync (sync/service host (fn [] @now)))
+                    id (str (get-in m [:sources actor 0 :id]))
+                    tick #(get-in % [:mail-sync :tasks [actor id] :tick!])
+                    status #(first (mail/settings % actor))
+                    initial (start)
+                    change #(sync/change! %1 actor (constantly true) %2)]
+                (is (:changed (mail/change! host actor {:selection id :connect true})))
+                (let [request (select-keys (status initial) [:selection :revision])]
+                  (is (= :declined (:error (change initial request))))
+                  (is (empty? @copies))
+                  (reset! answer (fn [p] (is (= "mail-sync-v1" (get-in p [:review :action]))) (:id p)))
+                  (is (:changed (change initial request)))
+                  ((tick initial))
+                  (is (= [1000] @copies))
+                  (is (true? (get-in (status initial) [:sync :partial])))
+                  (is (not (str/includes? (pr-str (status initial)) "/private")))
+                  ((get-in initial [:mail-sync :stop!]))
+                  (let [bad (assoc host :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array (repeat 32 1)) "AES"))
+                        locked (assoc bad :mail-sync (sync/service bad #(deref now)))]
+                    (is (get-in (status locked) [:sync :locked?]))
+                    (is (= :denied (:error (change locked request))))
+                    ((tick locked)))
+                  (let [restarted (start)
+                        stop (assoc request :stop (get-in (status restarted) [:sync :id]))]
+                    ((tick restarted))
+                    (is (= [1000] @copies))
+                    (swap! now + sync/interval)
+                    ((tick restarted))
+                    (is (= [1000 @now] @copies))
+                    (reset! before #(is (:changed (change restarted stop))))
+                    (swap! now + sync/interval)
+                    ((tick restarted))
+                    (is (= 2 (count @copies)))
+                    (is (= {} (:sync (status restarted))))
+                    (is (:changed (change restarted request)))
+                    (is (= :changed (:error (change restarted stop))))
+                    (swap! now + sync/lifetime)
+                    ((tick restarted))
+                    (is (= {} (:sync (status restarted))))
+                    (is (:changed (change restarted request)))
+                    (is (:changed (mail/change! host actor (assoc request :connect false))))
+                    ((tick restarted))
+                    (is (= 2 (count @copies))))))))))
+      (finally
+        (d/delete-database config)
+        (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (defn- google-fixture [response calls]
   {:client-id "synthetic.apps.googleusercontent.com"
