@@ -367,6 +367,20 @@
                    (fn [result]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (select-keys result [:error]))))))
+                :shared-editor (swap! state assoc-in [:enquiries :editors x :shared-reply] y)
+                :shared-reply
+                (let [session (:token @link)
+                      location [:enquiries :editors x :shared-reply]
+                      pending {:selection (:selection y) :pending (random-uuid)
+                               :editing (:editing (get-in @state location))}
+                      send? (= :send-shared (:action y))]
+                  (swap! state assoc-in location pending)
+                  ((if send? (:mail-send! transport) (:mail-reply! transport)) session y
+                   (fn [{:keys [error accepted]}]
+                     (when (and (= session (:token @link)) (= pending (get-in @state location)))
+                       (swap! state assoc-in location
+                              (cond-> {:selection (:selection y) :accepted accepted}
+                                error (assoc :editing (:editing pending) :error error)))))))
                 :rehearse-reply
                 (let [session (:token @link)
                       location [:enquiries :editors x :reply-status]
