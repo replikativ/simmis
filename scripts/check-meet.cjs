@@ -1,6 +1,7 @@
 // Join real calls of a Jitsi for Simmis, and try to get in without a right to:
 //   node scripts/check-meet.cjs deploy/meet/simmis.env [speech.wav]
-// With a recording of speech it also asks for a transcript and waits for words. CHROME_BIN names the browser.
+// With a recording of speech it also asks for a transcript and waits for words. RECORD=1 also has the call recorded
+// for ten seconds. CHROME_BIN names the browser.
 // MEET_AT=127.0.0.1:8443 tries a server before its name points to it, with https and any certificate.
 const fs = require('fs'), crypto = require('crypto')
 const {chromium} = require('../desktop/node_modules/playwright-core')
@@ -14,7 +15,7 @@ const part = x => Buffer.from(JSON.stringify(x)).toString('base64url')
 function invitation(room, {name = 'Check', secret = settings.SIMMIS_JITSI_JWT_SECRET, expires = 300} = {}) {
   const now = Math.floor(Date.now() / 1000), app = settings.SIMMIS_JITSI_APP_ID
   const body = part({alg: 'HS256', typ: 'JWT'}) + '.' + part({iss: app, aud: app, sub: '*', room, nbf: now - 600, exp: now + expires,
-    context: {user: {id: crypto.randomUUID(), name}, features: {transcription: true}}})
+    context: {user: {id: crypto.randomUUID(), name}, features: {transcription: true, recording: true}}})
   return body + '.' + crypto.createHmac('sha256', secret).update(body).digest('base64url')
 }
 const failures = []
@@ -73,6 +74,24 @@ async function main() {
       const heard = await second.waitForFunction(() => { const w = words.filter(m => !m.is_interim); return w.length > 1 && w.map(m => m.transcript[0].text).join(' ') },
         null, {timeout: 60000}).then(h => h.jsonValue(), () => null)
       check(heard, 'a participant who is no moderator gets a transcript', heard || '')
+    }
+    if (process.env.RECORD) {
+      // The same commands as those of Simmis, from both, as neither knows who the moderator is
+      const status = on => page => page.waitForFunction(on => {
+        const s = APP.store.getState()['features/recording'].sessionDatas.find(s => s.mode === 'file')
+        return on ? s?.status === 'on' : s?.status === 'off'
+      }, on, {timeout: 90000}).then(() => true, () => false)
+      const enabled = await a.evaluate(() => !!APP.store.getState()['features/base/config'].recordingService?.enabled)
+      check(enabled, 'the calls offer recordings')
+      const moderator = await a.evaluate(() => APP.conference._room.isModerator()) ? a : b
+      await moderator.evaluate(() => APP.conference._room.startRecording({mode: 'file', appData: JSON.stringify({file_recording_metadata: {share: false}})}))
+      check((await Promise.all([a, b].map(status(true)))).every(Boolean), 'the recording starts, and both are told')
+      await a.waitForTimeout(10000)
+      await moderator.evaluate(() => {
+        const s = APP.store.getState()['features/recording'].sessionDatas.find(s => s.status === 'on')
+        return APP.conference._room.stopRecording(s.id)
+      })
+      check((await Promise.all([a, b].map(status(false)))).every(Boolean), 'it stops')
     }
     // Leave, so that the transcriber finishes its file
     for (const page of [a, b]) await page.evaluate(() => APP.conference._room.leave()).catch(() => {})

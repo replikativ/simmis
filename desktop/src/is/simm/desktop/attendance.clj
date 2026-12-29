@@ -7,7 +7,9 @@
     {:error :denied}))
 
 ;; What somebody in a call can tell about it, and what the room hears of that
-(def ^:private told {"heartbeat" nil "captions" :captions "transcript-off" :transcript-off "transcript-on" :transcript-on})
+(def ^:private told {"heartbeat" nil "captions" :captions "transcript-off" :transcript-off "transcript-on" :transcript-on
+                    "video" :video "video-ended" :video-ended "video-off" :video-off "video-on" :video-on "video-busy" :video-busy "video-failed" nil})
+(def ^:private asks {"transcript-ask" :transcript "video-ask" :video})
 
 ;; Only an invitation issued to this session can report its own attendance.
 ;; The embedded client reports presence, not an authoritative Jitsi audit.
@@ -38,14 +40,22 @@
         (do (swap! leases update ticket assoc :joined? true :until (+ now 150000)) {:ok true})
         denied)
       ;; Jitsi starts a transcriber for each who asks at the same moment. One browser asks, the others join it.
-      (and (:joined? lease) (= event "transcript-ask"))
-      (let [asked? (some (fn [[id other]] (and (not= id ticket) (= room (:room other)) (< (- now (:asked other 0)) 20000))) @leases)]
-        (when-not asked? (swap! leases assoc-in [ticket :asked] now))
-        {:ok true :start? (not asked?)})
+      ;; Only a moderator can start the recorder, which no browser knows of itself. So who failed lets another try.
+      (and (:joined? lease) (asks event))
+      (let [kind (asks event)
+            others (for [[id other] @leases :when (and (not= id ticket) (= room (:room other)))] other)
+            since #(- now (get-in %1 [%2 kind] 0))
+            start? (not-any? #(or (< (since % :asked) 20000)
+                                  (and (:failed? lease) (not (:failed? %)) (< (since % :wants) 60000)))
+                             others)]
+        (swap! leases update ticket #(cond-> (assoc-in % [:wants kind] now) start? (assoc-in [:asked kind] now)))
+        {:ok true :start? start?})
       (and (:joined? lease) (or (= event "joined") (contains? told event)))
       (do (some->> (told event) (signal! room actor))
-          (when (= event "transcript-off")
-            (swap! leases update-vals #(cond-> % (= room (:room %)) (dissoc :asked))))
+          (when-let [kind ({"transcript-off" :transcript "video-off" :video} event)]
+            (swap! leases update-vals #(cond-> % (= room (:room %)) (update :asked dissoc kind))))
+          (when (= event "video-failed")
+            (swap! leases update ticket #(-> % (assoc :failed? true) (update :asked dissoc :video))))
           (swap! leases assoc-in [ticket :until] (+ now 150000))
           {:ok true})
       :else denied)))

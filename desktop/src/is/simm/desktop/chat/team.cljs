@@ -129,7 +129,7 @@
     (el/element :small {} (if end "Written down live, with mistakes. The transcript takes its place when it arrives."
                               "Written down live, with mistakes. Everyone in this room sees it."))))
 
-(defn- call-card [pane dispatch! id {:keys [participants start end captioned? transcript heard off]}]
+(defn- call-card [pane dispatch! open-file! id {:keys [participants start end captioned? transcript heard off recordings video? video-off video-busy?]}]
   (el/div {:class "meeting-card"}
     (el/strong {} (if end (str "Call ended · " (max 1 (js/Math.ceil (/ (- end start) 60000))) " min")
                       "Call in progress"))
@@ -145,6 +145,18 @@
                               off (str " · " off " turned off the transcript")
                               captioned? " · Written down"
                               :else "")))
+    (if (seq recordings)
+      (el/span {}
+        (mapv (fn [n {:keys [path]}]
+                (el/button {:key path :class "thread-action" :on-click #(open-file! path)}
+                  (if (next recordings) (str "Watch part " (inc n)) "Watch recording")))
+              (range) recordings))
+      (when-let [note (cond (and video? end) "The recording comes into the Memory of this room when it is ready"
+                            (and video? video-off) (str "Recorded until " video-off " stopped it")
+                            video? "Recorded"
+                            video-off (str "Not recorded, " video-off " turned it off")
+                            video-busy? "Not recorded, the recorder was busy or not running")]
+        (el/element :small {} (str " · " note))))
     (when heard (heard-view heard end))))
 
 (defn- meeting-card [dispatch! text review wiki-run]
@@ -323,7 +335,9 @@
                           (message-editor text #(change! {:text %}) #(editing! nil))
                           ;; A card says what its post says. A post somebody made an issue stays.
                           (and issue (= text (:title issue))) nil
-                          call (call-card pane dispatch! id call)
+                          call (call-card pane dispatch!
+                                          #(some->> (layout/file-link info nil %) ((:open! chat-links)))
+                                          id call)
                           shared (share/card dispatch! (layout/room pane) shared #(reviews/open-thread! dispatch! pane id))
                           transcript? (meeting-card dispatch! text (by-run wiki-run) wiki-run)
                           schedule-ref (activity-panel/inline state dispatch! schedule-ref text)

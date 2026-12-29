@@ -1,11 +1,12 @@
 (ns is.simm.desktop.meeting-test
   (:require [clojure.test :refer [deftest is]]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [jsonista.core :as json]
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.meeting :as meeting]))
 
-(deftest an-invitation-is-for-one-room-and-allows-a-transcript-only
+(deftest an-invitation-is-for-one-room
   (let [issue (meeting/issuer {"SIMMIS_JITSI_URL" "https://meet.example"
                                "SIMMIS_JITSI_JWT_SECRET" (apply str (repeat 32 "x"))} "owner")
         claims (fn [room]
@@ -16,7 +17,7 @@
     (is (= (meeting/conference-id "owner" "studio") room))
     (is (not= room (:room (claims "team"))))
     (is (<= (- exp nbf) 310))
-    (is (= {:user {:id "ada" :name "Ada"} :features {:transcription true}} context))))
+    (is (= {:user {:id "ada" :name "Ada"} :features {:transcription true :recording true}} context))))
 
 (deftest only-the-transcriber-tells-what-is-said
   (let [secret (apply str (repeat 32 "s")) heard (atom [])
@@ -77,6 +78,43 @@
     (is (= [true false] (map start? [b a])) "whoever wants it on again first")
     (event b "left")
     (is (start? a))))
+
+(deftest who-cannot-start-the-recorder-lets-another-try
+  (let [leases (atom {})
+        send! #(attendance/presence! leases (constantly true) "session" "actor" 0 (constantly {:src "preview"}) "Name" %)
+        [a b] (repeatedly 2 #(:ticket (send! {:room "team"})))
+        event #(send! {:room "team" :ticket %1 :event %2})
+        start? #(:start? (event % "video-ask"))]
+    (run! #(event % "joined") [a b])
+    (is (= [true false] (map start? [a b])))
+    (is (:start? (event b "transcript-ask")) "a matter of its own")
+    (event a "video-failed")
+    (is (= [false true] (map start? [a b])) "not the same again")
+    (event b "video-failed")
+    (is (start? a) "unless nobody could")))
+
+(deftest recordings-are-handed-over-once-complete
+  (let [root (.toFile (java.nio.file.Files/createTempDirectory "recordings" (make-array java.nio.file.attribute.FileAttribute 0)))
+        id "0b0c7a5e-0000-4000-8000-000000000001" seen (atom {}) got (atom []) fail? (atom true)
+        directory (io/file root "session") video (io/file directory (str id "_2026-12-28-23-21-14.mp4"))
+        collect! #(meeting/collect! root seen (fn [{:keys [file] :as found}]
+                                                (when @fail? (throw (ex-info "Full" {:reason :space})))
+                                                (swap! got conj (assoc found :file (slurp file)))))]
+    (io/make-parents video)
+    (spit video "film")
+    (spit (io/file directory "metadata.json") "{}")
+    (collect!)
+    (is (empty? @seen) "still being written")
+    (spit (io/file directory "finished") "")
+    (collect!)
+    (is (= :space (:reason (get @seen directory))))
+    (reset! fail? false)
+    (collect!)
+    (is (and (empty? @got) (.exists video)) "not again at once")
+    (reset! seen {})
+    (dotimes [_ 2] (collect!))
+    (is (= [{:conference id :file "film" :at (.toEpochMilli (java.time.Instant/parse "2026-12-28T23:21:14Z"))}] @got))
+    (is (empty? (.listFiles root)) "the Memory has the only one")))
 
 (deftest withdrawal-retires-only-the-lost-room
   (let [leases (atom {}) events (atom [])

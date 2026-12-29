@@ -191,7 +191,9 @@
                                                                                  (= (:proposals result) (get-in % [:enquiries :proposals])))
                                                                               (get-in % [:enquiries :names])
                                                                               (nav/labels (:directory result) (:owned result) (:proposals result)))}
-                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing :issues])))))))))
+                                                   (select-keys result [:actions :manage-actions :loaded :rooms :directory :owned :browsers :pages :documents :version :accounting :activity :search :briefing :issues]))))
+                           ;; Not in a watch of the state. What this changes would be shown, and then what was before it.
+                           (call/follow! @state))))))
             (enter! [{:keys [token actor name] :as session}]
               (reset! link session)
               (save! js/sessionStorage session-key session)
@@ -545,9 +547,7 @@
                             (show-location!)))]
       (add-watch state ::call (fn [_ _ old next]
                                 (when (not= (get-in old [:meeting :ticket]) (get-in next [:meeting :ticket]))
-                                  (when-let [close! (get-in old [:meeting :dispose!])] (close!)))
-                                (when (not= (get-in old [:enquiries :directory]) (get-in next [:enquiries :directory]))
-                                  (call/follow! next))))
+                                  (when-let [close! (get-in old [:meeting :dispose!])] (close!)))))
       (add-watch state ::project
                  (fn [_ _ old next]
                    (let [typing? (session/typing? old next)

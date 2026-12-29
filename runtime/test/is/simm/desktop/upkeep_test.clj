@@ -2,12 +2,13 @@
   "How agents keep the wiki of a room, and what they take from its meetings."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [dvergr.discourse :as d]
             [is.simm.desktop.automation :as automation]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
@@ -542,6 +543,57 @@
                  (assoc docs "Journal/other/2026.md" "extra")]]
       (is (= :journal (assess bad)) (keys bad)))))
 
+(deftest a-long-transcript-takes-several-files
+  (let [said (map #(str "9:00  Jo: " % " " (str/join (repeat 990 "ä"))) (range 300))
+        pages (transcript/pages (map #(str "Meeting · then – later · 1/2\n" (str/join "\n" %)) (partition-all 10 said)))]
+    (is (< 2 (count pages)))
+    (is (every? #(<= (alength (.getBytes ^String % "UTF-8")) files/max-text-bytes) pages))
+    (is (every? #(str/starts-with? % "# Meeting · then – later\n\n9:00") pages))
+    (is (= said (mapcat #(drop 2 (str/split % #"\n+")) (map #(str "x\n" %) pages))) "nothing is lost or said twice")))
+
+(deftest a-recording-comes-into-the-memory
+  (fixture
+   (fn [open _]
+     (open
+      (fn [host call]
+        (let [memory (:native-id host) conn ((:file-conn host) memory)
+              paths #(set (map :path (:files (files/tree conn))))
+              film (doto (java.io.File/createTempFile "film" ".mp4") (spit "moving pictures"))
+              card #(some :call (:chat (call :workspace {})))
+              _ (ops/call-presence! host c/room (:owner host) :joined)
+              _ (ops/call-presence! host c/room (:owner host) :video)
+              _ (is (= {:transcript false :video true} (:call-goes-on (some #(when (= c/room (:id %)) %) (:directory (call :rooms {}))))) "for who joins later")
+              start (:start (card)) before (paths)
+              found {:conference "sample" :at start :file film}
+              deliver! #(ops/receive-recording! host (constantly "sample") %)]
+          (is (thrown? Exception (deliver! (assoc found :conference "another"))))
+          (is (= before (paths)))
+          (ops/call-presence! host c/room (:owner host) :finished)
+          (with-redefs [ops/call-event! (fn [& _] (throw (ex-info "Stopped" {})))]
+            (is (thrown? Exception (deliver! found)) "in the Memory, and not yet on the card"))
+          (dotimes [_ 2] (deliver! found))
+          (let [[path & more] (map :path (:recordings (card)))]
+            (is (nil? more) "delivered once")
+            (is (re-matches #"Calls/\d{4}-\d\d-\d\d [^/]+/\d\d\.\d\d recording\.mp4" path))
+            (is (= [(.length film) nil] ((juxt :size (comp :state :large)) (files/document conn {:path path}))) "beside the history, though it is small")
+            (testing "a second part has a name of its own"
+              (deliver! (assoc found :at (inc start)))
+              (is (= [path (str/replace path "recording" "recording 2")] (map :path (:recordings (card))))))
+            (testing "a delivery again does not copy the video again"
+              (with-redefs [large/put! (fn [& _] (throw (ex-info "Copied" {})))]
+                (deliver! found))
+              (is (= 2 (count (:recordings (card))))))
+            (testing "the transcript lies next to it"
+              (dotimes [_ 2]
+                (ops/receive-meeting! host (constantly "sample")
+                  {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))
+                   :parts ["Meeting · then – later · 1/2\nParticipants · Jo, Kim\n9:00  Jo: *We* take it" "Meeting · then – later · 2/2\nParticipants · Jo, Kim\n9:01  Kim: Fine"]}))
+              (let [page (str/replace path "recording.mp4" "transcript.md")]
+                (is (= "# Meeting · then – later\n\nParticipants · Jo, Kim\n\n9:00  Jo: \\*We\\* take it\n\n9:01  Kim: Fine\n"
+                       (:text (files/document conn {:path page}))))
+                (is (= 3 (count (remove before (disj (paths) ".gitattributes")))))))
+            (.delete film))))))))
+
 (deftest room-call-history
   (fixture
    (fn [open _]
@@ -559,6 +611,16 @@
             (is (= (join (:owner host)) (join (:owner host))))
             (let [tell #(do (ops/call-presence! host c/room (:owner host) %) (:call-off (room)))]
               (is (= ["Owner" "Owner" nil] (map tell [:transcript-off :transcript-off :transcript-on]))))
+            (testing "its video is a matter of its own"
+              (is (true? (:offer-video? (room))))
+              (is (:receipt (call :set-call-default (assoc settings :command (uuid) :kind "video" :basis (:call-version (room))))))
+              (is (= [false false] ((juxt :offer-video? :offer-captions?) (room))))
+              (let [tell #(do (ops/call-presence! host c/room (:owner host) %)
+                              (let [r (room)] [(:video-off r) (:video-busy? r) (:video (:call-goes-on r)) (contains? (:call-wished r) :video) (:call-off r)]))]
+                (is (= [["Owner" nil false false nil] [nil nil false true nil] [nil true false true nil] [nil nil false true nil]
+                        [nil nil true true nil] ["Owner" nil true false nil] ["Owner" nil false false nil]]
+                       (map tell [:video-off :video-on :video-busy :video-on :video :video-off :video-ended]))
+                    "it goes on until Jitsi says that it ended")))
             (let [card (last (:chat (call :workspace {})))
                   start (get-in card [:call :start])
                   event {:conference "sample" :start (str (java.time.Instant/ofEpochMilli start))

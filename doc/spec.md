@@ -344,9 +344,10 @@ file would be exported from, so every part of the tree has a place in the text:
   **Planned** Live discussion and external replies. An attachment never forwards posts.
   Sending outside requires a separate decision for the reviewed sender, audience and
   content (C4, C5, D8).
-* **E10** A call is written down unless somebody in it turns that off, or the room is set otherwise. Everyone is told
-  before they join. The no of one person counts for the whole call, and what is still said is then refused.
-  `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`
+* **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
+  before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
+  still said is then refused. Both end as files in the Memory of the room, a recording as one that can be erased (C12).
+  `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`, `upkeep_test/a-recording-comes-into-the-memory`
 
 ## Decisions
 

@@ -15,8 +15,9 @@ x-names: &names
   ENABLE_AUTH: "1"
   ENABLE_GUESTS: "0"
   AUTH_TYPE: jwt
-  # Only with the profile transcription
-  ENABLE_TRANSCRIPTIONS: "${COMPOSE_PROFILES:+1}"
+  # Only with the profiles transcription and recording. Without recording, any profile means transcription
+  ENABLE_TRANSCRIPTIONS: "${MEET_TRANSCRIPTION-${COMPOSE_PROFILES:+1}}"
+  ENABLE_RECORDING: "${MEET_RECORDING:-}"
 services:
   web:
     <<: *common
@@ -50,6 +51,8 @@ services:
       JVB_AUTH_PASSWORD: ${MEET_JVB_PASSWORD:?}
       JIGASI_XMPP_PASSWORD: ${MEET_JIGASI_PASSWORD:?}
       JIGASI_TRANSCRIBER_PASSWORD: ${MEET_TRANSCRIBER_PASSWORD:?}
+      JIBRI_XMPP_PASSWORD: ${MEET_JIBRI_PASSWORD:-}
+      JIBRI_RECORDER_PASSWORD: ${MEET_RECORDER_PASSWORD:-}
     healthcheck: &healthy {test: [CMD, healthcheck.sh], interval: 30s, timeout: 10s, start_period: 60s}
     mem_limit: 256m
   # Starts and ends calls
@@ -120,6 +123,27 @@ services:
       timeout: 10s
       start_period: 10m
     mem_limit: 2g
+  # Joins a call as a hidden browser and films it into the directory recordings. One call at a time
+  recorder:
+    <<: *common
+    profiles: [recording]
+    image: ghcr.io/jitsi/jibri:stable-11653
+    tmpfs: ["/run:size=256M,mode=1777,exec", "/tmp:size=1G,mode=1777"]
+    shm_size: 2gb
+    environment:
+      <<: *names
+      JIBRI_XMPP_PASSWORD: ${MEET_JIBRI_PASSWORD:-}
+      JIBRI_RECORDER_PASSWORD: ${MEET_RECORDER_PASSWORD:-}
+      JIBRI_INSTANCE_ID: recorder
+      JIBRI_RECORDING_FRAMERATE: "15"
+      JIBRI_FINALIZE_RECORDING_SCRIPT_PATH: /finished.sh
+      DISPLAY: ":0"
+    volumes:
+      - ./recordings:/storage
+      - ./finished.sh:/finished.sh:ro
+    depends_on: [prosody]
+    cpus: ${MEET_RECORDER_CPUS:-3}
+    mem_limit: 3g
 networks:
   meet:
     name: simmis-meet

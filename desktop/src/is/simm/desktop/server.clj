@@ -270,6 +270,7 @@
                        #(mapv (fn [entry] (cond-> entry
                                             (:meeting host) (assoc :meeting? true)
                                             (:captions? host) (assoc :captions? true)
+                                            (:records-calls? host) (assoc :records-calls? true)
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
@@ -843,7 +844,8 @@
                    :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!)))
             (fn [instance]
               (let [instance (assoc instance :git-sync (assoc git :credential-key credential-key))
-                    inbox (when issue (System/getenv "SIMMIS_TRANSCRIPTS_DIR"))
+                    inbox (when issue (not-empty (System/getenv "SIMMIS_TRANSCRIPTS_DIR")))
+                    recordings (when issue (not-empty (System/getenv "SIMMIS_RECORDINGS_DIR")))
                     leases (atom {})
                     narrate (local-narrator)
                     sessions (atom {})
@@ -872,11 +874,12 @@
                 (with-open [calendars (:service calendar)
                             mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to vectors of private mail sources")
                                                   #(some-> (get @streams %) channel/invalidate!))
-                            watcher (meeting/watch! inbox receive! expire!)]
+                            watcher (meeting/watch! inbox receive! expire! recordings
+                                                    (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
-                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
+                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})
