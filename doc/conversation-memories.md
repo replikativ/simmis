@@ -760,7 +760,8 @@ without access to the room, so do not ask there about what they should not see.
 
 Ten questions can be open at once, and each waits up to ten minutes while the room is
 busy. If Telegram does not confirm an answer, it is not sent again. The group in
-Simmis says so. `/forget@YourBot` or **Unlink** ends asking. Neither removes earlier
+Simmis lists it until the owner chooses **I checked Telegram**. Choosing another
+agent ends open questions. `/forget@YourBot` or **Unlink** ends asking. Neither removes earlier
 questions from the room, where their authors can delete them.
 
 #### Host and recovery

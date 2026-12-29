@@ -2632,7 +2632,7 @@
         key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
         room (str (random-uuid))
         queue (java.util.concurrent.LinkedBlockingQueue.)
-        external (atom nil) sent (atom []) broken (atom false) ids (atom 0) paired (atom false)
+        external (atom nil) organization (atom nil) sent (atom []) broken (atom false) ids (atom 0) paired (atom false)
         state #(deref (:state @external))
         people {"Ada" 47 "Kim" 88 "Lee" 99}
         message (fn [sender text & [more]]
@@ -2733,8 +2733,35 @@
                   (reset! broken true)
                   (say! (message "Ada" "@FoundersBot Still there?"))
                   (answered 5)
-                  (is (int? (:unanswered (look ada))))
-                  (reset! broken false))
+                  (is (= 1 (count (:unanswered (look ada)))))
+                  (reset! broken false)
+                  (say! (message "Ada" "@FoundersBot And now?"))
+                  (is (str/includes? (:text (answered 6)) "Local rehearsal"))
+                  (is (= 1 (count (:unanswered (look ada)))) "a later answer does not hide it")
+                  (is (= :denied (:error (act kim {:action :checked})))))
+                (testing "a reply to an answer that has moved into a page still asks"
+                  (swap! (:state @external) assoc :rows [])
+                  (say! (message "Ada" "Once more?" {:reply_to_message {:message_id 1001 :from {:id 3377}}}))
+                  (is (str/includes? (:text (answered 7)) "Local rehearsal")))
+                (testing "open questions end with the attachment, the agent and the time they may wait"
+                  (let [s (state) n (count @sent) rows (count (chat ada)) now (System/currentTimeMillis)
+                        ask {:id (str (random-uuid)) :sender 47 :person (get-in s [:links 47]) :message 3 :text "Late" :at now}
+                        host (fn [state & [more]]
+                               (merge {:external (assoc @external :state (atom state) :write! identity :now (constantly now))
+                                       :fence (Object.) :organization @organization :notify! (fn [])} more))
+                        run! (fn [state & [more]]
+                               (let [h (host state more)] (telegram-ask/drive! h) @(:state (:external h))))]
+                    (is (= [] (:asks (run! (assoc-in (assoc s :asks [ask]) [:path :generation] -1)))))
+                    (let [closed (run! (assoc s :asks [ask]) {:reviewers {(str (get-in s [:audience :owner])) true}})]
+                      (is (nil? (:answers closed)))
+                      (is (empty? (:asks closed))))
+                    (is (= [n rows] [(count @sent) (count (chat ada))]))
+                    (let [h (host (assoc s :asks [ask]))]
+                      (telegram-ask/change! h (str (:person ask)) {:action :answers :agent (str (random-uuid))} true false)
+                      (is (empty? (:asks @(:state (:external h))))))
+                    (swap! (:state @external) assoc :asks [(update ask :at - 600000)])
+                    (is (str/includes? (:text (answered 8)) "waited too long"))
+                    (is (= rows (count (chat ada))))))
                 (is (= [{:id "b"}] (:asks (telegram-ask/restored {:asks [{:id "a" :at 1 :sending? true} {:id "b"}]}))))
                 (when (Boolean/getBoolean "simmis.test.room-mail")
                   (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "ask")]
@@ -2751,6 +2778,7 @@
                     (is (= n (count @sent))))))))
           {:credit 1000000 :allowance 100000
            :stores-setup (fn [conn]
+                           (reset! organization conn)
                            (update (telegram-store/stores root key (organization/id @conn)) :create
                                    (fn [create] #(reset! external (create %)))))}))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

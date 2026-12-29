@@ -81,8 +81,10 @@ async function run() {
       const ask = page.locator('.telegram-ask');
       await ask.locator('summary').click();
       await ask.getByText('Your Telegram account is linked.').waitFor();
-      await ask.getByText(/may not have reached the group/).waitFor();
+      await ask.getByText(/uncertain whether the answers/).waitFor();
       if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/ask.png'});
+      await button('I checked Telegram').click();
+      await ask.getByText(/uncertain whether the answers/).waitFor({state:'detached'});
       await button('Unlink').click();
       await button('Link my Telegram account').click();
       await ask.getByText(/^\/link@FoundersBot [a-z0-9]{10}$/).waitFor();

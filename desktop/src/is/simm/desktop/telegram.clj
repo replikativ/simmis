@@ -203,7 +203,7 @@
       (update :rows (partial mapv #(-> % (dissoc :remote :parent :thread) (assoc :moved? true))))
       (update :pages (partial mapv (constantly {})))
       (update :asks (partial mapv #(dissoc % :message)))
-      (dissoc :draft)))
+      (dissoc :draft :answer-ids)))
 
 (defn- voice-text [host token message]
   (let [{:keys [file_size duration file_id]} (:voice message)]

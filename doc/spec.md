@@ -499,8 +499,10 @@ file would be exported from, so every part of the tree has a place in the text:
   start the agent, with whose rights and who pays. The agent gets that one message
   and nothing else of the group. The published answer goes to the whole group. It is
   recorded before it is sent and never sent twice. Withdrawing, unlinking, leaving the
-  room or losing the connection ends open questions. A new owner decides again. Not
-  available to who confirms outside actions in a terminal.
+  room, choosing another agent or losing the connection ends open questions. A question
+  that waited ten minutes starts nothing. Uncertain answers stay listed until the owner has
+  checked them. A new owner decides again. Not available to who confirms outside actions in
+  a terminal, also if that is set up later.
   `server_test/asking-an-agent-from-telegram`
 
 ## Decisions

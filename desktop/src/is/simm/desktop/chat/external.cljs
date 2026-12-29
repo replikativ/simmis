@@ -209,7 +209,7 @@
         name (or (:name chosen) "The agent")
         busy? (or (boolean pending) (and keep? (not online?)))
         request! #(dispatch! [:conversation-source pane (assoc % :path {:room room :version version})])]
-    (when (or owner? answers)
+    (when (or owner? answers unanswered)
       (el/element :details {:class "telegram-help telegram-ask" :key "ask"}
         (el/element :summary {} (str (if answers (str "Ask " name " from Telegram") "Ask an agent from Telegram")
                                      (when (pos? (or asking 0)) (str " · " asking " open"))))
@@ -242,7 +242,11 @@
               :else
               (el/button {:class "desk-action" :disabled busy? :on-click #(request! {:action :link})} "Link my Telegram account"))))
         (when unanswered
-          (el/p {:role "alert"} (str "An answer of " (.toLocaleString (js/Date. unanswered)) " may not have reached the group. It is in this room.")))
+          (el/div {}
+            (el/p {:role "alert"} (str "It is uncertain whether the answers to these questions reached the group: "
+                                       (str/join ", " (map #(.toLocaleString (js/Date. %)) unanswered)) ". Nothing is sent again. The answers are in this room."))
+            (when owner?
+              (el/button {:class "thread-action" :disabled (boolean pending) :on-click #(request! {:action :checked})} "I checked Telegram"))))
         (when error
           (el/p {:role "alert"} (if (= error :terminal) "You confirm what is sent in a terminal, so no agent can answer by itself." "That did not work. Check this attachment.")))))))
 

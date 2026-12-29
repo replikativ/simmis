@@ -99,7 +99,7 @@
                         (selected host (:room path)))]
       (let [host (assoc host :external external)]
         (case action
-          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over :answers :link :unlink)
+          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over :answers :checked :link :unlink)
           ((if (= "Slack" (:provider external)) slack/change! telegram/change!) host actor data active?)
           (:send :review :edit :discard :suggest :resolve) (delivery/change! host actor data active?)
           :attach (source/attach! host actor data active?)
