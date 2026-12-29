@@ -187,6 +187,21 @@
                                 (usd (:budget-at-start entry)) " available at start")))
                 (when-let [{:keys [label path]} (:measurement entry)]
                   (el/p {} (str label " · " path " · " (session/measurement-summary (:measurement entry)))))
+                (when-let [{:keys [seed seconds repetitions]} (get-in entry [:measurement :batch])]
+                  (let [{:keys [batch_id attempt means mean-se result-id]} (get-in entry [:measurement :job])]
+                    (el/details {}
+                      (el/summary {} (str "Simulation · seeds " seed "–" (+ seed repetitions -1)
+                                          " · " seconds " s each · two replays"))
+                      (when batch_id (el/p {} (str "Batch " batch_id " · attempt " attempt)))
+                      (when result-id (el/p {} (str "Result " result-id)))
+                      (when means
+                        (el/div {}
+                          (el/strong {} "Metric means across seeds")
+                          (mapv (fn [[metric value]]
+                                  (el/p {:key (str metric)}
+                                    (str (name metric) " · " value
+                                         (when-let [se (get mean-se metric)] (str " · standard error " se)))))
+                                (sort-by key means)))))))
                 (el/element :small {}
                   (str (cond (:published? entry) "Reply published"
                              (:silent? entry) "No reply requested"

@@ -34,10 +34,17 @@
 (def collection-command (assoc file-fields :path text-field :command id-field :basis text-field))
 (def create-fields {:command id-field :parent id-field :title (assoc text-field :maxLength 80)})
 
+(def ^:private sample-fields
+  {:seconds {:type "integer" :minimum 1 :maximum 60}
+   :workers {:type "integer" :minimum 1 :maximum 2}
+   :repetitions {:type "integer" :minimum 1 :maximum 100000}
+   :seed {:type "integer" :minimum 0 :maximum 2147483647}})
+
 (def model-fields {:thread id-field :review id-field :evaluation id-field :stack {:type "boolean"} :repair {:type "integer" :minimum 1 :maximum 2}
                    :max-microdollars {:type "integer" :minimum 1 :maximum 1000000000000}
                    :workflow (object {:path (assoc text-field :maxLength 512) :source-id id-field
                                       :output (assoc text-field :maxLength 512)
+                                      :batch (object sample-fields (vec (keys sample-fields)))
                                       :timeout-ms {:type "integer" :minimum 1 :maximum 600000}}
                                      [:path :source-id :timeout-ms])
                    :activation id-field :messages text-field
@@ -77,11 +84,10 @@
             [:sheet])))
 
 (def batch-fields
-  {:batch {:type "string" :enum ["start" "status" "cancel" "resume"]}
-   :batch_id id-field :attempt id-field :verify {:type "boolean"}
-   :workers {:type "integer" :minimum 1 :maximum 2}
-   :repetitions {:type "integer" :minimum 1 :maximum 100000}
-   :seed {:type "integer" :minimum 0 :maximum 2147483647}})
+  "Only options that identify a batch in simmis_simulation. Trials also take seconds."
+  (assoc (dissoc sample-fields :seconds)
+         :batch {:type "string" :enum ["start" "status" "cancel" "resume"]}
+         :batch_id id-field :attempt id-field :verify {:type "boolean"}))
 
 (def batch-guide
   (str "For the room owner, batch=start repeats a pinned playtest in the background from init, "
@@ -137,8 +143,8 @@
    :simulation-job [batch-guide :admin
                     (merge batch-fields file-fields
                            {:proposal id-field :version {:type "integer" :minimum 1} :tip text-field
+                            :seconds (:seconds sample-fields)
                             :path (assoc text-field :maxLength 512)
-                            :seconds {:type "integer" :minimum 1 :maximum 60}
                             :inputs (assoc text-field :maxLength 20000)})
                     [:memory :generation :path :proposal :version :tip :batch]]
    :read-proposal ["Read a proposal to change a Memory, including its versions, commits and changed files, what is missing before it is accepted, and what people say about it. On the latest draft, see proposal.evaluations for the owner’s optional checks by id and file. The rooms command lists proposals, and with each Memory the address for git clone as git. Reviewers find the branches of agents at the address with -review before .git. Supply version to compare an earlier one, path for a file whose texts were left out, and side as well for its original bytes as base64. The files command with this proposal reads its files, and everything else in the Memory with it. With effects=true, read instead which functions, sections and cells it changes, and what else in the Memory uses these, those of removed ones first. With findings=true, read instead what checks find in its Clojure code that they did not find before, such as text from a request that names a file. That can take a minute." :signed-in
@@ -312,7 +318,7 @@
                       :helper-reserve {:type "integer" :minimum 1 :maximum 1000000000000}) [:command :agent]]
    :agent-memories ["List the attached Memories an agent assignment can find in this room: rights, operations and bounded summaries, never page titles. Its model context receives titles, ids, rights and counts." :admin
                     {:agent id-field} [:agent]]
-   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. For a revision, check context.review-basis for the tip and status. Pass context.digest as context-digest to pin the request. For workflow, inspect read-proposal with version, path and side=after. Supply path, document.source-id and timeout-ms. Optional output names the expected file, without limiting writes. Review access and evaluations in the preview. To select a check, preview again with its evaluation id before ask-model." :ask
+   :model-context ["Preview an ask-model request without spending or posting. Returns context counts, source proof and history IDs. For a revision, check context.review-basis for the tip and status. Pass context.digest as context-digest to pin the request. For workflow, inspect read-proposal with version, path and side=after. Supply path, document.source-id and timeout-ms. Optional output names the expected file, without limiting writes. Review access and evaluations in the preview. To select a check, preview again with its evaluation id before ask-model. For a .model.clj output with a check, workflow.batch can specify seed, repetitions, seconds and workers for verified replay before scoring." :ask
                    (assoc model-fields :unaddressed {:type "boolean"}) [:agent]]
    :steer-model ["Add a message to a running task. This wakes a coordinator waiting for helpers. The agent reads it before its next model step, with any others added since the last one. If it has just written its answer, it takes one more step and posts one complete answer. A message stays unread if the Run stops, fails or has no steps or credit left. Only the person the Run works for can steer it. Inspect guidance on model-run." :ask
                  {:command id-field :run id-field :text text-field} [:command :run :text]]

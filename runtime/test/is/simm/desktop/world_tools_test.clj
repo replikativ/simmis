@@ -120,6 +120,7 @@
                    (world-tools/tried run)))
             (testing "mistakes are answered"
               (doseq [[pattern changes] [[#"title" {:title " "}] [#"nothing is different" {:inputs "[]"}] [#"before seconds" {:seconds 1 :inputs "[{\"at\": 5, \"value\": {}}]"}]
+                                         [#"batch requires a pinned playtest" {:seed 7}]
                                          [#"no copy 7" {:copy 7}] [#"of a Memory" {:path "/tmp/pond.model.clj"}]
                                          [#"Refused: denied" {:path "/memories/secret/pond.model.clj"}]]]
                 (is (re-find pattern (str (attempt! changes))))))

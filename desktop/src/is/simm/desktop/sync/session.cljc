@@ -714,14 +714,20 @@
                  (not-any? #(= id (:reply %)) chat))
         {:id id :handle handle :reason reason}))))
 
-(defn measurement-summary [{:keys [phase score cases output]}]
+(defn measurement-summary [{:keys [phase score cases output batch job]}]
   (when phase
     (str (if-let [v (:version output)] (str "Draft v" v " · ") "Draft check · ")
+         (when (:repeatable? job) (str (:done job) " seeds replayed · "))
          (case phase
            :waiting "waiting for the agent"
+           :batch-ready "waiting for simulation"
+           :batch-busy "waiting for simulation workers"
+           :sampling (str (:done job) " of " (:repetitions batch) " seeds checked")
+           :batch-stopped (if (:mismatch job) "replay mismatch, no score"
+                              (str "simulation stopped after " (:done job) " seeds, no score"))
            :checking "checking"
            (:matched :mismatch) (str (:passed score) " of " cases " matched")
-           :stale "draft changed, score discarded"
+           :stale (if batch "draft or experiment changed, score discarded" "draft changed, score discarded")
            :incomplete "Run incomplete"
            :interrupted "check interrupted"
            :denied "access changed"

@@ -41,11 +41,13 @@
     (into [] (comp (remove #(removed (:path %))) (map #(dissoc % :check)))
           (offers registry room draft))))
 
-(defn progress [{:keys [revision-plan status run measurement]} active]
+(defn progress [{:keys [revision-plan status run measurement workflow published?]} active]
   (merge (:evaluation revision-plan)
+         (select-keys workflow [:batch])
          (or measurement
              {:phase (cond
                        (#{:running :stopping} status) :waiting
+                       (:batch workflow) (if published? :batch-ready :incomplete)
                        (= run active) :checking
                        :else :interrupted)})))
 
@@ -58,12 +60,17 @@
 (defn measure!
   "Run outside the room lock. Recover the pinned checker from trusted
    configuration, then let the review program verify receipt and output."
-  [invoke! registry room {:keys [actor command run context revision-plan agent route workflow]}]
+  [invoke! registry room {:keys [actor command run context revision-plan agent route workflow
+                                 memory-authority measurement]}]
   (let [{:keys [review memory version tip evaluation]} revision-plan
         draft (cond-> (assoc revision-plan :id review)
                 (:output workflow) (assoc :paths [(:output workflow)]))
         {:keys [id path cases check]} (resolve! registry room draft (:id evaluation))]
-    (review/measure! {:invoke! invoke! :room room :actor actor :evaluation id :cases cases :check check}
+    (review/measure! (cond-> {:invoke! invoke! :room room :actor actor :evaluation id :cases cases :check check}
+                       (:batch workflow)
+                       (assoc :experiment (assoc (:batch workflow) :generation
+                                                (get-in memory-authority [:bounds [memory :main] :generation]))
+                              :resume measurement))
                      {:run run :command command
                       :basis {:proposal review :memory memory :version version :tip tip
                               :path path :agent agent :route route :digest (:digest context)}})))

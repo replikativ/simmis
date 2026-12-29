@@ -528,13 +528,38 @@ the chosen top-level `evaluation` ID. Pass the unchanged request and final
 command ID. Reuse it on retry. The host verifies the seeded source before
 execution. A fresh command can start fresh work.
 
-The private exercise above additionally journals the verified simulation
-batch before independent measurement. An ordinary room Run with a check
-measures its next draft directly. A batch is a separate simulation job.
+### Follow a simulation after the coordinator finishes
 
-After a disconnect, reopen the journal and use `advance!` as above.
-The journal follows the original Run. A terminated program cannot restart
-from the middle of its source. A new Run requires another approval.
+For a `.model.clj` output, choose a check and open **Optional simulation
+batch before scoring**. Set the first seed, seed count, duration and worker
+count. Choose **Add batch to preview** and confirm the number of simulations
+with **Run once with batch**. To measure the next draft directly, omit the batch.
+The program timeout and spending limit cover the coordinator and helpers.
+The simulation and trusted checker run separately on the instance.
+
+Through MCP include these fields inside `workflow` along with the reviewed
+source, timeout and output. Keep the selected `evaluation` at the top level.
+
+```clojure
+:batch {:seed 27 :repetitions 8 :seconds 1 :workers 2}
+```
+
+The instance follows the published Run using the same review program as the
+private exercise. It waits for capacity and runs the exact successor twice
+per seed from initialization with no inputs. The thread and Runs show
+progress. Read `run.measurement` in `simmis_model-run` for the output version,
+job, metric means and separate score. A checker must be safe to repeat if
+the process exits before recording the result. Keep its reference data and
+basis stable across restarts.
+
+On restart Simmis follows the recorded batch ID. Before the ID was recorded,
+the same settings on the same version identify the existing job. Changing the
+draft, engine or authority invalidates continued sampling. For an interrupted
+or cancelled batch, use `simmis_simulation-job` with the same room, Memory,
+generation, proposal, output version, tip and path, `batch="resume"`, and
+the recorded `batch_id` and `attempt`. A replay mismatch cannot be resumed.
+No recovery step starts another coordinator. A terminated program needs a
+new approval. For a separately opened private journal use `advance!` as above.
 
 ## Two execution modes, independent of how calls are paid for
 

@@ -534,6 +534,15 @@ the others follow. An organization is such a room together with the rooms that f
   `draft_evaluation_test/sharing-an-agent-does-not-share-workflow-approval`,
   `draft_evaluation_test/saving-the-workflow-page-invalidates-an-earlier-preview`,
   `layout_test/chat-links-name-files-as-agents-do`
+  For a workflow producing a model, the owner may include a verified S7
+  batch before the selected check. The preview binds the simulation settings,
+  engine and authority. After publication the instance follows the Run from
+  the room journal, without holding the coordinator or hiring it again. Only
+  the exact successor and a settled repeatable batch can proceed to scoring.
+  Reopening resumes observation. A stopped batch needs an explicit owner
+  resume on its recorded attempt. The room distinguishes replay from scoring.
+  `draft_evaluation_test/a-published-workflow-can-finish-its-experiment-after-reopen`,
+  `session_test/simulation-progress-and-checks-have-distinct-outcomes`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   A program with fixed inputs can be stopped. It takes no mid-Run instructions.
   `session_test/steer-only-the-assignment-in-this-thread`

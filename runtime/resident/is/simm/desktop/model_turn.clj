@@ -118,7 +118,12 @@
                                  (partial mapv #(if (:step %) % (assoc % :step (:step row)))))
       :stop-model (-> s (assoc-in [:receipts command] row)
                       (assoc-in [:turns run :status] :stopping))
-      :model-evaluated (assoc-in s [:turns run :measurement] result)
+      :model-evaluated
+      (cond-> (assoc-in s [:turns run :measurement] result)
+        (and (get-in s [:turns run :batch-basis])
+             (or (get-in result [:job :mismatch])
+                 (not (#{:batch-busy :sampling :batch-stopped} (:phase result)))))
+        (update :experiments disj run))
       :model-result
       (let [pending (:pending-route s)
             ;; The assignment revision also fences workspace access. Advance it
@@ -147,6 +152,7 @@
       :model-published
       (let [{:keys [actor agent session]} (get-in s [:turns run])]
         (cond-> (assoc-in s [:turns run :published?] true)
+          (get-in s [:turns run :batch-basis]) (update :experiments (fnil conj #{}) run)
           (get-in s [:turns run :suggestion]) (assoc-in [:suggestions run] (get-in s [:turns run :suggestion]))
           session (assoc-in [:direct-head [actor agent session]] run))))))
 
@@ -579,12 +585,14 @@
                   :agent agent :route route :review proposal :repair repair
                   :text "Automatic repair requested by the owner. Fix the failing required checks and rerun the relevant tests."})))))
 
-(defn- record-measurement! [{:keys [state measure! notify!] :as host} {:keys [run] :as turn}]
-  (notify!)
+(defn record-measurement! [{:keys [state measure! notify!] :as host} {:keys [run measurement] :as turn}]
   (let [result (try (measure! turn)
                     (catch Exception _ {:phase :check-failed}))]
-    (locking state
-      (journal/record! host fold {:op :model-evaluated :run run :result result}))))
+    (when (not= result measurement)
+      (locking state
+        (journal/record! host fold {:op :model-evaluated :run run :result result}))
+      (notify!))
+    result))
 
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
@@ -599,9 +607,11 @@
                    (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
                    (result! host run outcome)
                    (when (get-in @state [:turns run :settled?]) (allowance/try-settle! host)))
-                 ;; The worker owns the check through shutdown. Its read operations
-                 ;; enter the room through the usual fence, outside the state lock.
-                 (when (:evaluation turn) (record-measurement! host turn))
+                 ;; Direct checks belong to this worker. The instance follows
+                 ;; verified batches from publication, even after a reopen.
+                 (when (and (:evaluation turn) (not (:batch-basis turn)))
+                   (notify!)
+                   (record-measurement! host turn))
                  (catch Throwable failure
                    ;; A lost journal acknowledgement requires recovery before another hire.
                    (reset! (:blocked? models) true)
@@ -731,11 +741,16 @@
                                    :route (or route (:route a))))
                   request)
         request (if-let [thread (get-in request [:revision-plan :thread])] (assoc request :parent thread) request)
-        _ (when-let [{:keys [path]} (:workflow request)]
+        _ (when-let [{:keys [path batch output]} (:workflow request)]
+            (when batch
+              (check (and (:evaluation request) output (str/ends-with? output ".model.clj")) :invalid))
             (let [{:keys [status paths]} (:revision-plan request)]
               (check (and owner? (:max-microdollars request) (= :draft status)
                           (not (:stack request)) (some #{path} paths)
                           (or (= :model-context (:op request)) (:context-digest request))) :invalid)))
+        request (cond-> request
+                  (get-in request [:workflow :batch])
+                  (assoc :batch-basis ((:batch-basis! host) (get-in request [:revision-plan :memory]))))
         request (if (or (:thread request) (:review request) (:route request)) request
                   (assoc request :route (:route a) :direct (or direct (:session a))))
         {:keys [route direct handoff text]} request]
