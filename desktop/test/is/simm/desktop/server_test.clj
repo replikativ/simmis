@@ -10,6 +10,7 @@
             [dvergr.system.db :as system]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
+            [is.simm.desktop.google-read :as google]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.large :as large]
@@ -575,6 +576,47 @@
                    ["b" "a" "c"] ["pair" "pair" "different"] [2000 1000 1500]
                    ["Later" "Private agenda" "Unrelated"])})
 
+(deftest gmail-withdrawal-interrupts-a-stalled-response
+  (let [owner (random-uuid)
+        offer (assoc (select-keys sample-mail [:address :provider :folder :google-account]) :file "/unused")
+        base {:fence (Object.) :organization (atom nil)}
+        connection {:connected? true :generation 1 :revision (random-uuid)}
+        limits {:now #(System/currentTimeMillis) :permitted? (constantly true) :max-age-ms 60000
+                :expires-at (+ (System/currentTimeMillis) 120000) :purge-by (+ (System/currentTimeMillis) 130000)}]
+    (with-open [service (mail/service base {(str owner) [offer]} identity)
+                listener (java.net.ServerSocket. 0 1 (java.net.InetAddress/getByName "127.0.0.1"))]
+      (.setSoTimeout listener 5000)
+      (with-redefs [organization/mail-connection (fn [_ _ _] connection)]
+        (let [folder (get-in service [:sources (str owner) 0 :id])
+              source (#'controlled/gmail-authority (assoc base :mail service) owner folder ["b"] limits)
+              origin (str "http://127.0.0.1:" (.getLocalPort listener))
+              fetch (#'google/fixed-reader origin #"/profile" (constantly "fixture"))
+              stopped (promise)
+              pending (future ((:refresh! source)
+                               (fn [& _]
+                                 (try (fetch "/profile" {} 1024)
+                                      (finally (deliver stopped true))))))]
+          (try
+            (with-open [peer (.accept listener)]
+              (.setSoTimeout peer 5000)
+              (let [reader (io/reader (.getInputStream peer))
+                    out (.getOutputStream peer)]
+                (is (str/starts-with? (.readLine reader) "GET /profile"))
+                (loop []
+                  (when (seq (.readLine reader)) (recur)))
+                ;; A partial body keeps the real Google transport in I/O.
+                (.write out (.getBytes "HTTP/1.1 200 OK\r\nContent-Length: 80\r\n\r\n{" "US-ASCII"))
+                (.flush out)
+                (is (nil? ((:current source) owner folder)))
+                (is (= 1 (count @(:withdrawals service))))
+                ((:withdraw! source))
+                (is (false? (deref pending 5000 :timeout)))
+                (is (true? (deref stopped 5000 false)))
+                (is (= -1 (try (.read reader) (catch java.net.SocketException _ -1))))
+                (is (empty? @(:withdrawals service)))
+                (is (not ((:refresh! source) (constantly nil))))))
+            (finally ((:withdraw! source)))))))))
+
 (deftest gmail-withdrawal-is-final
   (let [owner (random-uuid)
         offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
@@ -599,6 +641,21 @@
               open #(#'controlled/gmail-authority host owner folder ["b"] limits)
               current #((:current %) owner folder)
               first-source (open)]
+          (testing "the first verification expires without any published rows"
+            (let [source (#'controlled/gmail-authority host owner folder ["b"] (assoc limits :max-age-ms 500))
+                  entered (promise)
+                  interrupted (promise)
+                  pending (future ((:refresh! source)
+                                   (fn [& _]
+                                     (deliver entered true)
+                                     (try (deref (promise) 10000 nil)
+                                          (catch InterruptedException _ (deliver interrupted true)))
+                                     reply)))]
+              (is (true? (deref entered 5000 false)))
+              (is (false? (deref pending 5000 :timeout)))
+              (is (true? (deref interrupted 5000 false)))
+              (is (nil? (current source)))
+              (is (not ((:refresh! source) verify)))))
           (testing "stalled private reads do not delay removal of an idle snapshot"
             (let [entered (promise)
                   resume (promise)
@@ -841,14 +898,15 @@
                      (try
                        (is (= ["Private agenda"] (mapv :text (:messages result))))
                        (is (= true (deref entered 5000 false)))
+                       (is (not (contains? ((:current source) owner folder) :task)))
                        (.close ^java.io.Closeable mail)
+                       (is (false? (deref pending 5000 :timeout)))
                        (is (empty? @(:approvals source)))
                        (is (empty? @(:withdrawals mail)))
                        (is (nil? ((:current source) owner folder)))
                        (is (= {:error :denied} (read! host path (:head result))))
                        (is (= {:error :denied} (open host folder)))
                        (finally (reset! verify original) (deliver resume true)))
-                     (is (false? (deref pending 5000 :timeout)))
                      (is (not ((:refresh! source))))
                      [path (:head result)])))]
         (run (fn [{:keys [organization fence] :as host} folder]
@@ -862,10 +920,19 @@
                    (is (not= path fresh))
                    (is (:messages (read! host fresh nil)))
                    (is (= {:error :denied} (read! host path nil)))
-                   (is ((:refresh! second-source)))
-                   (locking fence
-                     (is (:changed (mail/change! host (str owner)
-                                     (assoc (first (mail/settings host (str owner))) :connect false)))))
+                   (let [entered (promise)
+                         stopped (promise)
+                         _ (reset! verify (fn [& _]
+                                            (deliver entered true)
+                                            (try (deref (promise) 10000 nil)
+                                                 (finally (deliver stopped true)))))
+                         pending (future ((:refresh! second-source)))]
+                     (is (true? (deref entered 5000 false)))
+                     (locking fence
+                       (is (:changed (mail/change! host (str owner)
+                                       (assoc (first (mail/settings host (str owner))) :connect false)))))
+                     (is (false? (deref pending 5000 :timeout)))
+                     (is (true? (deref stopped 5000 false))))
                    (is (empty? @(:approvals source)))
                    (is (empty? @(:withdrawals (:mail host))))
                    (is (= {:error :denied} (read! host fresh nil))))))))

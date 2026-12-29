@@ -8,7 +8,7 @@
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.trusted-review :as review])
-  (:import [java.util.concurrent Future ScheduledExecutorService TimeUnit]))
+  (:import [java.util.concurrent Callable Future FutureTask ScheduledExecutorService TimeUnit]))
 
 (defn- gmail-authority
   "One fixed set of candidate messages on a connected Gmail offer. The
@@ -35,7 +35,8 @@
               (when-let [timer (:timer @state)] (.cancel ^Future timer false)))
             (close! []
               (cancel-timer!)
-              (reset! state :closed)
+              (let [[before _] (reset-vals! state :closed)]
+                (when-let [task (:task before)] (.cancel ^Future task true)))
               (swap! (:withdrawals mail) dissoc close!)
               (let [[before _] (reset-vals! approvals {})]
                 (doseq [reader (set (mapcat #(get-in % [:audience :readers]) (vals before)))
@@ -54,47 +55,68 @@
               ;; A previous timer must never remove a newer verification.
               (locking fence
                 (when (= start (:verified-at @state)) (close!))))
-            (publish! [start rows cursor]
+            (schedule-expiry! [start]
+              (let [t (now)
+                    delay (min (- expires-at t) (- max-age-ms (- t start)))]
+                (check (pos? delay))
+                {:verified-at start
+                 :timer (.schedule deadlines ^Runnable #(expire! start) delay TimeUnit/MILLISECONDS)}))
+            (begin! [verify]
               (locking fence
-                (let [t (now)]
-                  (if (and (active? t) (valid? t start)
-                           (= ids (mapv :id rows))
-                           (or (= :pending @state) (= rows (:messages @state))))
-                    (do
-                      ;; Track only published snapshots. A pending read checks
-                      ;; the connection and mailbox lifetime again here.
-                      (when (= :pending @state)
-                        (swap! (:withdrawals mail) assoc close! [(str owner) (str folder)]))
-                      (cancel-timer!)
-                      (let [delay (min (- expires-at t) (- max-age-ms (- t start)))
-                            timer (.schedule deadlines ^Runnable #(expire! start) delay TimeUnit/MILLISECONDS)]
-                        (reset! state (assoc grant :verified-at start :messages rows :cursor cursor :timer timer)))
-                      true)
-                    (do (close!) false)))))
-            (refresh! [verify]
-              ;; Waiting on a slow provider must never block a disconnect.
-              (check (not (Thread/holdsLock fence)))
-              (locking writer
-                (when-let [[start previous] (locking fence
-                                              (let [t (now)] (when (active? t) [t (:cursor @state)])))]
-                  (try
+                (let [start (now)]
+                  (when (active? start)
+                    ;; Bound the first request too. During a refresh the
+                    ;; previous snapshot's earlier deadline still applies.
+                    (when (= :pending @state)
+                      (reset! state (schedule-expiry! start))
+                      (swap! (:withdrawals mail) assoc close! [(str owner) (str folder)]))
                     (let [source (select-keys offer [:provider :address :folder :account :google-account])
+                          previous (:cursor @state)
                           allowed? (fn []
                                      (locking fence
                                        (let [t (now)]
                                          (and (active? t) (valid? t start)))))
-                          {:keys [messages cursor]} (verify allowed? source ids previous)]
-                      (check (and (string? cursor) (seq cursor)
-                                  (vector? messages) (= (count ids) (count messages))))
-                      (publish! start (mapv #(select-keys % [:id :thread :from :to :date :subject :text :partial])
-                                            messages) cursor))
-                    (catch Exception _ (locking fence (close!)) false)))))]
+                          task (FutureTask. ^Callable (bound-fn []
+                                                       (check (allowed?))
+                                                       (verify allowed? source ids previous)))]
+                      (swap! state assoc :task task)
+                      [start task])))))
+            (publish! [start {:keys [messages cursor]}]
+              (check (and (string? cursor) (seq cursor)
+                          (vector? messages) (= (count ids) (count messages))))
+              (let [rows (mapv #(select-keys % [:id :thread :from :to :date :subject :text :partial]) messages)]
+                (locking fence
+                  (let [t (now)]
+                    (if (and (active? t) (valid? t start)
+                             (= ids (mapv :id rows))
+                             (or (nil? (:messages @state)) (= rows (:messages @state))))
+                      (do
+                        (cancel-timer!)
+                        (reset! state (merge grant (schedule-expiry! start) {:messages rows :cursor cursor}))
+                        true)
+                      (do (close!) false))))))
+            (refresh! [verify]
+              ;; Only interrupt our own task, never a caller or pooled worker.
+              ;; A cancellation before start prevents the task from running.
+              (check (not (Thread/holdsLock fence)))
+              (locking writer
+                (try
+                  (when-let [[start task] (begin! verify)]
+                    (Thread/startVirtualThread task)
+                    (publish! start (.get ^Future task)))
+                  (catch InterruptedException _
+                    (locking fence (close!))
+                    (.interrupt (Thread/currentThread))
+                    false)
+                  (catch Exception _ (locking fence (close!)) false))))]
       {:now now :approvals approvals :refresh! refresh!
        :candidate-ids ids :label (select-keys offer [:provider :address :folder :account])
        :withdraw! (fn [] (locking fence (close!)))
        :current (fn [actor id]
                   (when (and (= owner actor) (= folder id))
-                    (locking fence (when (and (active? (now)) (map? @state)) (dissoc @state :cursor :timer)))))})))
+                    (locking fence
+                      (when (and (active? (now)) (:messages @state))
+                        (dissoc @state :cursor :timer :task)))))})))
 
 (defn- connector-plan
   [{:keys [gmail-connector] :as host} owner data]
