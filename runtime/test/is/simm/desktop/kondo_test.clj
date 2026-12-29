@@ -48,8 +48,10 @@
 (deftest texture-sheet-signature-in-a-recipe
   (let [source "(ns panels (:require [simmis.art :as art]))
                 (art/sheet 8 8 1 [[\"side\" []]])
+                (art/sheet 8 8 1 [[\"side\" []]] {})
+                (art/inspect (:png (art/compose 4 4 [] {})))
                 (art/sheet 8 8 [])"]
-    (is (= [[3 :invalid-arity]]
+    (is (= [[5 :invalid-arity]]
            (mapv (juxt :line :type) (:rows (kondo/lint {"panels.clj" source})))))))
 
 (deftest an-agent-can-discover-the-injected-signatures
