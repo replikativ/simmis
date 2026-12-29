@@ -307,7 +307,7 @@
           task (merge (select-keys model-spec [:provider :model])
                       {:folder (str "/memories/" memory) :text (:text turn)})
           basis (select-keys turn [:agent :assignment-version :route :review :workflow
-                                   :max-microdollars :evaluation])]
+                                   :max-microdollars :evaluation :batch-basis])]
       (check (discovery/may-propose? authority memory) :denied)
       {:messages [task]
        :plan {:memory-authority authority

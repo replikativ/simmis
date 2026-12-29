@@ -744,6 +744,15 @@
               (pr-str (session/change-layout state layout/step [:open (layout/pane :room "other")]))
               "Approved text")))))
 
+(deftest simulation-progress-and-checks-have-distinct-outcomes
+  (let [summary #(session/measurement-summary (merge {:output {:version 2} :cases 3
+                                                     :batch {:repetitions 4}} %))]
+    (is (= "Draft v2 · 2 of 4 seeds checked" (summary {:phase :sampling :job {:done 2}})))
+    (is (= "Draft v2 · draft or experiment changed, score discarded" (summary {:phase :stale})))
+    (is (= "Draft v2 · replay mismatch, no score" (summary {:phase :batch-stopped :job {:mismatch {}}})))
+    (is (= "Draft v2 · 4 seeds replayed · 2 of 3 matched"
+           (summary {:phase :mismatch :score {:passed 2} :job {:repeatable? true :done 4}})))))
+
 (deftest a-workflow-can-launch-only-from-its-reviewed-file
   (let [p {:manage-agents? true :status :draft :tip "v1" :shown {:oid "v1"} :room "r" :id "d"}
         workflow {:path "Team.clj" :source-id "bytes" :output "Result.txt" :timeout-ms 5000}
@@ -756,6 +765,8 @@
     (is (= (assoc request :op :ask-model :context-digest "pin" :command "once") cmd))
     (is (nil? (session/workflow-command p "Other.clj" "bytes" preview)))
     (is (nil? (session/workflow-command p "Team.clj" "changed" preview)))
+    (is (nil? (session/workflow-command p "Team.clj" "bytes"
+                                        (assoc-in preview [:request :workflow :batch] {:seed 2}))))
     (doseq [edit [{:manage-agents? false} {:id "other"} {:room "other"} {:status :open}
                   {:tip "v2"} {:shown {:oid "old"}}]]
       (is (nil? (launch (merge p edit)))))

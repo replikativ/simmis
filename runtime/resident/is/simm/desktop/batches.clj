@@ -16,7 +16,7 @@
     (with-open [stream (io/input-stream url)]
       (.getProperty (doto (java.util.Properties.) (.load stream)) "version"))))
 
-(def ^:private engine
+(def engine
   ;; Bump when the interpretation of a repetition, input or metric changes.
   {:version 4 :hz worlds/hz :clojure (clojure-version) :java (System/getProperty "java.version")
    :sci (library-version "sci") :foerster (library-version "foerster") :boring (library-version "boring")})
@@ -24,7 +24,7 @@
 (defn service [folder]
   {:conn (delay (store/open-batches! {:id (if folder (hasch/uuid [::batches (str folder)]) (random-uuid))
                                       :path (when folder (str folder "/batches"))}))
-   :active (atom {}) :closed? (atom false)})
+   :active (atom {}) :resumes (atom 0) :closed? (atom false)})
 
 (defn- check [ok reason]
   (when-not ok (throw (ex-info (name reason) {:reason reason}))))
@@ -169,7 +169,9 @@
                     (check (and (= engine (:engine recipe)) (= (:model recipe) (hasch/uuid text))) :stale)
                     (check (and (stopped? control run)
                                 (contains? #{nil :failed :cancelled} (:status (jobs/status-in control run)))) :busy)
-                    (launch! service place prior workers))
+                    (let [attempt (launch! service place prior workers)]
+                      (swap! (:resumes service) inc)
+                      attempt))
                   ("cancel" "status") prior
                   (check false :invalid))))))]
     (when (and (= action "cancel") (not (stopped? control (:run progress))))

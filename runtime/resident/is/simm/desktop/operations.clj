@@ -1055,6 +1055,17 @@
                       (require! (= generation (:generation basis)) :stale)
                       [actor]))))
 
+(defn- batch-authority [host actor room memory]
+  (locking (:fence host)
+    (let [desk (room-host host room)
+          version (when desk (access/management-version desk actor))]
+      (require! (and version (= actor (:owner desk))) :denied)
+      (let [{:keys [catalog scope]} (directory-view host actor)]
+        [version (memory/admit catalog scope room [memory :main] :read)]))))
+
+(defn- batch-basis [authority]
+  (str (hasch/uuid [authority batches/engine])))
+
 (defn- simulation-job!
   "The owner may commission a finite computation, directly or through their
    active assignment. It has no workspace or agent rights once admitted."
@@ -1062,16 +1073,11 @@
   (let [[_ _ props required] (get (catalog) :simulation-job)
         _ (require! (contract/valid? (contract/object props required) args) :invalid)
         pin (select-keys args [:proposal :version :tip])
-        authority (fn []
-                    (locking (:fence host)
-                      (let [desk (room-host host room)
-                            version (when desk (access/management-version desk actor))]
-                        (require! (and version (= actor (:owner desk))) :denied)
-                        (let [{:keys [catalog scope]} (directory-view host actor)
-                              grant (memory/admit catalog scope room [memory :main] :read)]
-                          (require! (= generation (:generation grant)) :stale)
-                          [version grant]))))
+        authority #(batch-authority host actor room memory)
         basis (authority)
+        _ (require! (= generation (:generation (second basis))) :stale)
+        _ (when-let [expected (::batch-basis host)]
+            (require! (= expected (batch-basis basis)) :stale))
         source (proposed-world host room memory generation path pin
                                (fn [] (require! (= basis (authority)) :stale) [actor]))
         {:keys [key text]} (source)
@@ -1400,6 +1406,7 @@
                         (#{:workspace :model-context :ask-model :source} op) (assoc :file-conn (:file-conn host))
                         (#{:model-context :ask-model} op)
                         (assoc :read-source #(cited-file host actor room %)
+                               :batch-basis! #(batch-basis (batch-authority host actor room %))
                                :draft-choices #(assessment/choices (:draft-checks host) room %)
                                :draft-check #(dissoc (assessment/resolve! (:draft-checks host) room %1 %2) :check))
                         (#{:agent-memories :model-context :ask-model} op)
@@ -1591,6 +1598,39 @@
     (cond (nil? document) nil
           (nil? oid) document
           (nil? state) {:path (:path document) :oid oid :store (large/store (file-conn memory) false)})))
+
+(defn- observe-experiment! [host parked [room desk {:keys [run batch-basis] :as turn}]]
+  (try
+    (let [call (partial invoke! (assoc host ::batch-basis batch-basis))
+          measure! (partial assessment/measure! call (:draft-checks host) room)
+          result (turn/record-measurement! (assoc desk :measure! measure!) turn)]
+      (cond-> parked (= :batch-stopped (:phase result)) (conj run)))
+    (catch Exception e
+      (log/error ::experiment-stopped "Experiment journal needs recovery"
+                 {:run run :error (ex-message e)})
+      (conj parked run))))
+
+(defn with-experiment-supervision
+  "One observer for the instance. The room journal supplies pending claims,
+   the batch store owns samples. Park a stopped job until an explicit resume
+   or reopen. Drain the observer before closing either store."
+  [{:keys [desks batches] :as host} serve]
+  (let [stop (promise)
+        worker
+        (future
+          (loop [last-resume nil parked #{}]
+            (let [resume @(:resumes batches)
+                  parked (if (= last-resume resume) parked #{})
+                  pending (for [[room desk] (desks)
+                                :let [s @(:state desk)]
+                                run (:experiments s)
+                                :while (not (realized? stop))
+                                :when (not (parked run))]
+                            [room desk (get-in s [:turns run])])
+                  paused (reduce (partial observe-experiment! host) parked pending)]
+              (when-not (deref stop 1000 false) (recur resume paused)))))]
+    (try (serve host)
+         (finally (deliver stop true) @worker))))
 
 (defn drive-wiki!
   "Drive one bounded batch from the room clock. No model IO inside either

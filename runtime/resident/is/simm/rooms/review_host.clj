@@ -75,7 +75,8 @@
                   (current? env state))) {:phase :stale}
         (and (= :completed (:status r)) (:settled? r) (:repeatable? r)
              (= (:repetitions experiment) (:done r)) (seq (:means r)))
-        {:phase :checking :job (select-keys r [:batch_id :attempt :done :repeatable? :means :study-id])}
+        {:phase :checking :job (select-keys r [:batch_id :attempt :done :repeatable? :means :study-id
+                                              :result-id :sample-sd :mean-se])}
         :else
         {:phase (if (or (:mismatch r) (:cleanup-required? r)
                         (#{:failed :interrupted :cancelled} (:status r)) (:settled? r))
@@ -98,7 +99,7 @@
   (fn [x]
     (try (f x)
          (catch Exception e
-           {key (if (= :denied (:reason (ex-data e))) :denied failure)}))))
+           {key (or (#{:denied :stale} (:reason (ex-data e))) failure)}))))
 
 (defn- program [{:keys [cases evaluation experiment] :as env}]
   (let [handlers (cond-> {:observe-run {:invoke (guarded (partial observe-run env) :phase :unavailable)}
@@ -204,7 +205,8 @@
   "For a Run already admitted by Simmis, its room journal owns both the
    claim and the result. Evaluate the recorded request without another hire."
   [env claim]
-  (let [opts (update (program env) :initial merge claim {:phase :claimed})
+  (let [opts (update (program env) :initial merge claim {:phase :claimed}
+                     (select-keys (:resume env) [:phase :output :job]))
         exercise (assoc env :session (resident/open! opts))]
-    (try (select-keys (follow! exercise (constantly false)) [:phase :output :score])
+    (try (select-keys (follow! exercise (constantly false)) [:phase :output :job :score])
          (finally (close! exercise)))))

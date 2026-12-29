@@ -1,9 +1,12 @@
 (ns is.simm.desktop.draft-evaluation-test
   (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.batches :as batches]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.draft-evaluation :as evaluation]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mcp :as mcp]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.worlds :as worlds]
             [is.simm.desktop.scripted :refer [fixture join! tool-call uuid with-model]]
             [jsonista.core :as json]))
 
@@ -230,6 +233,100 @@
             (is (= receipt (:receipt (client! :ask-model request))))
             (is (= :stale (:error (local :ask-model (assoc request :command (uuid))))))
             (is (= 1 (count (:turns @(:state host))))))))))))
+
+(defn- cancel-and-resume! [host run]
+  (let [service (batches/service nil)
+        sample worlds/verified-sample
+        gate (promise) sampling (promise) stopped (promise) done (promise)
+        watch (fn [_ _ _ s]
+                (let [m (get-in s [:turns run :measurement])]
+                  (case (:phase m)
+                    :sampling (deliver sampling m)
+                    :batch-stopped (deliver stopped m)
+                    (when (empty? (:experiments s)) (deliver done m)))))]
+    (add-watch (:state host) ::phase watch)
+    (try
+      (with-redefs [worlds/verified-sample
+                    (fn [text seed seconds inputs]
+                      (when (= 27 seed) (deref gate 30000 false))
+                      (sample text seed seconds inputs))]
+        (ops/with-experiment-supervision (assoc host :batches service)
+          (fn [root]
+            (let [{:keys [output job]} (deref sampling 30000 nil)
+                  {:keys [review memory evaluation]} (get-in @(:state host) [:turns run :revision-plan])
+                  pin (merge output (select-keys job [:attempt :batch_id])
+                             {:memory memory :proposal review :generation 1 :path (:path evaluation)})
+                  action #(get-in ((c/as root (:owner host)) :simulation-job (assoc pin :batch %)) [:job])]
+              (is (:batch_id job))
+              (when job
+                (is (= :cancelled (:status (action "cancel"))))
+                (deliver gate true)
+                (is (= :cancelled (get-in (deref stopped 30000 nil) [:job :status])))
+                (is (nil? (:score (deref stopped 0 nil))))
+                (let [resumed (action "resume")]
+                  (is (= (:batch_id job) (:batch_id resumed)))
+                  (is (not= (:attempt job) (:attempt resumed)))
+                  (is (= (:attempt resumed) (get-in (deref done 30000 nil) [:job :attempt])))))))))
+      (finally
+        (deliver gate true)
+        (remove-watch (:state host) ::phase)
+        (batches/close! service)))))
+
+(deftest a-published-workflow-can-finish-its-experiment-after-reopen
+  (fixture
+   (fn [open req]
+     (let [path "Team.clj" output "Result.model.clj"
+           model "(defn init [_] {}) (defn step [s _ _] s) (defn view [_] {:metrics {:orders 7}})"
+           source (str "(ns workflow) (defn run [{:keys [folder]}] (spit (str folder \"/" output "\") "
+                       (pr-str model) ") \"Ready\")")
+           batch {:seconds 1 :workers 1 :seed 27 :repetitions 3}
+           run (atom nil) settled (atom nil)]
+       ;; End the first process after publication, before any observation.
+       (open
+        (fn [host call]
+          (let [conn ((:file-conn host) c/memory)
+                room (:room-id host)
+                client! (client host)
+                _ (doseq [p [path "Result.scene.js" output]]
+                    (files/save! conn (:owner host) {:command (uuid) :basis (files/head conn)
+                                                     :path p :text "Initial"}))
+                id (get-in (call :save-draft {:command (uuid) :memory c/memory :basis (files/head conn)
+                                              :path path :text source}) [:receipt :proposal])
+                doc (:document (client! :read-proposal {:memory c/memory :proposal id :version 1
+                                                         :path path :side "after"}))
+                workflow {:path path :source-id (:source-id doc) :timeout-ms 30000 :output output}
+                params (assoc (dissoc req :command) :room room :review id :workflow workflow :max-microdollars 100000)
+                offer (first (:evaluations (client! :model-context params)))
+                preview (assoc params :evaluation (:id offer) :workflow (assoc workflow :batch batch))
+                digest (get-in (client! :model-context preview) [:context :digest])
+                request (assoc preview :command (uuid) :context-digest digest)]
+            (is (= :invalid (:error (call :model-context (dissoc preview :evaluation)))))
+            (is (= :invalid (:error (call :model-context (assoc-in preview [:workflow :batch :workers] 3)))))
+            (is (= :invalid (:error (call :model-context (assoc-in preview [:workflow :batch :verify] false)))))
+            (is (= :stale (:error (call :ask-model (assoc-in request [:workflow :batch :seed] 28)))))
+            (with-redefs [batches/engine (update batches/engine :version inc)]
+              (is (= :stale (:error (call :ask-model request)))))
+            (is (empty? (:turns @(:state host))))
+            (reset! run (get-in (client! :ask-model request) [:receipt :run]))
+            (join! host)
+            (is (= :batch-ready (get-in (call :model-run {:run @run}) [:run :measurement :phase])))
+            (is (= #{@run} (:experiments @(:state host)))))))
+       (open
+        (fn [host call]
+          (cancel-and-resume! host @run)
+          (let [{:keys [phase job score] :as result} (get-in (call :model-run {:run @run}) [:run :measurement])]
+            (is (= :matched phase) (pr-str result))
+            (is (= batch (:batch result)))
+            (is (= 1 (:passed score)))
+            (is (and (:repeatable? job) (:batch_id job) (:result-id job)))
+            (is (= 3 (:done job)))
+            (is (= 7.0 (get-in job [:means "orders"])))
+            (reset! settled result))))
+       (open
+        (fn [host call]
+          (is (empty? (:experiments @(:state host))))
+          (is (= @settled (get-in (call :model-run {:run @run}) [:run :measurement])))
+          (is (= [@run] (keys (:turns @(:state host)))))))))))
 
 (deftest sharing-an-agent-does-not-share-workflow-approval
   (c/with-rooms {:peers ["Reviewer"]}

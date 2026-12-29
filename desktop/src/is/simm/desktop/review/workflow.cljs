@@ -53,10 +53,38 @@
           (el/button {:class "workflow-action" :type "submit"} "Preview permissions and checks")
           (el/span {:class "team-note"} "Previewing spends nothing."))))))
 
+(defn- simulation [request waiting preview!]
+  (if-let [{:keys [seed repetitions seconds workers]} (get-in request [:workflow :batch])]
+    (el/div {}
+      (el/p {} (str "Before scoring, simulate seeds " seed "–" (+ seed repetitions -1)
+                    " twice each · " (* 2 repetitions) " simulations · " seconds " s each · "
+                    workers " workers. This continues after the Run ends."))
+      (el/button {:disabled (boolean waiting) :on-click #(preview! (update request :workflow dissoc :batch))}
+        "Remove simulation batch"))
+    (let [fields [[:seed "First seed" 0 2147483647 1] [:repetitions "Seeds" 1 100000 8]
+                  [:seconds "Seconds per simulation" 1 60 1] [:workers "Workers" 1 2 1]]]
+      (el/details {}
+        (el/summary {} "Optional simulation batch before scoring")
+        (el/p {} "Replay each seed twice with no inputs. Matching replays establish repeatability only.")
+        (el/form {:on-submit
+                  (fn [e]
+                    (.preventDefault e)
+                    (let [data (js/FormData. (.-currentTarget e))
+                          batch (into {} (map (fn [[k]] [k (js/Number (.get data (name k)))]) fields))]
+                      (preview! (assoc-in request [:workflow :batch] batch))))}
+          (el/div {:class "workflow-fields"}
+            (mapv (fn [[k label low high initial]]
+                    (el/element :label {:key (name k)} label
+                      (el/element :input {:name (name k) :type "number" :min low :max high :required true
+                                          :ref (fn [^js node] (when node (set! (.-defaultValue node) (str initial))))}))) fields))
+          (el/button {:type "submit" :disabled (boolean waiting)} "Add batch to preview"))))))
+
 (defn- approval [{:keys [pane source-id waiting editor]} {:keys [memory shown] :as proposal} path dispatch!]
   (let [{:keys [request reply] :as program} (:program editor)
         {:keys [route text workflow max-microdollars evaluation]} request
         {:keys [access evaluations handle]} reply
+        preview! #(dispatch! [:preview-workflow pane %])
+        model? (and evaluation (str/ends-with? (:output workflow) ".model.clj"))
         cmd (session/workflow-command proposal path source-id program)]
     (if-not cmd
       (el/p {:role "alert"} (if (:error reply) "Preview unavailable. Check the file, permissions and limits."
@@ -79,12 +107,14 @@
             (el/element :select {:value (or evaluation "") :disabled (boolean waiting)
                                  :on-change (fn [e]
                                               (let [id (not-empty (.. e -target -value))]
-                                                (dispatch! [:preview-workflow pane
-                                                            (cond-> (dissoc request :evaluation) id (assoc :evaluation id))])))}
+                                                (preview! (if id (assoc request :evaluation id)
+                                                            (update (dissoc request :evaluation) :workflow dissoc :batch)))))}
               (el/element :option {:value ""} "No check")
               (mapv (fn [{:keys [id label]}] (el/element :option {:key id :value id} label)) evaluations))))
+        (when model? (simulation request waiting preview!))
         (el/div {:class "file-toolbar"}
-          (el/button {:class "workflow-action" :disabled (boolean waiting) :on-click #(dispatch! [:act cmd pane])} "Run once")
+          (el/button {:class "workflow-action" :disabled (boolean waiting) :on-click #(dispatch! [:act cmd pane])}
+            (cond (:batch workflow) "Run once with batch" model? "Run once without batch" :else "Run once"))
           (el/span {:class "team-note"} "Review any resulting drafts before accepting."))))))
 
 (defn panel [{:keys [pane editor waiting] :as state} proposal path dispatch!]
