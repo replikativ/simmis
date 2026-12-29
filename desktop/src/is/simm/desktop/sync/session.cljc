@@ -642,15 +642,18 @@
           reuse (fn [item] (let [old (prior (:key item))] (if (= old item) old item)))]
       (into []
             (mapcat (fn [[i k]]
-                      (cond-> [(reuse {:key (panes/route k) :index i :layout layout
-                                       :names (:names enquiries)
-                                       :data (assoc (pane-data enquiries k)
-                                                    :theme (:theme layout)
-                                                    :height (get-in layout [:columns i :height])
-                                                    :bottom? (contains? (:bottom layout) k)
-                                                    :context? (contains? (:contexts layout) k))})]
-                        (< i (count (:cuts layout)))
-                        (conj (reuse {:key (str "divider-" i) :index i :cuts (:cuts layout)})))))
+                      (let [data (pane-data enquiries k)
+                          record (get-in data [:files :document :domain :record])]
+                        (cond-> [(reuse {:key (panes/route k) :index i :layout layout
+                                         :names (cond-> (:names enquiries)
+                                                  record (assoc k (:title record)))
+                                         :data (assoc data
+                                                      :theme (:theme layout)
+                                                      :height (get-in layout [:columns i :height])
+                                                      :bottom? (contains? (:bottom layout) k)
+                                                      :context? (contains? (:contexts layout) k))})]
+                          (< i (count (:cuts layout)))
+                          (conj (reuse {:key (str "divider-" i) :index i :cuts (:cuts layout)}))))))
             (map-indexed vector (panes/showing layout))))))
 
 (defn may-ask?

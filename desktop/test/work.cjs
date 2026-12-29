@@ -58,7 +58,9 @@ async function customerService(page) {
   console.log('What was asked, allowed and decided is in the room');
 
   await search(page,'Elena');
-  await page.locator('.column').getByText(/^Entities\//).click();
+  const results = page.locator('.search-results');
+  await results.getByRole('link',{name:'Elena Example',exact:true}).click();
+  await page.locator('.tab-title').filter({hasText:'Elena Example'}).waitFor();
   await page.getByText('Prefers calls after 4 pm.').waitFor();
   await page.getByText('elena@example.invalid',{exact:true}).waitFor();
   await page.getByText('Active',{exact:true}).waitFor();
