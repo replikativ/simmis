@@ -6,6 +6,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.worlds :as worlds]
             [is.simm.simulation.dynamics :as dyn]
+            [is.simm.simulation.evaluation :as evaluation]
             [is.simm.simulation.result :as result]
             [org.replikativ.foerster.core :as f]
             [org.replikativ.foerster.dist :as dist]
@@ -97,17 +98,27 @@
       :expected-difference {:missed (risk runs "missed" p)}
       :expected-extra-positions (risk runs "extra" p)})))
 
-(defn evaluate
-  "Score a frozen prediction on later days. Never refit from those outcomes."
-  [{:keys [id probability basis] :as prediction} {:keys [source days] :as evidence}]
-  (check-days! evidence)
+(defn plan
+  "Use the same marginal forecast on each of the next two days."
+  [{:keys [id probability basis] :as prediction}]
+  (when-not (= id (hasch/uuid (dissoc prediction :id)))
+    (throw (ex-info "Expected the recorded forecast" {})))
   (let [fit (:calibration basis)
-        loss (fn [p] (/ (reduce + (for [hit (vals days)
-                                        :let [e (- p (if hit 1.0 0.0))]] (* e e)))
-                        (count days)))]
-    (when-not (and (= id (hasch/uuid (dissoc prediction :id)))
-                   (= source (:source fit))
-                   (< (apply max (keys (:days fit))) (apply min (keys days))))
-      (throw (ex-info "Expected the recorded forecast and later days from its source" {})))
-    (receipt {:forecast id :observations (receipt evidence)
-              :mean-brier (update-vals probability loss)})))
+        through (apply max (keys (:days fit)))]
+    (evaluation/freeze
+     {:question "Will receiving overflow?" :unit "probability" :loss :brier
+      :result-id (str id) :calibration-id (str (:id fit)) :through through
+      :source (subs (str (:source fit)) 1) :models ["daily" "event"]
+      :cases (mapv (fn [day] [day "overflow" (mapv probability [:daily :event])])
+                   [(inc through) (+ through 2)])})))
+
+(defn observations [{:keys [source days] :as evidence}]
+  (check-days! evidence)
+  {:source (subs (str source) 1) :revision (str (hasch/uuid evidence))
+   :observations (mapv (fn [[day hit]] [day "overflow" hit]) days)})
+
+(defn evaluate [prediction evidence]
+  (let [score (evaluation/score (plan prediction) (observations evidence))]
+    (receipt {:forecast (:id prediction) :observations (receipt evidence)
+              :comparison (:id score)
+              :mean-brier (update-keys (:mean score) keyword)})))

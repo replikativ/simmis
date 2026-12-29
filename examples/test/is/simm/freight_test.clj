@@ -42,6 +42,8 @@
     (is (close? 0.5 (get-in result [:mean-brier :daily])))
     (is (not= (:id result) (:id (score {4 false 5 true}))))
     (is (thrown? Exception (score {3 false 4 true})))
+    (is (thrown? Exception (score {4 true})))
+    (is (thrown? Exception (score {4 true 5 false 6 true})))
     (is (thrown? Exception (score {4 nil})))
     (is (thrown? Exception (score {})))
     (is (thrown? Exception (freight/evaluate frozen {:source :other :days {4 true}})))

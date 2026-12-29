@@ -467,8 +467,13 @@ What makes a simulation something that others can build on:
   `freight_test/freeze-before-scoring`, `shop_test/demand-and-nested-rooms`
   **Planned:** for controlled evidence check current replay rights and visibility of
   derived results separately. A past replay cannot authorize either.
-* **S10 Planned** A model counts as checked when somebody wrote down how its earlier forecasts compare with what
-  then happened, and a person accepted that like any other proposal.
+* **S10** A study can compare fixed predictions with later observations. The host checks the
+  accepted forecast before requesting evidence. Every named model faces the same cases and loss.
+  Only a second, later, accepted proposal with the exact comparison counts as a checked result.
+  This says who reviewed those errors, without certifying the model, source or secrecy of a holdout.
+  `evaluation_test/paired-loss-on-exactly-the-frozen-cases`,
+  `study_review_test/review-belongs-to-two-exact-decisions`, `freight_test/freeze-before-scoring`
+  **Planned:** controlled release of previously unseen evidence by an independent evaluator.
 
 ## What people see
 
