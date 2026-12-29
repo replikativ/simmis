@@ -807,6 +807,11 @@
                   (is (true? (get-in (status initial) [:sync :partial])))
                   (is (not (str/includes? (pr-str (status initial)) "/private")))
                   ((get-in initial [:mail-sync :stop!]))
+                  (let [bad (assoc host :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array (repeat 32 1)) "AES"))
+                        locked (assoc bad :mail-sync (sync/service bad #(deref now)))]
+                    (is (get-in (status locked) [:sync :locked?]))
+                    (is (= :denied (:error (change locked request))))
+                    ((tick locked)))
                   (let [restarted (start)
                         stop (assoc request :stop (get-in (status restarted) [:sync :id]))]
                     ((tick restarted))

@@ -83,7 +83,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/google/verify" "/google/refresh" "/ticket"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/mail-sync" "/google/verify" "/google/refresh" "/ticket"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)

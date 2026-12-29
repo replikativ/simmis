@@ -467,7 +467,7 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
-(defn- mail-sync [{:keys [sync] :as source} dispatch!]
+(defn- mail-sync [{:keys [sync] :as source} pending dispatch!]
   (let [{:keys [id until failed? last-success partial]} sync
         stamp #(.toLocaleString (js/Date. %))]
     (el/div {}
@@ -478,6 +478,7 @@
                (when failed? "Last sync failed. Check the host credential or mirror."))
           "Sync every 15 minutes for 7 days, even after signing out. Confirm on your paired terminal. The plaintext copy stays on the host after stopping."))
       (el/button {:class "thread-action"
+                  :disabled (boolean (and pending (not id)))
                   :on-click #(dispatch! [:mail-sync (cond-> (select-keys source [:selection :revision])
                                                      id (assoc :stop id))])}
         (if id "Stop sync" "Start mail sync")))))
@@ -696,7 +697,10 @@
                     (when connected?
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
                         "Open Memory"))
-                    (when (:sync source) (mail-sync source dispatch!))
+                    (when (:sync source)
+                      (if (get-in source [:sync :locked?])
+                        (el/p {:role "alert"} "Sync locked. Check the host key, reviewer and mail setup.")
+                        (mail-sync source (get-in state [:mail-reply :pending]) dispatch!)))
                     (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
           (when (and (get-in state [:mail-reply :error]) (not (get-in state [:mail-reply :refresh?])))
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))

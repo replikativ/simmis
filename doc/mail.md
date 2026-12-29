@@ -88,7 +88,9 @@ copy. The operator must remove that file separately.
 
 The operator sets `SIMMIS_CREDENTIAL_KEY_FILE` for the encrypted schedule
 and configures the paired reviewer. Keep the same host key across restarts.
-For an existing Telegram installation, see the key setup in the
+For an existing Telegram installation, point this variable at the existing
+32-byte Telegram key. A different key takes precedence and locks the old
+mirror. See the key setup in the
 [Telegram guide](conversation-memories.md#connect-a-telegram-group-in-settings).
 Add one of these fields to an offer in `SIMMIS_MAIL_SOURCES`, then restart
 and reconnect. Use one dedicated output per selection.
@@ -102,7 +104,10 @@ and reconnect. Use one dedicated output per selection.
   Ending temporary Google checks leaves this separate grant alone.
 * For Briefkasten add `:sync {:name "sales" :directory "/srv/briefkasten/sales"}`.
   The host reads the existing local account and checks the folder copy.
-  Keep the upstream IMAP sync running independently.
+  Use a separate consistent snapshot of the database and blobs with the
+  mirror writer stopped. Stop the schedule before replacing that snapshot.
+  For a continuously running IMAP writer, publish completed copies through
+  the external exporter instead.
 
 Use the [same limits and data-use precautions](#google-workspace-or-gmail)
 as for manual refresh. The scheduled reader never sends mail or publishes

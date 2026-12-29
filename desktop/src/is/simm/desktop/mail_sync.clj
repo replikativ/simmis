@@ -78,7 +78,10 @@
 (defn service [{:keys [mail fence] :as host} now]
   (let [stopped (atom false)
         tasks (into {} (for [[actor offers] (:sources mail) offer offers :when (:sync offer)]
-                         [[actor (str (:id offer))] (task host actor offer stopped now)]))]
+                         [[actor (str (:id offer))] (try (task host actor offer stopped now)
+                                                      (catch Exception _
+                                                        {:status (constantly {:locked? true})
+                                                         :tick! (fn [])}))]))]
     (when (seq tasks)
       {:tasks tasks :stopped stopped
        :status (fn [actor source item]
@@ -89,14 +92,14 @@
 (defn start! [host ^ExecutorService executor]
   (if-let [{:keys [tasks stopped] :as service} (service host #(System/currentTimeMillis))]
     (do
-      (.execute executor
+      (doseq [{:keys [tick!]} (vals tasks)]
+        (.execute executor
                 ^Runnable (fn []
                             (try
                               (while (not @stopped)
-                                (doseq [{:keys [tick!]} (vals tasks)]
-                                  (try (tick!) (catch Exception _ nil)))
+                                (try (tick!) (catch Exception _ nil))
                                 (Thread/sleep 5000))
-                              (catch InterruptedException _ nil))))
+                              (catch InterruptedException _ nil)))))
       (assoc host :mail-sync service))
     host))
 

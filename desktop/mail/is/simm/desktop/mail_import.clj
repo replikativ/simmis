@@ -270,7 +270,7 @@
                    ;; Reused Message-IDs must not resolve into the prior mailbox.
                    (update m :thread #(str uidvalidity "/" %))))))))))))
 
-(defn briefkasten [account folder directory]
+(defn briefkasten [account folder directory & [expected-address]]
   ;; Open only the existing database and raw blobs. Creating an account also
   ;; writes its configuration and opens an index writer, neither needed here.
   (let [id (UUID/nameUUIDFromBytes (.getBytes (str "briefkasten/" account) "UTF-8"))
@@ -278,7 +278,10 @@
                 :schema-flexibility :write :keep-history? true}]
     (check (d/database-exists? config))
     (let [conn (d/connect config)]
-      (try (mirror @conn (blob/file-store (str directory "/blobs")) (keyword account) folder)
+      (try (let [db @conn]
+             (when expected-address
+               (check (= expected-address (:mail.account/email (d/entity db [:mail.account/id (keyword account)])))))
+             (mirror db (blob/file-store (str directory "/blobs")) (keyword account) folder))
            (finally (d/release conn))))))
 
 (defn- stage! [snapshot file commit!]
@@ -318,7 +321,7 @@
   (write-copy! output #(gmail-copy fetch source output) commit!))
 
 (defn refresh-mirror! [{:keys [name directory]} source output commit!]
-  (write-copy! output #(briefkasten name (:folder source) directory) commit!))
+  (write-copy! output #(briefkasten name (:folder source) directory (:address source)) commit!))
 
 (defn refresh! [provider account folder input output]
   (write-copy! output
