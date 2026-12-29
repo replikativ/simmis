@@ -453,7 +453,14 @@ the others follow. An organization is such a room together with the rooms that f
   on that revision across restarts. Only a settled, repeatable batch can proceed
   to the independent checker. The model's measurements cannot award a pass.
   `review_host_test/a-generated-experiment-resumes-with-an-independent-check`
+  The owner may run the exact program in a draft as the coordinator. The preview
+  binds its source, draft tip, request, timeout, authority and family spending
+  limit. Dvergr executes it in a disposable workspace. Only a new draft version
+  can proceed to measurement. Reopening a review never repeats the program.
+  `review_host_test/a-reviewed-program-can-run-its-own-team`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
+  A program with fixed inputs can be stopped. It takes no mid-Run instructions.
+  `session_test/steer-only-the-assignment-in-this-thread`
   In the request thread, the asker can explicitly add guidance while the Run is active.
   Posting to the thread remains a separate action.
   With Dvergr live messaging, accepted guidance also wakes a coordinator waiting for helpers. The waiting

@@ -130,8 +130,8 @@
                      (not (and aside? run-busy?)))
         ;; A message to an agent that is working reaches it there.
         working (when-not (or replying (:thread workspace))
-                  (let [{:keys [agent status mine?] :as run} (first runs)]
-                    (when (and mine? (= :running status))
+                  (let [{:keys [agent] :as run} (first runs)]
+                    (when (session/steerable? run)
                       (assoc run :name (or (some #(when (= agent (:id %)) (:name %)) agents) (:handle run))))))
         thread-run (session/thread-steering workspace draft addressed)
         adding (when (and direct? (not aside?) (= (:agent working) (:id addressed))) working)

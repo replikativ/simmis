@@ -450,6 +450,66 @@ and safe to repeat. A match establishes only what the checker tested.
 The model runs in the simulation interpreter. Agent hires belong to the
 authoring Run and require its permissions and funds.
 
+### Run a coordinator program from a draft
+
+An owner can commission an agent to write a workflow and inspect the
+submitted version before running it. The authoring Run ends first. In the
+next Run, Dvergr executes the approved Clojure source in its SCI sandbox.
+Use this when the procedure itself matters, for example to give two
+implementations the same inputs, apply a judge and stop after one round.
+
+Start with the private exercise and `experiment` above. Put the model and
+scene in the Memory. Have the author submit `Team.clj` as a changed file in
+a draft. A minimal program could copy one of two candidate models.
+
+```clojure
+(ns workflow)
+(defn run [{:keys [folder text]}]
+  (let [candidate (if (= text "Use the small shop") "Small.clj" "Large.clj")]
+    (spit (str folder "/Shop.model.clj") (slurp (str folder "/" candidate)))
+    (str "Selected " candidate)))
+```
+
+The argument includes the mounted Memory folder, request text and the
+route's provider and model. No conversation is passed as input. Return
+a short nonempty string for the Run reply. Use `dvergr.agent` for helpers.
+The [working example](../runtime/test/is/simm/rooms/review_host_test.clj)
+hires two sandboxed agents before waiting for either, compares their
+results and writes a model. The program chooses the roles, inputs, judge
+and stopping rule. A child that needs no files can use `:access {}` and
+`:settlement :discard`.
+
+```clojure
+;; In the trusted host, with an exercise opened using :experiment.
+(def proposed
+  (review/preview-workflow exercise
+    {:memory memory :proposal (:id draft) :path "Shop.model.clj"
+     :agent agent :route route :text "Use the small shop"}
+    "Team.clj" 60000))
+(select-keys proposed [:source :context :text :measurement])
+;; Only after inspecting the code, inputs, permissions and limits.
+(review/start! exercise proposed)
+```
+
+Review the entire draft, including any files the program loads. The code
+gets the agent's workspace rights. It may hire helpers, which can cost
+money. Keep private evaluation inputs in the host. The source limit is
+64 KiB. The deadline for the program is 1 to 600000 milliseconds and
+excludes the simulation batch and independent checker. The owner can
+stop the Run. A change of instructions needs a fresh preview.
+
+The normal revision operations provide the same admission. Supply
+`workflow` with `path`, `source-id` (the string form of `hasch/uuid` of
+the file bytes) and `timeout-ms` in both requests. Include the spending
+limit and pass the preview digest to `ask-model`. The host verifies the
+source against the seeded draft before execution. The Run history shows
+the program identity, time limit and family. The private exercise also
+records the output, verified batch and separate measurement.
+
+After a disconnect, reopen the journal and use `advance!` as above.
+The journal follows the original Run. A terminated program cannot restart
+from the middle of its source. A new Run requires another approval.
+
 ## Two execution modes, independent of how calls are paid for
 
 **Dvergr owns the loop.** This is the first path to ship. Dvergr chooses
