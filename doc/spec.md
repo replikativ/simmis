@@ -892,19 +892,23 @@ behind it can be replaced.
   after the merge. **Gap:** only the room tests have a limit, and the first run
   after a change of dependencies takes about two minutes longer, because it compiles them. No test.
 * **T6** A fault that somebody found gets a test before it is fixed, of the first kind above that shows it. No test.
-* **T7 Planned** The company tests are one invented company with the work below. People, agents and programs each do
+* **T7** The company tests are one invented company with the work below. People, agents and programs each do
   their own part, through operations. A test asks for nothing that Simmis cannot do for real. The server is stopped in the
-  middle and goes on from a backup in another place. The screen tests open the company that is left at the end.
+  middle and goes on from a copy in another place. What came of the work is read as people read it, and not from the
+  script of the agent, so that the same checks can judge a real one (T8).
+  `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
+  `work_test/a-colleague-leaves`
+  **Gap:** stock is not ordered yet, and the screen tests don't open the company that is left at the end.
 * **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
   whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
 
 | Work of the company | Goes through | Needs |
 |---|---|---|
-| An inquiry becomes a customer record | An agent reads a message and proposes a record, a person corrects and accepts it, others find it (C1, D1, D3) | |
-| A tool is lent and comes back | An agent asks, a person says yes, the owner then allows it for the room (C2, C3, C5) | |
+| An inquiry becomes a customer record | An agent reads a message and drafts a record, a person corrects and proposes it, another accepts it, others find it (C1, C6, D3) | tested |
+| A tool is lent and comes back | An agent asks, a person says yes, the owner allows it for the room (C2, C3, C5) | tested |
 | Stock is ordered | Two plans meet the same customers in a simulation, and the better one is proposed (S6, D3) | S4 to take the plan over from a copy |
-| An invoice is checked, posted and corrected | An agent compares it with the order, a person posts it, a second entry corrects it (M4) | C4 and M6 for an agent to post it |
-| A colleague leaves | Their rooms, Memories and recurring work get a new owner, and their agents start afresh (R4, R6, R9, A5) | |
+| An invoice is checked, posted and corrected | An agent compares it with the order, a person posts it, a second entry corrects it (M4) | tested, C4 and M6 for an agent to post it |
+| A colleague leaves | Their rooms, Memories and recurring work get a new owner, and their agents start afresh (R4, R6, R9, A5) | tested |
 
 At the end of each, books balance and all credit is somewhere (M1, M4), links lead to a page, everybody sees
 only what they may (R1, R2), and nothing is left waiting that nobody is shown (V2).

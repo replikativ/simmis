@@ -52,6 +52,7 @@
   (let [[from value] @(get (swap! prepared update kind #(or % (delay (prepare! build)))) kind)]
     (with-directory (fn [root] (copy! from root) (f root value)))))
 
+(def credit "What the company has at the start, in microdollars." 1000000000)
 (def allowance "What everyone here may spend a month, in microdollars." 10000000)
 
 (defn allow!
@@ -77,7 +78,7 @@
 (defn- bootstrap! [conn admin name]
   (organization/bootstrap! conn {:id (parse-uuid admin) :home (random-uuid) :memory (random-uuid)
                                  :name name :email "ada@example.invalid" :password-hash "set"})
-  (credit/start! conn {:credit 1000000000 :allowance allowance}))
+  (credit/start! conn {:credit credit :allowance allowance}))
 
 (defn with-organization
   "An organization in memory, without rooms, with its first admin, whose id is
