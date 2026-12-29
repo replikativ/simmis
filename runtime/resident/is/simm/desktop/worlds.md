@@ -105,6 +105,7 @@ From `world`:
 - `world.here([x, z])` tells the others where you point, which they get as `at` in `viewers`. `world.me` has your `id` and `name`.
 
 From `simmis/scene`:
+- For several materials on one image, use `const sheet = atlas(await texture(world, 'tiles.png'))`. Read `sheet.width` and `sheet.height`. Use `sheet.region(x, y, width, height)` as a texture or `sheet.uv(x, y)` for a mesh vertex. Coordinates start at the top left in pixels. Regions share the image and have independent transforms. Leave padding between tiles for filtering.
 - `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, skyLight, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
 - `label(text, {size, color, back})` is a sign that always faces the viewer. `sign.write(text)` changes it.
 - `follow(world)` returns a function to call on each draw. Until the first frame it returns `null`. Then it gives `{before, now, part}` around the display time. Match the same object in both frames and move it by the fraction `part`. Both frames can be the same. Keep input acknowledgements and measurements on `world.onFrame`.

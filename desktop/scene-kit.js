@@ -81,6 +81,40 @@ export async function texture(world, name, {data = false} = {}) {
   }
 }
 
+// Pixel edges on the original image start at its top left. Keep one decoded
+// source for all the materials and use the same coordinates for mesh UVs.
+export function atlas(map) {
+  const image = map?.image;
+  const width = image?.naturalWidth ?? image?.width;
+  const height = image?.naturalHeight ?? image?.height;
+  if (!map?.isTexture || ![width, height].every(n => Number.isInteger(n) && n > 0)) {
+    throw new TypeError('An atlas needs a loaded image texture.');
+  }
+  const v = y => map.flipY ? 1 - y / height : y / height;
+  function uv(x, y) {
+    if (!(Number.isFinite(x) && x >= 0 && x <= width &&
+          Number.isFinite(y) && y >= 0 && y <= height)) {
+      throw new RangeError(`Atlas point (${x}, ${y}) outside ${width} × ${height} pixels.`);
+    }
+    return [x / width, v(y)];
+  }
+  function region(x, y, w, h) {
+    if (![x, y, w, h].every(Number.isInteger) || w <= 0 || h <= 0) {
+      throw new RangeError('An atlas region needs integer coordinates and positive pixel dimensions.');
+    }
+    uv(x, y);
+    uv(x + w, y + h);
+    const part = map.clone();
+    part.offset.set(x / width, v(map.flipY ? y + h : y));
+    part.repeat.set(w / width, h / height);
+    part.rotation = 0;
+    part.center.set(0, 0);
+    part.updateMatrix();
+    return part;
+  }
+  return {width, height, uv, region};
+}
+
 // A local art direction preset. Always start from the authored dry appearance
 // so changing a slider or replaying the same tick never accumulates changes.
 export function weather({scene, sun, skyLight}, {surfaces = [], haze = '#b8c6cb'} = {}) {

@@ -681,6 +681,8 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  Scenes can address a region of one loaded image in pixels. A region outside
+  the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never
   changes the model or confirms inputs. Pausing, looking back or changing copies
   shows the selected frame immediately.
@@ -692,6 +694,7 @@ is called a simulation in Simmis becomes a use of these.
   `world_tools_test/a-scene-declares-bounded-local-media`
   `world_tools_test/a-camera-reads-the-runs-own-media`
   `camera_test/a-scene-gets-only-its-declared-assets-before-the-first-frame`
+  `camera_test/a-camera-can-draw-a-region-of-one-sheet`
   `world_tools_test/observing-a-copy-reads-only-its-public-view`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
