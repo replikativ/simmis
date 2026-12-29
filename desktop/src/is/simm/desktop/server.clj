@@ -225,14 +225,15 @@
                      :else (accounts/sign-in organization limiter address data))]
     (if (:id person) (locking fence (open-session! host person)) person)))
 
-(defn- remember? [{:keys [origin remember-until]} ^HttpExchange exchange]
-  (and remember-until (< (System/currentTimeMillis) remember-until)
-       (str/starts-with? (or origin "") "https://")
+(defn- remember?
+  "Whether this browser can stay signed in. The cookie needs the public https address."
+  [{:keys [origin]} ^HttpExchange exchange]
+  (and (str/starts-with? (or origin "") "https://")
        (= origin (str "https://" (.getFirst (.getRequestHeaders exchange) "Host")))))
 
 (defn- browser-key [^HttpExchange exchange]
   (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
-           (re-find #"(?:^|; *)__Host-simmis-remember=([0-9a-f-]{36})(?:;|$)") second))
+           (re-find #"(?:^|; *)__Host-simmis-remember=([A-Za-z0-9_-]{20,100})(?:;|$)") second))
 
 ;; A link from another site may open the desktop. Only a same-origin
 ;; POST can resume a session. Other endpoints do not accept the cookie.
@@ -240,29 +241,49 @@
   (.set (.getResponseHeaders exchange) "Set-Cookie"
         (str "__Host-simmis-remember=" key "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=" seconds)))
 
+(def ^:private remember-seconds (* 30 24 60 60))
+
 (defn- browser-login!
-  "Opt in on a trusted browser. The cookie is specific to one existing session.
-   It cannot extend its lifetime or survive sign-out, revocation or a restart."
-  [{:keys [sessions fence remember-until remember-actors] :as host} ^HttpExchange exchange data]
-  (let [key (browser-key exchange)]
+  "Sign in with a password, and on request stay signed in with this browser. The organization keeps
+   that, so it outlives the session and a restart. Tabs of one browser share a session."
+  [{:keys [sessions fence organization limiter] :as host} ^HttpExchange exchange data]
+  (let [known (organization/digest (browser-key exchange))
+        forget! #(when known (organization/forget-browser! organization known) (remember! exchange "" 0))
+        as! (fn [token browser] (swap! sessions update (str "Bearer " token) assoc :browser browser))]
     (if (= data {:resume true})
-      (or (when key
-            (locking fence
-              (some (fn [[token {:keys [actor name browser]}]]
-                      (when (and (= key browser) (contains? remember-actors actor) (active host token))
-                        {:actor actor :name name :token (subs token (count "Bearer "))}))
-                    @sessions)))
-          (do (remember! exchange "" 0) {:error :login}))
-      (let [{:keys [token actor name] :as reply} (login! host (client-address host exchange) "/login" data)]
-        (when token
-          (if (and (true? (:remember data)) (contains? remember-actors actor))
-            (locking fence
-              (let [id (str "Bearer " token) browser (str (random-uuid))]
-                (when-let [{:keys [until]} (active host id)]
-                  (swap! sessions update id assoc :browser browser :name name)
-                  (remember! exchange browser (quot (- (min until remember-until) (System/currentTimeMillis)) 1000)))))
-            (when key (remember! exchange "" 0))))
-        reply))))
+      (locking fence
+        (let [{:keys [id name] :as account} (organization/browser-account @organization known)
+              open (when account
+                     (some (fn [[token {:keys [actor browser]}]]
+                             (when (and (= browser known) (= actor (str id)) (active host token)) token)) @sessions))
+              {:keys [token] :as reply} (cond open {:token (subs open (count "Bearer ")) :actor (str id) :name name}
+                                              account (open-session! host account)
+                                              :else {:error :login})]
+          (if token (as! token known) (forget!))
+          reply))
+      (let [{:keys [id password-hash] :as person} (accounts/sign-in organization limiter (client-address host exchange) data)]
+        (if-not id
+          person
+          (locking fence
+            (forget!)
+            (let [{:keys [token] :as reply} (open-session! host person)]
+              (when (and token (true? (:remember data)))
+                (let [secret (organization/secret) browser (organization/digest secret)]
+                  (when (organization/remember-browser! organization id password-hash browser
+                          (java.util.Date. (long (+ (System/currentTimeMillis) (* 1000 remember-seconds)))))
+                    (as! token browser)
+                    (remember! exchange secret remember-seconds))))
+              reply)))))))
+
+(defn- sign-out!
+  "End a session, and with it every tab of a browser that stays signed in."
+  [{:keys [sessions fence organization]} ^HttpExchange exchange token]
+  (locking fence
+    (when-let [browser (:browser (get @sessions token))]
+      (organization/forget-browser! organization browser)
+      (when (= browser (organization/digest (browser-key exchange))) (remember! exchange "" 0))
+      (swap! sessions #(into {} (remove (fn [[_ s]] (= browser (:browser s)))) %)))
+    (swap! sessions dissoc token)))
 
 (defn- change-password! [{:keys [organization limiter sessions fence]} address token actor data]
   (let [reply (accounts/change-password! organization limiter address (parse-uuid actor) data)]
@@ -536,10 +557,7 @@
       (respond (reviewed! host token signed-in uri data))
       (= uri "/logout")
       (do (locking fence
-            (when (and (remember? host exchange) (some? (browser-key exchange))
-                       (= (browser-key exchange) (:browser (get @sessions token))))
-              (remember! exchange "" 0))
-            (swap! sessions dissoc token)
+            (sign-out! host exchange token)
             (when-let [sweep! (get-in host [:gmail-connector :sweep!])] (sweep!)))
           (channel/invalidate! (stream-of host signed-in))
           (reply! exchange 200 {}))

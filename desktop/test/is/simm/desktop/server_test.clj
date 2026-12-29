@@ -506,30 +506,85 @@
         (is (= [:login 401] ((juxt :error :status) late)))
         (is (= 200 (:status (login "battery staple"))))))))
 
-(deftest remembering-a-browser-is-optional-and-bounded
-  (let [request (doto (com.sun.net.httpserver.Headers.) (.set "Host" "simmis.example"))
-        response (com.sun.net.httpserver.Headers.)
-        exchange (proxy [com.sun.net.httpserver.HttpExchange] []
-                   (getRequestHeaders [] request)
-                   (getResponseHeaders [] response))
-        host {:origin "https://simmis.example" :remember-until (+ (System/currentTimeMillis) 60000)
-              :remember-actors #{"player"} :fence (Object.) :sessions (atom {})}]
-    (is (#'server/remember? host exchange))
-    (is (not (#'server/remember? (dissoc host :remember-until) exchange)))
-    (is (not (#'server/remember? (assoc host :remember-until 0) exchange)))
-    (is (not (#'server/remember? (assoc host :origin "http://simmis.example") exchange)))
-    (.set request "Host" "127.0.0.1:47295")
-    (is (not (#'server/remember? host exchange)))
-    (.set request "Host" "simmis.example")
-    (let [key (str (random-uuid))]
-      (#'server/remember! exchange key 30)
-      (let [cookie (.getFirst response "Set-Cookie")]
-        (is (str/includes? cookie "Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=30"))
-        (.set request "Cookie" (first (str/split cookie #";")))
-        (is (= key (#'server/browser-key exchange)))
-        (is (= {:error :login} (#'server/browser-login! host exchange {:resume true}))
-            "a cookie after a restart grants no access")
-        (is (str/ends-with? (.getFirst response "Set-Cookie") "Max-Age=0"))))))
+(deftest a-browser-stays-signed-in-over-a-restart
+  (let [running (atom nil)]
+    (with-server
+      (fn [_ _]
+        (let [restarted #(assoc @running :origin "https://simmis.example" :authority "simmis.example"
+                                :fence (Object.) :sessions (atom {}) :limiter (accounts/limiter))
+              conn (:organization @running)
+              ada {:email "ada@example.invalid" :password "correct horse"}
+              eve {:email "eve@example.invalid" :password "second person"}
+              invitation (organization/secret)
+              _ (organization/change! conn (:id (organization/account @conn (:email ada)))
+                  {:op :add-person :command (random-uuid) :name "Eve" :email (:email eve) :role :user
+                   :id (random-uuid) :home (random-uuid) :memory (random-uuid)
+                   :invite {:secret-hash (organization/digest invitation) :until (java.util.Date. Long/MAX_VALUE)}})
+              _ (accounts/join! conn {:invitation invitation :password (:password eve)})
+              browser (fn [& [site]]
+                        (let [request (doto (com.sun.net.httpserver.Headers.) (.set "Host" (or site "simmis.example")))
+                              response (com.sun.net.httpserver.Headers.)]
+                          {:cookie #(.getFirst response "Set-Cookie")
+                           :keep! #(.set request "Cookie" (first (str/split (.getFirst response "Set-Cookie") #";")))
+                           :exchange (proxy [com.sun.net.httpserver.HttpExchange] []
+                                       (getRequestHeaders [] request) (getResponseHeaders [] response))}))
+              login! (fn [host {:keys [exchange]} data] (#'server/browser-login! host exchange data))
+              signed-in? (fn [host {:keys [token]}] (some? (#'server/active host (str "Bearer " token))))
+              remembered (fn [host] (let [b (browser)] (is (:token (login! host b (assoc ada :remember true)))) ((:keep! b)) b))]
+          (testing "only under the public https address"
+            (is (#'server/remember? (restarted) (:exchange (browser))))
+            (is (not (#'server/remember? (assoc (restarted) :origin "http://simmis.example") (:exchange (browser)))))
+            (is (not (#'server/remember? (restarted) (:exchange (browser "127.0.0.1:47295"))))))
+          (testing "only when asked for"
+            (let [b (browser)]
+              (is (:token (login! (restarted) b ada)))
+              (is (nil? ((:cookie b))))
+              (is (= {:error :login} (login! (restarted) b {:resume true})))
+              (is (= {:error :login} (login! (restarted) b (assoc ada :password "wrong" :remember true))))
+              (is (nil? ((:cookie b))))))
+          (testing "tabs share a session, and a restart ends only that"
+            (let [host (restarted) b (remembered host) secret (second (re-find #"remember=([^;]+)" ((:cookie b))))
+                  tab (login! host b {:resume true}) later (restarted) again (login! later b {:resume true})]
+              (is (str/includes? ((:cookie b)) "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000"))
+              (is (= tab (login! host b {:resume true})))
+              (is (= "Ada" (:name again)))
+              (is (signed-in? later again))
+              (is (not= (:token tab) (:token again)))
+              (is (some? (organization/browser-account @conn (organization/digest secret))))
+              (is (nil? (organization/browser-account @conn secret)) "a copy of the database signs nobody in")
+              (testing "signing out ends it in every tab"
+                (#'server/sign-out! later (:exchange b) (str "Bearer " (:token again)))
+                (is (str/ends-with? ((:cookie b)) "Max-Age=0"))
+                (is (not (signed-in? later again)))
+                (is (= {:error :login} (login! (restarted) b {:resume true}))))))
+          (testing "another sign-in on this browser replaces it"
+            (let [host (restarted) b (remembered host)
+                  old (doto (browser) (-> :exchange .getRequestHeaders
+                                          (.set "Cookie" (.getFirst (.getRequestHeaders (:exchange b)) "Cookie"))))]
+              (is (:token (login! host b eve)))
+              (is (str/ends-with? ((:cookie b)) "Max-Age=0"))
+              (is (= {:error :login} (login! host old {:resume true})))))
+          (testing "it ends in time"
+            (let [b (with-redefs [server/remember-seconds -1] (remembered (restarted)))]
+              (is (= {:error :login} (login! (restarted) b {:resume true})))))
+          (testing "a new password ends all of them"
+            (let [host (restarted) b (remembered host) other (remembered host)
+                  id (:id (organization/account @conn "ada@example.invalid"))]
+              (is (:changed (accounts/change-password! conn (accounts/limiter) nil id {:current "correct horse" :password "battery staple"})))
+              (is (nil? (organization/remember-browser! conn id "an old hash" "a hash" (java.util.Date. Long/MAX_VALUE))))
+              (doseq [b [b other]] (is (= {:error :login} (login! (restarted) b {:resume true}))))))
+          (testing "so does a suspension, for good"
+            (let [b (browser)
+                  id (:id (organization/account @conn (:email eve)))
+                  by (:id (organization/account @conn "ada@example.invalid"))
+                  status! #(organization/change! conn by {:op :set-status :command (random-uuid) :person id :status %})]
+              (is (:token (login! (restarted) b (assoc eve :remember true))))
+              ((:keep! b))
+              (status! :suspended)
+              (is (= {:error :login} (login! (restarted) b {:resume true})))
+              (status! :active)
+              (is (= {:error :login} (login! (restarted) b {:resume true})))))))
+      {:test-host running})))
 
 (deftest who-is-asking
   (let [address (fn [host from]
