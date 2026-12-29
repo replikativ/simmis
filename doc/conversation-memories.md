@@ -867,7 +867,10 @@ is required.
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion in the controlled
-test and private reply simulation in mail Memories. E11 exercises Chat interleaving with a simulated group. E12 adds a temporary read-only group. E13 adds a standing group and reviewed Telegram replies. Live mail publication and delivery remain planned.
+test, simulated private replies and the optional private delivery pilot.
+E11 exercises Chat interleaving with a simulated group. E12 adds a temporary
+read-only group. E13 adds a standing group and reviewed Telegram replies.
+Publishing live mail to rooms and sending from shared drafts remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a

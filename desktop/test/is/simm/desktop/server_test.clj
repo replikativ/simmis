@@ -838,6 +838,38 @@
         (d/delete-database config)
         (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
+(deftest private-delivery-through-the-desktop
+  (when (Boolean/getBoolean "simmis.test.room-mail")
+    (let [root (.toFile (Files/createTempDirectory "mail-desktop" (make-array FileAttribute 0)))
+          file (io/file root "copy.json")
+          source (assoc (select-keys sample-mail [:address :folder :provider :google-account])
+                        :file (.getAbsolutePath file) :sync {:credential-file "/read"}
+                        :delivery {:via :gmail :credential-file "/send"})
+          reviews (atom [])
+          submitted (atom [])]
+      (try
+        (spit file (json/write-value-as-string sample-mail))
+        (with-server
+          (fn [post port]
+            (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                  item #(first (get-in (post "/observe" owner {}) [:settings :personal :mail]))]
+              (is (:changed (post "/mail-connection" owner (assoc (select-keys (item) [:selection :revision]) :connect true))))
+              (is (= :gmail (get-in (item) [:delivery :via])))
+              (let [{:keys [exit err]} (shell/sh "node" "test/mail-reply.cjs" (str port) "delivery")]
+                (is (zero? exit) err))
+              (is (= ["mail-send-v1"] (mapv :action @reviews)))
+              (is (= [["personal@example.invalid" "sam@example.invalid" "Final text"]]
+                     (mapv (juxt :from :to :text) @submitted)))
+              (is (= @reviews @submitted))
+              (is (= :accepted (get-in (item) [:delivery :outcome])))))
+          {:mail-sources (fn [conn] {(str (:id (organization/account @conn "ada@example.invalid"))) [source]})
+           :mail-root root :organization-id (random-uuid)
+           :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+           :review-setup (paired (atom (fn [{:keys [review id]}] (swap! reviews conj review) id)))
+           :prepare-send! (fn [_ _ envelope allowed?]
+                            (when (allowed?) (fn [] (swap! submitted conj envelope) true)))})
+        (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true)))))))
+
 (deftest reviewed-private-mail-delivery
   (let [owner (random-uuid) actor (str owner)
         root (.toFile (Files/createTempDirectory "mail-send" (make-array FileAttribute 0)))

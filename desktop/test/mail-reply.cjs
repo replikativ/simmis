@@ -22,7 +22,8 @@ async function run() {
     await page.locator('.mail-row').filter({hasText:'Later'}).click();
     const message = page.locator('.mail-letter').filter({hasText:'Private agenda'});
     const button = name => message.getByRole('button', {name, exact:true});
-    await button('Try a private reply').click();
+    const delivery = process.argv[3] === 'delivery';
+    await button(delivery ? 'Draft a private reply' : 'Try a private reply').click();
     const to = message.getByLabel('To', {exact:true});
     const text = message.getByRole('textbox', {name:'Reply', exact:true});
     assert.equal(await to.inputValue(), '');
@@ -34,9 +35,17 @@ async function run() {
     await text.waitFor();
     assert.equal(await text.inputValue(), 'First version');
     await to.fill('sam@example.invalid');
-    await text.fill('Only a simulation');
+    await text.fill(delivery ? 'Final text' : 'Only a simulation');
     await button('Review reply').click();
     await message.getByText('To sam@example.invalid', {exact:true}).waitFor();
+    if (delivery) {
+      await button('Confirm Gmail send in terminal').click();
+      await message.getByText('Accepted by the mail provider. Delivery is unconfirmed.', {exact:true}).waitFor();
+      await button('Draft a private reply').waitFor();
+      assert.equal(await message.getByText('Final text').count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await button('Simulate reply').click();
     await message.getByText('Simulated outbox · Nothing was sent', {exact:true}).waitFor();
     assert.equal(await button('Simulate reply').count(), 0);

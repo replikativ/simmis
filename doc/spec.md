@@ -383,6 +383,7 @@ file would be exported from, so every part of the tree has a place in the text:
   further sends from this sender after an uncertain result, even across
   restart, until the sender independently acknowledges it. Provider
   acceptance does not confirm delivery.
+  `server_test/private-delivery-through-the-desktop`,
   `server_test/reviewed-private-mail-delivery`, `mail_import_test/reply-target-and-envelope`
   **Planned** Live room discussion and shared replies. An attachment never forwards posts.
   Sending outside requires a separate decision for the reviewed sender, audience and

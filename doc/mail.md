@@ -26,7 +26,7 @@ the copy separately to end retention on the host.
 ## Simulate a private reply
 
 Open a conversation and choose **Try a private reply** under the message you
-want to answer. Enter one email address and plain text. Simmis leaves **To**
+want to answer. On a copy with delivery enabled, choose **Draft a private reply**. Enter one email address and plain text. Simmis leaves **To**
 blank because the copied sender may be a display name or a different address
 from the intended recipient.
 
