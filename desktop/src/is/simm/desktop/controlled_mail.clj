@@ -17,7 +17,8 @@
    {:keys [now max-age-ms expires-at purge-by] :as limits}]
   (let [offer (some #(when (= folder (:id %)) %) (get-in mail [:sources (str owner)]))
         {:keys [connected? revision generation] :as connection} (org/mail-connection @organization owner folder)
-        _ (check (and connected? (= "gmail" (:provider offer))
+        ^ScheduledExecutorService worker (:worker mail)
+        _ (check (and (not (.isShutdown worker)) connected? (= "gmail" (:provider offer))
                       (vector? ids) (seq ids) (<= (count ids) fmt/max-messages)
                       (= (count ids) (count (set ids)))
                       (pos-int? max-age-ms) (pos-int? expires-at) (pos-int? purge-by)
@@ -31,11 +32,13 @@
         writer (Object.)]
     (letfn [(close! []
               (reset! state :closed)
+              (swap! (:withdrawals mail) dissoc close!)
               (let [[before _] (reset-vals! approvals {})]
-                (doseq [reader (set (mapcat #(get-in % [:audience :readers]) (vals before)))]
+                (doseq [reader (set (mapcat #(get-in % [:audience :readers]) (vals before)))
+                        :while (not (.isShutdown worker))]
                   ((:wake! mail) (str reader)))))
             (valid? [t start]
-              (and (not= :closed @state) (<= start t) (< (- t start) max-age-ms)
+              (and (not= :closed @state) (not (.isShutdown worker)) (<= start t) (< (- t start) max-age-ms)
                    (< t expires-at) (= connection (org/mail-connection @organization owner folder))))
             (active? [t]
               (if (valid? t (:verified-at @state t)) true (do (close!) false)))
@@ -50,8 +53,11 @@
                            (= ids (mapv :id rows))
                            (or (= :pending @state) (= rows (:messages @state))))
                     (do
-                      (.schedule ^ScheduledExecutorService (:worker mail)
-                                 ^Runnable #(expire! start)
+                      ;; Track only published snapshots. A pending read checks
+                      ;; the connection and mailbox lifetime again here.
+                      (when (= :pending @state)
+                        (swap! (:withdrawals mail) assoc close! [(str owner) (str folder)]))
+                      (.schedule worker ^Runnable #(expire! start)
                                  (min (- expires-at t) (- max-age-ms (- t start))) TimeUnit/MILLISECONDS)
                       (reset! state (assoc grant :verified-at start :messages rows :cursor cursor))
                       true)
@@ -72,7 +78,7 @@
                     (catch Exception _ (locking fence (close!)) false)))))]
       {:now now :approvals approvals :refresh! refresh!
        :candidate-ids ids :label (select-keys offer [:provider :address :folder :account])
-       :withdraw! (fn [actor id] (when (and (= owner actor) (= folder id)) (locking fence (close!))))
+       :withdraw! (fn [] (locking fence (close!)))
        :current (fn [actor id]
                   (when (and (= owner actor) (= folder id))
                     (locking fence (when (and (active? (now)) (map? @state)) (dissoc @state :cursor)))))})))

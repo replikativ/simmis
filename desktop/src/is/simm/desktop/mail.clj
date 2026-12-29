@@ -6,7 +6,7 @@
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.conversation-selection :as selection]
             [is.simm.desktop.mail-format :as fmt :refer [check text?]])
-  (:import [java.util.concurrent Executors TimeUnit]))
+  (:import [java.util.concurrent Executors ScheduledExecutorService TimeUnit]))
 
 (defn load-folder [selection]
   (let [{:keys [observed partial? messages]} (fmt/read-copy selection)
@@ -106,7 +106,8 @@
         k [actor memory]
         entry (get @cache k)
         snapshot (:snapshot entry)]
-    (if-not (and connected? (true? (:conversations? request)) (pos-int? generation) (= generation (:generation offer))
+    (if-not (and (not (.isShutdown ^ScheduledExecutorService (:worker mail)))
+                 connected? (true? (:conversations? request)) (pos-int? generation) (= generation (:generation offer))
                  (every? #{:memory :generation :conversations? :thread :query :revision :preview} (keys request)))
       {:error :denied}
       (cond
@@ -154,16 +155,21 @@
         (org/change! organization (parse-uuid actor)
                      {:op :select-mail :command (random-uuid) :source (parse-uuid selection)
                       :connect connect :revision (some-> revision parse-uuid)})
-        (when-let [withdraw! (and (not connect) (get-in host [:controlled-mail :withdraw!]))]
-          (withdraw! (parse-uuid actor) (parse-uuid selection)))
+        (when-not connect
+          (doseq [[withdraw! source] @(:withdrawals mail) :when (= [actor selection] source)]
+            (withdraw!)))
         (swap! (:cache mail) dissoc [actor selection])
         ((:wake! mail) actor)
         {:changed true})
       {:error :stale})))
 
-(defrecord Mailbox [sources cache wake! refresh! worker]
+(defrecord Mailbox [sources cache wake! refresh! worker fence withdrawals]
   java.io.Closeable
-  (close [_] (.shutdownNow worker) (reset! cache {})))
+  (close [_]
+    (locking fence
+      (.shutdownNow ^ScheduledExecutorService worker)
+      (reset! cache {})
+      (run! (fn [withdraw!] (withdraw!)) (keys @withdrawals)))))
 
 (defn- offers [[actor selections]]
   (check (and (string? actor) (= actor (str (parse-uuid actor)))
@@ -205,4 +211,5 @@
         refresh (partial refresh! (assoc host :mail {:sources sources :cache cache :wake! wake!}))]
     (when (seq sources)
       (.scheduleWithFixedDelay worker ^Runnable #(run! refresh (keys @cache)) 30 30 TimeUnit/SECONDS))
-    (->Mailbox sources cache wake! #(.execute worker ^Runnable (partial refresh %)) worker)))
+    (->Mailbox sources cache wake! #(.execute worker ^Runnable (partial refresh %))
+               worker (:fence host) (atom {}))))

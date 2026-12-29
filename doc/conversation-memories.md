@@ -368,8 +368,12 @@ loss of a label, changed projected message, disconnect or lapse, the authority
 discards its snapshot and approvals. A late response cannot reopen it.
 A fresh authority has a new authorization ID and needs a fresh decision.
 Changes after the last completed scan can remain unseen until the next
-refresh or expiry. Before live use, implement cancellation and purge across
-restarts and wire the trusted worker to a separately reviewed connector grant.
+refresh or expiry. Closing the mailbox clears all its published snapshots,
+cursors and approvals. Reopening the organization restores the opaque room
+reference only. A fresh check of the same IDs cannot revive an old path.
+Before live use, handle cancellation of provider I/O and purge of any
+durable provider data. Wire the trusted worker to a separately reviewed
+connector grant.
 
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)
