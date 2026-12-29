@@ -77,6 +77,33 @@ from the original values, so `apply()` restores them. These are visual cues.
 For weather that affects travel times, model it in the rules and draw from
 the public state.
 
+## Sharing a texture sheet
+
+Import `atlas` and `texture` from `simmis/scene`. For example, suppose a
+512 × 256 sheet has two 240 × 240 shopfronts with eight pixels of padding
+around each one. Declare the sheet once in the scene.
+
+```js
+// @asset shops.png
+const map = await texture(world, 'shops.png');
+const sheet = atlas(map);
+const cafe = sheet.region(8, 8, 240, 240);
+const workshop = sheet.region(264, 8, 240, 240);
+const [u, v] = sheet.uv(128, 128);
+```
+
+Use either region as the map on a material with standard 0 to 1 mesh UVs.
+For a custom mesh, use the original map with coordinates from `sheet.uv`.
+Both operations take pixel positions from the top left of the original
+image. Pixel edges run from zero through `sheet.width` and `sheet.height`.
+Fractional positions are allowed for vertices. Regions use integer positions
+and positive integer sizes. Out-of-bounds inputs throw a range error.
+
+Each region sets its own texture transform and shares the decoded image.
+Start with an untransformed map. Repeat the edge colours into the padding
+to reduce bleeding from adjacent tiles when viewed from afar. Dispose of
+the maps when you finish using them.
+
 ## Smooth motion between steps
 
 The browser can draw several times per simulation step. Keep your own camera
