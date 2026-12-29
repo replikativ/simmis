@@ -30,6 +30,19 @@
       (is (pos? (yellow far)) "ducks")
       (is (> (yellow (take! pond {:from [0 60 1] :at [0 0 0]})) 0) "from above"))))
 
+(deftest a-camera-sample-settles-buffered-motion
+  (when (camera/available?)
+    (let [code (str "import {follow} from 'simmis/scene';\n"
+                    "export default function(world) {\n"
+                    "  const sample = follow(world, {bufferTicks: 5});\n"
+                    "  addEventListener('simmis:look', () => {\n"
+                    "    const {before, now} = sample();\n"
+                    "    document.body.append(before.tick + ' to ' + now.tick);\n"
+                    "  });\n}")
+          ;; Even a slow browser would need five seconds to drain this buffer.
+          frames ["{\"tick\":7,\"hz\":1}" "{\"tick\":8,\"hz\":1}"]]
+      (is (= "8 to 8" (:html-text (take! code {:frames frames})))))))
+
 (deftest html-text-comes-from-the-last-frame
   (when (camera/available?)
     (let [label (scene "  const button = document.createElement('button'); document.body.append(button);"

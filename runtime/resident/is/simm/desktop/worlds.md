@@ -94,13 +94,14 @@ export default function pond(world) {
 ```
 
 From `world`:
-- `world.onFrame(f)` calls `f` with each frame `{state, tick, hz, branch, viewers}`, where `state` is what `view` gave. A frame can be missed and time can jump back, so draw from the state and never count changes.
+- `world.onFrame(f)` calls `f` with each frame `{state, tick, hz, branch, live, running, viewers}`, where `state` is what `view` gave. A frame can be missed and time can jump back, so draw from the state and never count changes.
 - `world.send(map)` returns an input number. In a live frame, `seen[world.me.id]` gives your latest input number recorded on this copy and `ignored[world.me.id]` the latest discarded because a paused queue filled or a step failed. A higher number can follow a gap. Use the state to know what happened. Looking back gives neither acknowledgement.
 - `world.here([x, z])` tells the others where you point, which they get as `at` in `viewers`. `world.me` has your `id` and `name`.
 
 From `simmis/scene`:
 - `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
 - `label(text, {size, color, back})` is a sign that always faces the viewer. `sign.write(text)` changes it.
-- `follow(world)` returns a function that gives `{before, now, part}`: the last two frames and how far between them we are. Use it to move things smoothly.
+- `follow(world)` returns a function to call on each draw. Until the first frame it returns `null`. Then it gives `{before, now, part}` around the display time. Match the same object in both frames and move it by the fraction `part`. Both frames can be the same. Keep input acknowledgements and measurements on `world.onFrame`.
+- `follow(world, {bufferTicks: 2, continuous: (a, b) => a.state.route === b.state.route})` allows for a late frame and snaps to a changed route. Choose 1 to 5 ticks of delay (default 1). The test is optional. Return false for a seek, loop or other jump in your model. Pausing, looking back, changing copies and taking a camera sample already snap to the selected tick.
 
 Use one `InstancedMesh` for many equal things. Give people something to do in the world and show what it changes.
