@@ -84,7 +84,9 @@
             [:sheet])))
 
 (def batch-fields
-  (assoc sample-fields :batch {:type "string" :enum ["start" "status" "cancel" "resume"]}
+  "Only options that identify a batch in simmis_simulation. Trials also take seconds."
+  (assoc (dissoc sample-fields :seconds)
+         :batch {:type "string" :enum ["start" "status" "cancel" "resume"]}
          :batch_id id-field :attempt id-field :verify {:type "boolean"}))
 
 (def batch-guide
@@ -141,6 +143,7 @@
    :simulation-job [batch-guide :admin
                     (merge batch-fields file-fields
                            {:proposal id-field :version {:type "integer" :minimum 1} :tip text-field
+                            :seconds (:seconds sample-fields)
                             :path (assoc text-field :maxLength 512)
                             :inputs (assoc text-field :maxLength 20000)})
                     [:memory :generation :path :proposal :version :tip :batch]]
