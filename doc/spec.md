@@ -154,6 +154,14 @@ added there.
   access but leaves the plaintext file on the host. Refresh grants no
   scheduled access, room disclosure or sending rights.
   `server_test/refresh-a-private-gmail-copy`, `mail_import_test/refresh-a-pinned-window`
+  The paired owner can separately approve a seven-day schedule for a
+  host-enabled Gmail selection or local Briefkasten folder. Refresh at most
+  once every 15 minutes per schedule. This continues after logout and
+  restart. Check the original connection before fetching and replacing
+  the file. Stop, expiry or disconnect prevents a pending replacement.
+  Keep credentials outside the browser and schedule. The schedule grants
+  no sharing, sending or extended use of the temporary Google grant.
+  `server_test/standing-private-mail-sync`
   The owner may privately preview one message, a thread or the current
   folder or account copy. Show the active readers of a nonpersonal room
   they own. Default to a fixed audience each time a room is chosen. Following
@@ -435,7 +443,7 @@ file would be exported from, so every part of the tree has a place in the text:
   room, fixed readers, display and expiry before reading history. Verify
   the bot's identity and membership and exclude private, archived and
   shared channels. Replace a memory-only view of up to 15 recent top-level
-  texts on each refresh. The read path is the same in all three E11 displays.
+  texts on each refresh. Use `conversation_source/admitted` in all three E11 displays.
   Clear access on lost session, changed readers, detach, restart, expiry,
   failed revalidation or stale data. Never send, fetch a thread, feed an
   agent or copy these posts into the room record.
@@ -787,7 +795,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. The host offers a temporary Telegram reader (E12), a standing group (E13) or a public Slack channel (E14) through `conversation_source/admitted`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. The host offers a temporary Telegram reader (E12) or a standing group (E13). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

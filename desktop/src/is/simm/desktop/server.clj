@@ -34,6 +34,7 @@
             [is.simm.desktop.attendance :as attendance]
             [is.simm.desktop.room-calendar :as room-calendar]
             [is.simm.desktop.mail :as mail]
+            [is.simm.desktop.mail-sync :as mail-sync]
             [is.simm.desktop.sharing :as sharing]
             [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
@@ -528,6 +529,8 @@
       (respond (delivery/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
       (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
+      (= uri "/mail-sync")
+      (respond (mail-sync/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/refresh")
       (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/verify")
@@ -786,6 +789,7 @@
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
           host ((if (= "Slack" (get-in host [:external :provider])) slack/start! telegram/start!) host executor)
+          host (mail-sync/start! host executor)
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host))))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
@@ -795,6 +799,7 @@
       (try
         (ready! (.getPort (.getAddress server)))
         (finally
+          (when-let [stop! (get-in host [:mail-sync :stop!])] (stop!))
           (when-let [stopping (get-in host [:external :stopping])] (reset! stopping true))
           (reset! (:sessions host) {})
           (run! channel/invalidate! (vals @(:streams host)))
@@ -928,6 +933,7 @@
                                                     (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
+                                  :mail-root path :mail-key credential-key :organization-id id
                                   :external (or (when-let [config (setting "SIMMIS_SLACK" map? "one public channel")]
                                                   (when (or (System/getenv "SIMMIS_TELEGRAM") (.exists (io/file path "telegram.sealed")))
                                                     (throw (ex-info "Disconnect Telegram before enabling Slack" {})))
