@@ -129,7 +129,8 @@ no settings. Their limits of memory should fit into the computer together.
 
 - **Back up** the volume `data` while Simmis is [stopped](desktop.md#back-up-and-restore-an-instance), with the
   owners of its files. `machines` in it holds running programs and may be left out.
-- **Upgrade** with `git pull`, `docker compose pull` and `docker compose up -d`, after a backup. Programs that ran
+- **Upgrade** with `git pull`, `docker compose pull` and `docker compose up -d`, after a backup.
+  Pages that are open say that there is a new version, and reload when asked. Programs that ran
   may have to be started again.
 - **Stop** with `docker compose stop`. It takes up to three minutes while running programs are saved.
 

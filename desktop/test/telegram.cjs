@@ -41,8 +41,7 @@ async function run() {
       return;
     }
     if (process.argv[3] === 'mirror') {
-      await button('Settings').first().click();
-      await page.getByLabel('Telegram room').selectOption({label:'Founders'});
+      await button('Room settings').first().click();
       await page.getByLabel('Telegram retention').selectOption('1');
       await page.getByLabel('Allow local voice transcription').check();
       await page.getByLabel('Allow the local reply agent').check();
@@ -70,6 +69,21 @@ async function run() {
       await local.waitFor();
       assert.equal(await field.count(), 0);
       assert.equal(await page.locator('.external-message').count(), 0);
+      await button('Room settings').first().click();
+      await page.locator('.telegram-settings').getByText(/Connected by Ada/).waitFor();
+      // An open page says when the server has a newer program, and reloads only when asked
+      const updated = page.getByText(/^Simmis was updated/);
+      assert.equal(await updated.count(), 0);
+      await page.route(url => url.pathname === '/', async route => {
+        const reply = await route.fetch();
+        await route.fulfill({response:reply, body:(await reply.text()).replace(/(simmis-build" content=")[^"]*/, '$1older')});
+      }, {times:1});
+      await page.reload();
+      await updated.waitFor();
+      if (process.env.SHOTS) await page.screenshot({path:process.env.SHOTS+'/telegram.png'});
+      await button('Reload').click();
+      await page.locator('.telegram-settings').getByText(/Connected by Ada/).waitFor();
+      assert.equal(await updated.count(), 0);
       assert.deepEqual(errors, []);
       return;
     }

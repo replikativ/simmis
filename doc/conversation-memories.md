@@ -2,7 +2,7 @@
 
 [E7–E9 and E11–E14 in the specification](spec.md#conversation) cover room threads,
 controlled mail access, the [Telegram rehearsal](#try-a-simulated-group),
-[temporary reading](#read-a-live-telegram-group) and [standing Telegram groups](#connect-a-telegram-group-in-settings). [Open questions](spec.md#open) remain
+[temporary reading](#read-a-live-telegram-group) and [standing Telegram groups](#connect-a-telegram-group-in-room-settings). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
 
 ## What belongs to a room
@@ -628,7 +628,7 @@ Each demo runs one in-memory group with a 30-minute access limit. It accepts up 
 edits. It has partial history, no recovery after restart and no durable
 external drafts. Changing views can discard unsent group text. Live access is disabled by default.
 
-### Connect a Telegram group in Settings
+### Connect a Telegram group in Room settings
 
 For a small group, use **Mirror** to open the group first. **Internal chat**
 switches back to the Simmis room. Posting there never forwards a message.
@@ -655,7 +655,7 @@ on the default local launcher. If the operator configured the temporary
    and [content licensing terms](https://telegram.org/tos/content-licensing)
    before use. Obtain all necessary permissions. Do not use this to collect
    training data or submit other people's material.
-3. In **Settings → Connections → Telegram**, choose the room and retention.
+3. In the room open **Room settings → Telegram** and choose the retention.
    Paste the token in **Telegram bot token** and choose **Connect Telegram**.
    The host checks the identity, privacy setting and webhook before polling.
 4. In the room, copy the displayed command. A Telegram group administrator
@@ -687,7 +687,9 @@ Simmis. Copies people already made and messages sent to the group cannot
 be withdrawn this way. **Detach** or **Disconnect Telegram** erases the
 host's current snapshot. A changed room audience or ownership ends access.
 Log out without disconnecting to leave the connection active. A failed
-receiver hides the group. Check the bot and choose **Reconnect** in Settings.
+receiver hides the group. Check the bot and choose **Reconnect** in Room settings.
+Everybody in the room sees there who connected the group. Other admins see in
+**System settings** that the connection is taken, but not in which room.
 
 #### Optional processing
 
@@ -893,7 +895,7 @@ is required.
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
 | 5b. Read a live group | Offer a dedicated bot to one owner and room (E12). | Simulate Bot API calls. Verify group and administrator checks, directed text, edits, withdrawal and logout. |
-| 5c. Standing group | Connect a group in Settings, collect individual opt-ins and review each outbound Telegram message (E13). | Exercise the browser, restart, failed revalidation, withdrawal, opt-in transcription and one-message suggestions, draft edits and uncertain delivery. |
+| 5c. Standing group | Connect a group in Room settings, collect individual opt-ins and review each outbound Telegram message (E13). | Exercise the browser, restart, failed revalidation, withdrawal, opt-in transcription and one-message suggestions, draft edits and uncertain delivery. |
 | 5d. Read a public channel | Reuse all three displays with Slack (E14). | Check public membership, reader review, edits, withdrawal, read-only Mirror and logout. |
 | 6. Deliver mail | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
