@@ -41,7 +41,7 @@
 
 (defn- offer [db actor {:keys [id] :as source}]
   (let [{:keys [revision connected? generation]} (org/mail-connection db (parse-uuid actor) id)]
-    (assoc (select-keys source [:address :folder :provider :account])
+    (assoc (select-keys source [:address :folder :provider :account :window])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
 (defn settings [{:keys [mail organization gmail-connector mail-sync delivery]} actor]
@@ -142,7 +142,8 @@
               (contains? request :preview)
               (let [result (preview @(:organization host) actor offer snapshot request previous)]
                 (cond-> result
-                  (and (:readers result) (contains? (:reviewers host) actor)) (assoc :can-review? true)))
+                  (and (:readers result) (contains? (:reviewers host) actor))
+                  (assoc :can-review? (<= (count (:messages result)) fmt/max-messages))))
               (and snapshot (= previous (private-head entry request))) {:unchanged? true}
               :else
               (let [{:keys [messages] :as result} (page snapshot request)]
@@ -265,6 +266,7 @@
                    (check (and (= "gmail" provider) (true? (:refresh selection)))))
                  (assoc selection :id (hasch/uuid (cond-> [actor address (or folder :account) provider file]
                                                     (:google-account selection) (conj (:google-account selection))
+                                                    (:window selection) (conj [:window (:window selection)])
                                                     (:refresh selection) (conj :refresh)
                                                     (:sync selection) (conj (:sync selection))
                                                     (:delivery selection) (conj (:delivery selection))))))

@@ -87,7 +87,7 @@
 (defn- collect-folder [source rows read-one]
   ;; Count encoded bytes as we go. Never accumulate a folder of raw messages.
   (loop [remaining (seq rows) messages [] left (- fmt/max-bytes 8192) partial (:partial source)]
-    (if (and remaining (< (count messages) fmt/max-messages))
+    (if (and remaining (< (count messages) (fmt/window source)))
       (let [m (read-one (first remaining))
             size (when m (inc (alength (json/write-value-as-bytes m))))]
         (if (and m (<= size left))
@@ -163,12 +163,14 @@
   (str "historyId,nextPageToken,history(id,messages/id,messagesAdded(message/id),"
        "messagesDeleted(message/id),labelsAdded(message/id,labelIds),labelsRemoved(message/id,labelIds))"))
 
-(defn- reconcile-history! [fetch source selected start through]
+(defn- read-history! [fetch start through visit!]
   ;; No label filter. Losing the label is precisely the event we need.
   ;; Discard each page before requesting the next. Only publish a cursor
   ;; after draining the entire interval, including changes during the reads.
   (loop [token nil seen #{} previous (history-number start) minimum through]
-    (check (and (< (count seen) 16) (not (contains? seen token))))
+    (check (not (contains? seen token)))
+    (when (>= (count seen) 16)
+      (throw (ex-info "History exceeds one refresh" {:reason :history-overflow})))
     (let [page (google/request fetch (str me "history")
                                {:startHistoryId start :maxResults 100 :fields history-fields :pageToken token})
           records (get page :history [])
@@ -176,7 +178,7 @@
           last-id (reduce (fn [prior record]
                             (let [id (history-number (:id record))]
                               (check (< prior id))
-                              (check-change! source selected record)
+                              (visit! record)
                               id))
                           previous records)
           next-token (:nextPageToken page)
@@ -215,34 +217,76 @@
       (check (= thread (:threadId (gmail-item fetch source id "minimal")))))
     (let [after (history-number (profile-cursor fetch source))]
       (check (<= (history-number before-id) after))
-      {:messages rows :cursor (reconcile-history! fetch source (set ids) start after)})))
+      {:messages rows :cursor (read-history! fetch start after (partial check-change! source (set ids)))})))
 
-(defn- previous-messages [source file]
+(defn- previous-copy [source file]
   (when (and file (.isFile (io/file file)))
-    (let [rows (:messages (fmt/read-copy (assoc source :file file)))]
-      (into {} (map (fn [m] [(:id m) (-> m (assoc :partial (:partial? m)) (dissoc :partial?))])) rows))))
+    (let [{:keys [history-id messages]} (fmt/read-copy (assoc source :file file))]
+      {:cursor history-id
+       :cached (into {} (map (fn [m] [(:id m) (-> m (assoc :partial (:partial? m)) (dissoc :partial?))])) messages)})))
 
-(defn- gmail-copy [fetch {:keys [address folder account] :as source} file]
-  (let [key (google/gmail-account fetch address)
-        _ (when (:google-account source) (check (= key (:google-account source))))
-        source (assoc source :google-account key)
+(defn- gmail-window [fetch {:keys [account folder window] :as source}]
+  (let [params (if account {:includeSpamTrash false :q "-in:drafts"} {:labelIds folder})]
+    (loop [token nil seen #{} rows [] left (fmt/window source)]
+      (let [size (min left fmt/max-messages)
+            page (google/request fetch (str me "messages")
+                                 (cond-> (assoc params :maxResults size) token (assoc :pageToken token)))
+            entries (get page :messages [])
+            next-token (:nextPageToken page)]
+        (check (and (vector? entries) (<= (count entries) size)))
+        (let [items (into rows entries)
+              left (- left (count entries))]
+          (check (= (count items) (count (set (map changed-id items)))))
+          (if (and window next-token (pos? left))
+            (do (check (and (< (count seen) 15) (fmt/text? next-token 4096)
+                            (not (str/blank? next-token)) (not (seen next-token))))
+                (recur next-token (conj seen next-token) items left))
+            {:items items :partial (some? next-token)}))))))
+
+(defn- changed-messages [fetch cursor through cached]
+  ;; A private copy can be rebuilt. A controlled grant must instead fail
+  ;; when history expires, even if all its messages have returned.
+  (let [changed (volatile! #{})]
+    (try
+      (read-history! fetch cursor through
+                     (fn [record]
+                       (let [messages (concat (changes record :messages)
+                                              (for [kind [:messagesAdded :messagesDeleted :labelsAdded :labelsRemoved]
+                                                    entry (changes record kind)]
+                                                (:message entry)))]
+                         (check (seq messages))
+                         (vswap! changed into (comp (map changed-id) (filter cached)) messages))))
+      @changed
+      (catch clojure.lang.ExceptionInfo e
+        (when-not (#{:expired-history :history-overflow} (:reason (ex-data e))) (throw e))
+        nil))))
+
+(defn- gmail-copy [fetch {:keys [address window] :as source} file]
+  (let [{:keys [google-account history-id]} (google/gmail-profile fetch address)
+        _ (when (:google-account source) (check (= google-account (:google-account source))))
+        source (assoc source :google-account google-account)
         _ (fmt/selection! source)
-        cached (previous-messages source file)
-        params (if account {:includeSpamTrash false :q "-in:drafts"} {:labelIds folder})
-        {:keys [messages nextPageToken]} (google/request fetch (str me "messages")
-                                                         (assoc params :maxResults fmt/max-messages))]
-    (check (or (nil? messages)
-               (and (vector? messages) (<= (count messages) fmt/max-messages)
-                    (= (count messages) (count (set (map :id messages)))))))
-    (let [snapshot (collect-folder
-                    (assoc source :partial (some? nextPageToken) :observed (System/currentTimeMillis))
-                    messages
-                    (fn [row]
-                      (try (gmail-message fetch source cached row)
-                           (catch clojure.lang.ExceptionInfo e
-                             (when-not (= :limit (:reason (ex-data e))) (throw e))))))]
-      (check (= key (google/gmail-account fetch address)))
-      snapshot)))
+        {:keys [cached cursor]} (previous-copy source file)
+        {:keys [items partial]} (gmail-window fetch source)
+        baseline (when window (history-number history-id))
+        changed (when (and window cursor (seq cached) (seq items))
+                  (check (<= (history-number cursor) baseline))
+                  (changed-messages fetch cursor baseline cached))
+        ;; Retain the pre-list cursor so changes during enumeration or
+        ;; copying are checked again on the next refresh.
+        snapshot (collect-folder
+                  (cond-> (assoc source :partial partial :observed (System/currentTimeMillis))
+                    window (assoc :history-id history-id))
+                  items
+                  (fn [{:keys [id threadId] :as row}]
+                    (let [previous (get cached id)]
+                      (if (and previous changed (not (changed id)) (= threadId (:thread previous)))
+                        previous
+                        (try (gmail-message fetch source cached row)
+                             (catch clojure.lang.ExceptionInfo e
+                               (when-not (= :limit (:reason (ex-data e))) (throw e))))))))]
+    (check (= google-account (google/gmail-account fetch address)))
+    snapshot))
 
 (defn gmail
   "Reconcile the current label window. Recheck membership before reusing a body."
@@ -250,15 +294,17 @@
   ([fetch address folder file]
    (gmail-copy fetch {:address address :folder folder :provider "gmail"} file)))
 
-(defn mirror [db content-store account folder]
+(defn mirror [db content-store account folder & [window]]
   (let [address (:mail.account/email (d/entity db [:mail.account/id account]))
         eid (store/get-folder-eid db account folder)
-        {:keys [last-sync uidvalidity]} (store/get-folder-sync-state db account folder)]
+        {:keys [last-sync uidvalidity]} (store/get-folder-sync-state db account folder)
+        source (cond-> {:address address :folder folder :provider "briefkasten"}
+                 window (assoc :window window))]
     (check (and (seq address) eid last-sync (pos-int? uidvalidity)
                 (empty? (:mail.folder/unindexed (d/entity db eid)))))
     (collect-folder
-     {:address address :folder folder :provider "briefkasten" :observed (.getTime last-sync)}
-     (store/list-messages db eid :limit (inc fmt/max-messages))
+     (assoc source :observed (.getTime last-sync))
+     (store/list-messages db eid :limit (inc (fmt/window source)))
      (fn [{:mail.message/keys [uid flags]}]
        (when-not (some #{:deleted} flags)
          (let [cid (:mail.message/raw-blob (store/read-message db eid {:uid uid}))]
@@ -271,7 +317,7 @@
                    ;; Reused Message-IDs must not resolve into the prior mailbox.
                    (update m :thread #(str uidvalidity "/" %))))))))))))
 
-(defn briefkasten [account folder directory & [expected-address]]
+(defn briefkasten [account folder directory & [expected-address window]]
   ;; Open only the existing database and raw blobs. Creating an account also
   ;; writes its configuration and opens an index writer, neither needed here.
   (let [id (UUID/nameUUIDFromBytes (.getBytes (str "briefkasten/" account) "UTF-8"))
@@ -282,7 +328,7 @@
       (try (let [db @conn]
              (when expected-address
                (check (= expected-address (:mail.account/email (d/entity db [:mail.account/id (keyword account)])))))
-             (mirror db (blob/file-store (str directory "/blobs")) (keyword account) folder))
+             (mirror db (blob/file-store (str directory "/blobs")) (keyword account) folder window))
            (finally (d/release conn))))))
 
 (defn- stage! [snapshot file commit!]
@@ -322,7 +368,7 @@
   (write-copy! output #(gmail-copy fetch source output) commit!))
 
 (defn refresh-mirror! [{:keys [name directory]} source output commit!]
-  (write-copy! output #(briefkasten name (:folder source) directory (:address source)) commit!))
+  (write-copy! output #(briefkasten name (:folder source) directory (:address source) (:window source)) commit!))
 
 (defn refresh! [provider account folder input output]
   (write-copy! output

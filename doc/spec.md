@@ -147,8 +147,19 @@ added there.
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
   A host can separately offer manual Gmail refresh for a dedicated file.
-  The paired owner confirms one replacement of that private copy with up to
-  50 messages and small attachments. Check the active session, connection
+  The paired owner confirms one replacement of that private copy, including
+  small attachments. The default limit is 50 messages. A private offer
+  can specify a window of 50 to 200 messages within the same 4 MiB.
+  Changing the window requires a new connection and schedule. Show the
+  limit before approval. A configured Gmail window requires consent to
+  read mailbox change metadata. List the current scope on each refresh.
+  Reuse unchanged bodies across pages only with continuous history or
+  individual membership checks. An expired private cursor requires fresh
+  checks. Keep room review and controlled verification limited to 50
+  messages. Missing history still ends controlled access (E8).
+  `mail_import_test/incremental-private-window`,
+  `server_test/wider-private-copy-keeps-the-room-review-limit`
+  Check the active session, connection
   and temporary Google grant (E8) before each request and at publication.
   Withdrawal before replacement preserves the old copy. Disconnect ends
   access but leaves the plaintext file on the host. Refresh grants no

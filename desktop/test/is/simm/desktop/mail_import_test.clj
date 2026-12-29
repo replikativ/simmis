@@ -243,10 +243,18 @@
             (store/store-messages! conn eid [{:uid 1 :raw-blob (blob/put-bytes! content-store raw)}
                                              {:uid 2 :raw-blob (blob/put-bytes! content-store reply)}
                                              {:uid 3 :flags [:deleted] :raw-blob (blob/put-bytes! content-store raw)}])
-            (store/update-folder-sync-state! conn eid {:uidvalidity 99}))
+            (store/update-folder-sync-state! conn eid {:uidvalidity 99})
+            (let [large (store/get-or-create-folder! conn :test "Orders")
+                  cid (blob/put-bytes! content-store raw)]
+              (store/store-messages! conn large (mapv #(hash-map :uid % :raw-blob cid) (range 1 54)))
+              (store/update-folder-sync-state! conn large {:uidvalidity 8})))
           (finally (bk/close! handle))))
       (with-redefs [blob/open-stream (fn [& _] (is false "must check address before reading blobs"))]
         (is (thrown? Exception (mi/briefkasten "test" "INBOX" (str root) "another@example.invalid"))))
+      (let [source {:address address :folder "Orders" :provider "briefkasten" :window 52}]
+        (is (= {:count 52 :partial true}
+               (mi/refresh-mirror! {:name "test" :directory (str root)} source output (fn [_ move!] (move!)))))
+        (is (= 52 (count (:messages (fmt/read-copy (assoc source :file output)))))))
       (let [snapshot (mi/briefkasten "test" "INBOX" (str root))]
         (mi/publish! snapshot output)
         (is (thrown? Exception (mi/publish! (assoc snapshot :messages [{}]) output)))
@@ -338,6 +346,76 @@
         (is (= "Hello" (get-in (read-folder) [:messages 0 :text]))))
       (finally (bk/close! account)
                (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest incremental-private-window
+  (let [root (.toFile (Files/createTempDirectory "gmail-pages" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file root "copy.json")
+        source {:address address :google-account account-key :folder "INBOX" :provider "gmail" :window 52}
+        ids (atom (mapv str (range 52)))
+        cursor (atom "10")
+        stale (atom false)
+        removed (atom #{})
+        reads (atom [])
+        history (atom [])
+        fetch (fn [path params _]
+                (json/write-value-as-bytes
+                 (case path
+                   "/v1/userinfo" userinfo
+                   "/gmail/v1/users/me/profile" {:emailAddress address :historyId @cursor}
+                   "/gmail/v1/users/me/messages"
+                   (let [{:keys [pageToken maxResults labelIds]} params
+                         offset (if pageToken 50 0)]
+                     (is (= "INBOX" labelIds))
+                     (is (= (if pageToken 2 50) maxResults))
+                     (cond-> {:messages (mapv #(hash-map :id % :threadId "pair")
+                                              (take maxResults (drop offset @ids)))}
+                       (> (count @ids) (+ offset maxResults)) (assoc :nextPageToken "more")))
+                   "/gmail/v1/users/me/history"
+                   (do (swap! history conj (select-keys params [:startHistoryId :pageToken]))
+                       (when @stale (throw (ex-info "Expired" {:reason :expired-history})))
+                       (case (:startHistoryId params)
+                         "10" (if (:pageToken params)
+                                {:historyId "22" :history [{:id "22" :labelsRemoved [{:message {:id "3"}}]}]}
+                                {:historyId "22" :history [{:id "14" :messages [{:id "2"}]}] :nextPageToken "last"})
+                         {:historyId @cursor}))
+                   (let [id (last (str/split path #"/"))]
+                     (swap! reads conj [id (:format params)])
+                     (cond-> {:id id :threadId "pair" :labelIds (if (@removed id) [] ["INBOX"])}
+                       (= "raw" (:format params))
+                       (assoc :internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)))))))
+        refresh #(mi/refresh-gmail! fetch source file (fn [_ move!] (move!)))
+        copy #(fmt/read-copy (assoc source :file file))]
+    (try
+      (doseq [bad [0 201 nil "200" 99.5]]
+        (is (thrown? Exception (fmt/selection! (assoc source :window bad)))))
+      (is (= {:count 52 :partial false} (refresh)))
+      (is (= 52 (count @reads)))
+      (is (= "10" (:history-id (copy))))
+      (is (thrown? Exception (fmt/read-copy (assoc (dissoc source :window) :file file))))
+      (reset! reads [])
+      (reset! cursor "20")
+      (swap! ids #(into ["new"] (subvec % 1)))
+      (reset! removed #{"3"})
+      (is (= {:count 51 :partial true} (refresh)))
+      (is (= [["new" "raw"] ["2" "minimal"] ["3" "minimal"]] @reads))
+      (is (= [nil "last"] (mapv :pageToken @history)))
+      (is (= "20" (:history-id (copy))))
+      (is (not-any? #{"0" "3"} (map :id (:messages (copy)))))
+      (reset! reads [])
+      (reset! cursor "25")
+      (swap! ids #(filterv (complement @removed) %))
+      (is (= {:count 51 :partial false} (refresh)))
+      (is (= "20" (:startHistoryId (last @history))))
+      (is (empty? @reads))
+      (reset! stale true)
+      (is (= {:count 51 :partial false} (refresh)))
+      (is (= 51 (count @reads)))
+      (is (every? #(= "minimal" (second %)) @reads))
+      (let [before (slurp file)]
+        (swap! ids conj "new")
+        (is (thrown? Exception (refresh)))
+        (is (= before (slurp file))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest refresh-a-pinned-window
   (let [root (.toFile (Files/createTempDirectory "gmail-refresh" (make-array java.nio.file.attribute.FileAttribute 0)))

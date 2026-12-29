@@ -770,6 +770,28 @@
                 (f (assoc host :mail mailbox) folder)))))
         (finally (d/release conn))))))
 
+(deftest wider-private-copy-keeps-the-room-review-limit
+  (let [owner (random-uuid) actor (str owner) room (random-uuid)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (try
+      (with-mail-organization config owner room
+        (fn [{:keys [mail] :as host} folder]
+          (let [key [actor (str folder)]
+                path [:snapshot :threads]
+                request {:memory (str folder) :generation 1 :conversations? true
+                         :revision (get-in @(:cache mail) [key :snapshot :revision])
+                         :preview {:room (str room) :scope :folder}}
+                read! #(mail/observe host actor % nil)
+                message (first (:messages sample-mail))]
+            (swap! (:cache mail) assoc-in (into [key] path)
+                   [(mapv #(assoc message :id (str %)) (range 51))])
+            (let [full (read! request)]
+              (is (= 51 (count (:messages full))))
+              (is (false? (:can-review? full)))
+              (is (nil? (mail/review-plan host actor {:request request :head (:head full)}))))
+            (is (:can-review? (read! (assoc request :thread "pair" :preview {:room (str room) :message "3"})))))))
+      (finally (d/delete-database config)))))
+
 (deftest standing-private-mail-sync
   (let [owner (random-uuid) actor (str owner)
         root (.toFile (Files/createTempDirectory "sync" (make-array FileAttribute 0)))
@@ -781,7 +803,7 @@
       (with-mail-organization config owner (random-uuid)
         (fn [host _]
           (let [offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
-                             :file (str (io/file root "copy")) :sync {:credential-file "/private"})
+                             :file (str (io/file root "copy")) :window 150 :sync {:credential-file "/private"})
                 h (assoc host :mail-root root :organization-id (random-uuid)
                          :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
                          :reviewers {actor #(@answer %)}
@@ -802,7 +824,10 @@
                 (let [request (select-keys (status initial) [:selection :revision])]
                   (is (= :declined (:error (change initial request))))
                   (is (empty? @copies))
-                  (reset! answer (fn [p] (is (= "mail-sync-v1" (get-in p [:review :action]))) (:id p)))
+                  (reset! answer (fn [p]
+                                   (is (= "mail-sync-v1" (get-in p [:review :action])))
+                                   (is (= 150 (get-in p [:review :limit])))
+                                   (:id p)))
                   (is (:changed (change initial request)))
                   ((tick initial))
                   (is (= [1000] @copies))
@@ -1153,6 +1178,7 @@
                         :refresh! (fn [fetch source output commit!]
                                     (is (= (str file) output))
                                     (is (= "INBOX" (:folder source)))
+                                    (is (= 120 (:window source)))
                                     (fetch "/gmail/v1/users/me/messages/a" {} 100)
                                     (spit staged (json/write-value-as-string (assoc source :messages [] :observed 2000)))
                                     (@before-move)
@@ -1185,14 +1211,14 @@
             (is (not (str/includes? (str (settings)) (str file))))
             (reset! calls [])
             (is (= :denied (:error (post "/google/refresh" other (target)))))
-            (doseq [patch [{:revision "old"} {:account true} {:file "/unused"}]]
+            (doseq [patch [{:revision "old"} {:window 200} {:account true} {:file "/unused"}]]
               (is (= :denied (:error (post "/google/refresh" owner (merge (target) patch))))))
             (is (= :declined (:error (refresh))))
             (is (empty? @calls))
             (is (= original (slurp file)))
             (reset! answer (fn [{:keys [id review]}]
-                             (is (= {:action "gmail-refresh-v1" :storage "private-plaintext-file" :limit 50
-                                     :source (select-keys sample-mail [:address :provider :folder])} review))
+                             (is (= {:action "gmail-refresh-v1" :storage "private-plaintext-file" :limit 120
+                                     :source (assoc (select-keys sample-mail [:address :provider :folder]) :window 120)} review))
                              id))
             (let [{:keys [selection generation]} (settings)
                   request {:memory selection :generation generation :conversations? true}
@@ -1216,7 +1242,7 @@
          :mail-sources (fn [conn]
                          {(str (:id (organization/account @conn "ada@example.invalid")))
                           [(assoc (select-keys sample-mail [:address :folder :provider])
-                                  :google-account account :file (str file) :refresh true)]})})
+                                  :google-account account :file (str file) :refresh true :window 120)]})})
       (finally (io/delete-file file) (io/delete-file staged)))))
 
 (defn- mail-grant []

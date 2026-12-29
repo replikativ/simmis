@@ -20,6 +20,7 @@ async function run() {
     await page.locator('#login-password').press('Enter');
     const button = name => page.getByRole('button', {name, exact:true});
     await button('Settings').click();
+    await page.getByText(/up to 120 messages.*mailbox history/).waitFor();
     await button('Refresh from Gmail').click();
     await page.getByText('Messages copied: 0', {exact:true}).waitFor();
     await button('End Google access in Simmis').waitFor();
