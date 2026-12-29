@@ -1936,7 +1936,7 @@
         (fn [post _]
           (let [owner (login post)
                 read! #(view post owner)
-                status #(get-in (post "/observe" owner {}) [:settings :personal :telegram])
+                status #(get-in (post "/observe" owner {}) [:settings :telegram])
                 paused (await-group status #(= :paused (:phase %)))
                 _ (is (= :paused (:phase paused)))
                 _ (is (nil? (read!)))
@@ -2018,7 +2018,7 @@
                 (is (= :invalid (:error (post "/conversation-source" kim request)))))
               (is (= :invalid (:error (call! (assoc request :room (str (random-uuid)))))))
               (is (empty? @calls))
-              (is (= [room] (mapv :id (get-in (post "/observe" owner {}) [:settings :personal :telegram :rooms]))))
+              (is (= {:phase :empty :voice? true :assistant? true} (into {} (filter val) (get-in (post "/observe" owner {}) [:settings :telegram]))))
               (if (Boolean/getBoolean "simmis.test.room-mail")
                 (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "mirror")]
                   (is (zero? exit) err))
@@ -2035,6 +2035,15 @@
                     shared (view post kim)]
                 (is (= ["Coffee tomorrow?" "Sure"] (mapv :text (:messages shared))))
                 (is (not-any? #(contains? shared %) [:code :draft :token :admin]))
+                (testing "the readers of the room see who connected it, and nothing to change it with"
+                  (is (= {:phase :bound :by "Ada" :room room :handle "@FoundersBot"} (get-in (post "/observe" kim {}) [:settings :telegram]))))
+                (testing "an admin who is not in the room sees that the connection is taken, and not where"
+                  (let [eve (post "/command" owner {:op :add-person :command (str (random-uuid)) :name "Eve" :email "eve@example.invalid"})
+                        eve-token (:token (post "/join" nil {:invitation (:invitation eve) :password "third member"}))
+                        seen #(get-in (post "/observe" eve-token {}) [:settings :telegram])]
+                    (is (nil? (seen)))
+                    (is (:receipt (post "/command" owner {:op :set-role :command (str (random-uuid)) :person (get-in eve [:receipt :id]) :role "admin"})))
+                    (is (= {:phase :bound :by "Ada"} (seen)))))
                 (is (= :denied (:error (post "/conversation-source" kim {:action :review :text "No" :path (scope shared)})))))
               (is (not (str/includes? (pr-str (post "/observe" owner {:rooms [room]})) token)))
               (let [saved (slurp (io/file root "telegram.sealed"))]

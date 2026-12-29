@@ -1,6 +1,7 @@
 (ns is.simm.desktop.chat.room-settings
   (:require [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.chat.activity :as activity-panel]
+            [is.simm.desktop.chat.external :as external]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.workspace.settings :as settings]
             [is.simm.desktop.workspace.layout :as layout]
@@ -212,6 +213,7 @@
                         (str " " label " · anyone in a call can turn it off"))))
                   [["transcript" (:captions? info) (:offer-captions? info) "Write down what is said"]
                    ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
+      (external/settings state (navigation/room-info directory id) dispatch!)
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}
           (el/h3 {} "Agents")

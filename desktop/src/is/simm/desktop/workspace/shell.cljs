@@ -64,7 +64,7 @@
     (set! (.-simmisFilter box)
           (js/setTimeout #(when (.-isConnected box) (dispatch! [:filter (.-value box)])) 120))))
 
-(defn- sidebar [{:keys [layout status actor notice] :as state} dispatch!]
+(defn- sidebar [{:keys [layout status actor notice updated?] :as state} dispatch!]
   (let [management (get-in state [:enquiries :management])
         [label tone] (case status
                        :online ["Online" "connected"]
@@ -104,6 +104,10 @@
           (el/div {} (mapv link (get-in state [:enquiries :perspectives])) (nav/tree state dispatch! link))))
       (when (seq notice)
         (el/div {:class "shell-notice" :role "alert"} notice))
+      (when updated?
+        (el/div {:class "shell-notice" :role "status"}
+          (el/p {} "Simmis was updated. Reload to use the new version. Send or save what you are writing first.")
+          (el/button {:class "desk-action" :on-click #(.reload js/location)} "Reload")))
       (el/div {:class "shell-account"}
         (el/button {:class "shell-actor" :data-peek (preview/tip actor "Personal settings · Choose your desktop appearance.") :aria-label "Settings"
                     :on-click #(dispatch! [:layout :open :settings])}
