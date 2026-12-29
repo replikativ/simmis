@@ -911,7 +911,9 @@ behind it can be replaced.
   script of the agent, so that the same checks can judge a real one (T8).
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
   `work_test/a-colleague-leaves`
-  **Gap:** stock is not ordered yet, and the screen tests don't open the company that is left at the end.
+  The first two leave their company in one folder, and the desktop opens it. Each of its people finds in the browser
+  what they may see, and goes on with the work (`desktop/test/work.cjs`).
+  **Gap:** stock is not ordered yet.
 * **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
   whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
 
