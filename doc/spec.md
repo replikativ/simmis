@@ -182,7 +182,7 @@ added there.
   in the room and grants no access. With a paired terminal (D1), the owner
   can rehearse confirmation of that preview. A change to the copy, connection,
   room or current readers cancels a pending decision even when following
-  membership. Sharing remains planned (E8).
+  membership. Only a separate review can attach selected Gmail text (E8).
   `organization_test/selected-conversation-reference`,
   `server_test/a-mail-account-copy-is-a-distinct-source`,
   `mail_import_test/gmail-account-is-an-explicit-separate-copy`,
@@ -316,13 +316,13 @@ file would be exported from, so every part of the tree has a place in the text:
   whose visible post arrived last comes first. A reply brings the thread forward even
   if its date is older. Chat and Conversations open the same thread and use the same composer.
   `conversation_test/conversations-by-latest-visible-post`
-* **E8** A private mailbox stays personal. In a controlled source test, a
+* **E8** A private mailbox stays personal. In the opt-in Gmail pilot, a
   separately confirmed selection has its own read-only attachment. It grants
   no file rights. Only the fixed readers can use its exact room path while
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
-  In that test, the latest Conversations page lists up to 30 authorized
+  In the pilot, the latest Conversations page lists up to 30 authorized
   mail selections separately from native threads. Check access before
   showing even a subject or count. Opening a selection shows only approved
   text, with no composer, attachments or outside actions. The owner can
@@ -340,6 +340,17 @@ file would be exported from, so every part of the tree has a place in the text:
   change metadata, freshness and retention limits. Rehearsal grants nothing.
   A desktop check uses one confirmation for one comparison and discards
   the verified text and cursor afterwards. The browser gets only the outcome.
+  The operator may enable sharing per Gmail offer for synthetic mail.
+  One message or the messages in one thread from that copy, up to 50,
+  can be shared with the fixed readers of one room the person owns.
+  The terminal asks separately to verify and then to share. Bind both
+  answers to this attempt and recheck the preview and audience at commit.
+  Only sharing authorizes repeated checks of that selection, about every
+  30 seconds while attached. Each has its own history cursor and a maximum
+  age of one minute. Removing one leaves independent selections alone.
+  Keep verification and approval in memory. End access on either initiating
+  session ending, grant expiry or host restart. Shared text grants no access
+  to agents or delegated clients and starts no delivery to other services.
   Reading the provider grants no room access. Only the same verified text
   can be offered for the room decision. A changed connector grant or roster
   ends access. Recheck before and after every provider request.
@@ -356,6 +367,7 @@ file would be exported from, so every part of the tree has a place in the text:
   `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
   `server_test/google-access-is-bound-to-the-connected-account`,
   `server_test/google-check-through-a-private-preview`,
+  `server_test/gmail-room-checks-follow-only-an-approved-selection`,
   `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
@@ -370,7 +382,7 @@ file would be exported from, so every part of the tree has a place in the text:
   Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes
   the source, including earlier versions. File history, branches, defaults and books apply
   to file Memories only.
-* **E9** In the controlled mail test (E8), a reader who can post in the room can start a
+* **E9** In the Gmail pilot (E8), a reader who can post in the room can start a
   discussion of an approved selection. Each attachment has one room thread, even after a
   retry or restart. Its first post identifies no sender, recipient or message. The source
   and that post start no assistant or paid work. Each reader needs current access to open

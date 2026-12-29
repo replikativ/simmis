@@ -528,6 +528,8 @@
       (respond (mail-sync/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/refresh")
       (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))
+      (= uri "/google/share")
+      (respond (controlled-mail/share! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/verify")
       (respond (controlled-mail/check-once! host signed-in #(= signed-in (:actor (active host token))) data))
       (or (= uri "/mail-review") (and (= uri "/mcp-client") (= "grant" (:action data))))
@@ -797,7 +799,9 @@
           host (mail-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
           host (cond-> (assoc host :live live)
-                 (:google host) (assoc :gmail-connector (google/service host (:google host))))]
+                 (:google host) (assoc :gmail-connector (google/service host (:google host)))
+                 (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
+                 (assoc :controlled-mail {:registry? true :approvals (atom {}) :now (get-in host [:google :now])}))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
       (.setExecutor server executor)
       (.createContext server "/" (reify HttpHandler (handle [_ request] (handle! host request))))

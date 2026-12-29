@@ -1004,7 +1004,7 @@
                 (case path
                   "/v1/userinfo" {:sub "synthetic-account" :email_verified true :email (:address sample-mail)}
                   "/gmail/v1/users/me/profile" {:emailAddress (:address sample-mail)}
-                  "/gmail/v1/users/me/messages/a" {}))))
+                  ("/gmail/v1/users/me/messages/a" "/gmail/v1/users/me/messages/b") {}))))
    :verify! (fn [fetch allowed? source ids cursor]
               (is (allowed?))
               (is (= ["a"] ids))
@@ -1105,10 +1105,65 @@
       (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
       (str/split (slurp (.getInputStream socket)) #"\r\n\r\n" 2))))
 
+(defn- exercise-gmail-sharing! [post port owner room data read! answer]
+  (let [ask #(post "/google/share" owner %)
+        prompts (atom [])
+        approve (fn [{:keys [id review]}] (swap! prompts conj review) id)
+        command #(post "/command" owner (assoc % :command (str (random-uuid))))
+        invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+        kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+        member #(command {:op % :room room :person (get-in invite [:receipt :id])})
+        latest {:room room :conversations true}
+        page #(get-in (post "/observe" kim {:windows {"tab" %}}) [:room-mail :panes "tab"])
+        rows #(:rows (page latest))
+        preview (fn [choice]
+                  (let [request (assoc-in (:request data) [:preview] (assoc choice :room room))
+                        request (cond-> request (:scope choice) (dissoc :thread))]
+                    {:request request :head (:head (read! request))}))]
+    (reset! answer approve)
+    (is (= :denied (:error (ask (preview {:scope :folder})))))
+    (is (= :denied (:error (ask (preview {:message "a" :audience :members})))))
+    (is (empty? @prompts))
+    (reset! answer (fn [p] (if (= "gmail-prepare-v1" (get-in p [:review :action])) (:id p) "")))
+    (is (= :declined (:error (ask data))))
+    (reset! answer (fn [p]
+                     (when (= "gmail-share-v1" (get-in p [:review :action]))
+                       (is (:receipt (member :add-member))))
+                     (:id p)))
+    (is (= :changed (:error (ask data))))
+    (is (nil? (rows)))
+    (is (= :denied (:error (ask data))))
+    (reset! answer approve)
+    (if (Boolean/getBoolean "simmis.test.room-mail")
+      (let [{:keys [exit err]} (shell/sh "node" "test/gmail-share.cjs" (str port))]
+        (is (zero? exit) err))
+      (is (:shared (ask (preview {:message "a"})))))
+    (is (= ["gmail-prepare-v1" "gmail-share-v1"] (mapv :action @prompts)))
+    (is (apply = (map :pair @prompts)))
+    (is (= ["Private agenda"] (mapv :text (:messages (last @prompts)))))
+    (is (= 2 (count (:readers (last @prompts)))))
+    (is (= [1] (mapv :count (rows))))
+    (let [path (assoc latest :selection (:selection (first (rows))))]
+      (is (= ["Private agenda"] (mapv :text (:messages (page path)))))
+      (is (:shared (ask (preview {:whole-thread? true}))))
+      (is (= [2 1] (mapv :count (rows))))
+      (is (:receipt (command {:op :link-memory :mode "detach" :destination room :memory (get-in path [:selection :memory])})))
+      (is (nil? (page path)))
+      (is (= [2] (mapv :count (rows))))
+      (is (:receipt (member :remove-member)))
+      (is (:receipt (member :add-member)))
+      (is (nil? (rows))))))
+
 (deftest google-check-through-a-private-preview
   (let [answer (atom (constantly "")) calls (atom [])
         file (java.io.File/createTempFile "gmail-pilot" ".json")
-        provider (google-fixture (atom google-response) calls)
+        provider (assoc (google-fixture (atom google-response) calls)
+                        :verify! (fn [fetch allowed? _ ids _]
+                                   (let [messages (zipmap (map :id (:messages sample-mail)) (:messages sample-mail))]
+                                     (doseq [id ids]
+                                       (is (allowed?))
+                                       (fetch (str "/gmail/v1/users/me/messages/" id) {} 100))
+                                     {:cursor "123" :messages (mapv messages ids)})))
         account (google/gmail-account ((:reader provider) "synthetic-access") (:address sample-mail))]
     (reset! calls [])
     (try
@@ -1155,7 +1210,7 @@
                   _ (is (= room (get-in (post "/command" owner {:op :create-room :title "Team" :command room}) [:receipt :id])))
                   preview (assoc request :revision revision :thread "pair" :preview {:message "a" :room room})
                   data {:request preview :head (:head (read! preview))}
-                  verify #(post "/google/verify" owner data)]
+                  verify #(post "/google/verify" owner (assoc data :head (:head (read! preview))))]
               (is (pos-int? (:until google)))
               (is (= :denied (:error (post "/google/refresh" owner (select-keys (settings) [:selection :revision])))))
               (is (not (str/includes? (pr-str (post "/observe" owner {})) "synthetic-access")))
@@ -1167,6 +1222,8 @@
               (is (= {:verified true :status 200} (verify)))
               (is (= "/gmail/v1/users/me/messages/a" (last @calls)))
               (is (= 4 (count @calls)))
+              (is (:share google))
+              (exercise-gmail-sharing! post port owner room data read! answer)
               (testing "ending access during trusted review leaves the private copy connected"
                 (reset! answer (fn [prompt]
                                  (let [[_ result] (proxy-request port "/google/connect"
@@ -1182,12 +1239,12 @@
               (is (:changed (select! true)))
               (is (= {} (:google (settings))))
               (is (= :denied (:error (verify))))
-              (is (= 4 (count @calls))))))
+              (is (= 9 (count @calls))))))
         {:review-setup (paired answer) :google provider :origin "https://desk.invalid" :authority "desk.invalid"
          :mail-sources (fn [conn]
                          {(str (:id (organization/account @conn "ada@example.invalid")))
                           [(assoc (select-keys sample-mail [:address :folder :provider])
-                                  :google-account account :file (str file))]})})
+                                  :google-account account :share true :file (str file))]})})
       (finally (io/delete-file file)))))
 
 (deftest refresh-a-private-gmail-copy
@@ -1278,6 +1335,42 @@
         preview (mail/observe host actor request nil)]
     (is (not (contains? preview :selection)))
     {:request request :head (:head preview)}))
+
+(deftest gmail-room-checks-follow-only-an-approved-selection
+  (let [owner (random-uuid) actor (str owner) room (random-uuid)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (try
+      (with-mail-organization config owner room
+        (fn [base folder]
+          (let [clock (atom 100000)
+                grant (mail-grant)
+                approvals (atom {})
+                calls (atom [])
+                checked (promise)
+                row (second (:messages sample-mail))
+                connector {:now #(deref clock) :current (fn [_ _] grant)
+                           :verify! (fn [_ allowed? _ ids cursor]
+                                      (is (allowed?))
+                                      (swap! calls conj [ids cursor])
+                                      (when cursor (deliver checked true))
+                                      {:messages [(cond-> row cursor (assoc :text "Changed"))] :cursor "123"})}
+                host (assoc base :gmail-connector connector
+                            :controlled-mail {:registry? true :approvals approvals :now (:now connector)})
+                enabled (assoc-in host [:mail :sources actor 0 :share] true)
+                data (verification-request host owner folder room)
+                share #(controlled/share! % actor (constantly true) data)]
+            (is (= {:error :denied} (share host)))
+            (is (empty? @calls))
+            (is (= {:shared true} (share enabled)))
+            (is (= 1 (count @approvals)))
+            (swap! clock + 30000)
+            (is (true? (deref checked 5000 false)))
+            (loop [n 100]
+              (when (and (pos? n) (seq @approvals)) (Thread/sleep 10) (recur (dec n))))
+            (is (= [[["a"] nil] [["a"] "123"]] @calls))
+            (is (empty? @approvals))
+            (is (empty? @(get-in host [:mail :withdrawals]))))))
+      (finally (d/delete-database config)))))
 
 (deftest gmail-reads-need-a-separate-decision
   (let [owner (random-uuid)

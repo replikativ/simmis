@@ -17,7 +17,7 @@ selection. The display controls where people see it.
   requires its own authority.
 * **Mail** starts with a private Memory per connected label, account copy
   or folder. Refresh changes that copy. Only a separately reviewed selection
-  can enter the controlled room test. The private mailbox stays private.
+  can enter the Gmail room pilot. The private mailbox stays private.
 * **Slack** uses the same displays for [one temporary public channel](#read-a-public-slack-channel).
   Its selection is read-only in every display.
 
@@ -134,8 +134,8 @@ The test makes an actual organization attachment for the selection and
 observes it as a second signed-in person. The [browser test](../desktop/test/room-mail.cjs)
 uses two independent sessions. Kim and Ada discuss the same selection in Sales.
 When Ada removes it, Kim loses the open text, list entry and link back to the
-source. Their room thread remains. The normal desktop offers
-no share action. A rehearsal or private Google check cannot attach mail.
+source. Their room thread remains. The [Gmail pilot](mail.md#share-a-gmail-selection)
+adds an explicit sharing action for host-enabled test mail. A rehearsal or private Google check cannot attach mail.
 
 **Controlled display.** The latest Conversations page shows **Shared mail**
 above native room threads. One row represents one reviewed selection.
@@ -152,7 +152,8 @@ them only for a visible room window. The host rechecks both after encoding.
 The browser keeps the response apart from normal workspace data, clears it
 when leaving the view and sets a timer for the earliest freshness or access
 deadline. Detach uses the existing room command. The synthetic authority
-is installed only in tests.
+is installed only in tests. The Gmail pilot resolves an independent live
+authority for each selection.
 
 1. The source authority supplies a bounded immutable snapshot for the exact owner
    and private source. Its verified subject and authorization are opaque IDs.
@@ -174,7 +175,7 @@ is installed only in tests.
 4. Expiry stops reads and schedules removal of the in-memory approval. Losing
    that approval on restart closes access. The opaque organization attachment
    alone gives no access. Source-side purge, durable withdrawal across outages,
-   and provider policy review remain prerequisites for live sharing.
+   and provider policy review remain prerequisites for production sharing.
 
 ### Scope and audience are independent
 
@@ -377,11 +378,19 @@ the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
 The [desktop pilot](mail.md#check-a-selection-with-google) supplies a
-short-lived online grant for one existing Gmail Memory. For room previews it offers
-only the first decision below, for **one** comparison. The terminal distinguishes
+short-lived online grant for one existing Gmail Memory. The private check offers
+**one** comparison. The terminal distinguishes
 this check from both rehearsal and repeated verification. The desktop
 discards the verifier immediately after the result. It cannot install a
 room attachment. Checking the provider does not update the private file.
+
+With `:share true`, `controlled-mail/share!` pairs two terminal decisions
+for a fixed audience. It rechecks the private preview at both decisions.
+Google verification precedes disclosure. Only an approved attachment
+can refresh. Each attachment tracks its own selection, verification time
+and cursor until removal or loss of authority. Mailbox-wide Google
+withdrawal closes all dependent selections. Each check runs outside
+the host lock. The room never receives the provider IDs or attachments.
 
 For the controlled host test the owner makes two decisions through
 [trusted review](../desktop/src/is/simm/desktop/trusted_review.clj).
@@ -446,9 +455,9 @@ refresh or expiry. Closing the mailbox clears all its published snapshots,
 cursors and approvals. Reopening the organization restores the opaque room
 reference only. A fresh check of the same IDs cannot revive an old path.
 These checks use simulated consent and synthetic provider responses. The
-ordinary desktop and terminal support rehearsal and an optional one-time
-private Google check. Before live sharing, test cancellation through the
-production transport and handle purge of any durable provider data. The private export file has its own retention policy.
+[transport test](../desktop/test/is/simm/desktop/server_test.clj) interrupts
+the actual HTTP reader during a stalled loopback response. Keep production
+sharing disabled pending provider review and durable data purge controls. The private export file has its own retention policy.
 
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)

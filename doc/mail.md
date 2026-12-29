@@ -105,7 +105,7 @@ selected history and departing members would lose access. Choosing another
 room resets this option. Neither choice includes future messages.
 
 Only you can see the preview. Nothing is shared or saved in the room.
-Publishing to a room is still in development.
+The [Gmail sharing pilot](#share-a-gmail-selection) requires a separate decision.
 
 With a [paired Linux terminal](mcp.md#pair-a-local-reviewer), start the
 reviewer and choose **Rehearse confirmation** in the preview. This displays
@@ -240,6 +240,39 @@ memory for up to 15 minutes and never requests offline access. You can also
 [remove access at Google](https://myaccount.google.com/connections).
 Local disconnect leaves the Google project's other grants alone. The
 private file has its own [retention and removal steps](#private-mail-memories).
+
+### Share a Gmail selection
+
+**Synthetic mail only.** Use a dedicated test mailbox and test room. The
+operator enables this per Gmail offer with `:share true` in
+`SIMMIS_MAIL_SOURCES`. Leave it out to disable sharing. A private file
+alone cannot supply current Google authorization. Briefkasten copies,
+whole folders, whole accounts and future room members remain preview only.
+
+1. [Enable Google checks](#check-a-selection-with-google). In the private
+   Memory, preview one message or the current messages of a thread for a
+   room you own. Check the quoted text, any missing content and the reader
+   list. Leave **Follow room membership** off.
+2. Start the [paired reviewer](mcp.md#pair-a-local-reviewer) once. Choose
+   **Review sharing with this room**. Type `VERIFY` to check the text with
+   Google. Wait for the second prompt. Check the verified text and readers
+   again. Type `SHARE` before the check expires or press Enter to decline.
+   If the check fails, stop the reviewer and start again with a fresh preview.
+3. In the room, open **Conversations → Shared mail**. Choose **Remove from
+   room** to withdraw that selection. If the browser lost the response,
+   check this list before repeating the request.
+
+Readers can copy the text. **Discuss** starts a separate room thread. Its
+comments remain after withdrawal and follow ordinary room rules, including
+agent access. The source text stays out of agent context and external chats.
+No reply is sent. Terminal scrollback and the original private file can remain.
+
+Simmis checks each selection again about every 30 seconds. The previous
+check is valid for at most one minute from its start. Provider changes can
+take that long to appear. An unsuccessful check, changed membership,
+ending either initiating session or ending Google access closes sharing.
+The temporary Google grant lasts at most 15 minutes in total. Reconnecting
+or restarting requires fresh decisions.
 
 ### Operator setup for the pilot
 

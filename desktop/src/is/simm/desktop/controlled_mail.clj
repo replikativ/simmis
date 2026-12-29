@@ -17,7 +17,7 @@
    operator's verifier runs outside the desktop fence. A lost verification
    closes this authority permanently, including any refresh in flight."
   [{:keys [organization fence mail]} owner folder ids
-   {:keys [now max-age-ms expires-at purge-by permitted?] :as limits}]
+   {:keys [now max-age-ms expires-at purge-by permitted? registry selection-id] :as limits}]
   (let [offer (some #(when (= folder (:id %)) %) (get-in mail [:sources (str owner)]))
         {:keys [connected? revision generation] :as connection} (org/mail-connection @organization owner folder)
         ^ScheduledExecutorService deadlines (:deadlines mail)
@@ -30,7 +30,7 @@
                        {:subject (parse-uuid (:google-account offer)) :authorization (random-uuid)
                         :connection revision :generation generation
                         :scope (if (:account offer) :account :folder)})
-        approvals (atom {})
+        approvals (or registry (atom {}))
         state (atom :pending)
         writer (Object.)]
     (letfn [(cancel-timer! []
@@ -40,8 +40,11 @@
               (let [[before _] (reset-vals! state :closed)]
                 (when-let [task (:task before)] (.cancel ^Future task true)))
               (swap! (:withdrawals mail) dissoc close!)
-              (let [[before _] (reset-vals! approvals {})]
-                (doseq [reader (set (mapcat #(get-in % [:audience :readers]) (vals before)))
+              (let [[before _] (if registry
+                                 (swap-vals! approvals dissoc selection-id)
+                                 (reset-vals! approvals {}))
+                    removed (if registry [(get before selection-id)] (vals before))]
+                (doseq [reader (set (mapcat #(get-in % [:audience :readers]) removed))
                         :while (not (.isShutdown deadlines))]
                   ((:wake! mail) (str reader)))))
             (valid? [t start]
@@ -111,7 +114,7 @@
                     (.interrupt (Thread/currentThread))
                     false)
                   (catch Exception _ (locking fence (close!)) false))))]
-      {:now now :approvals approvals :refresh! refresh!
+      {:now now :approvals approvals :selection-id selection-id :refresh! refresh!
        :candidate-ids ids :label (select-keys offer [:provider :address :folder :account])
        :withdraw! (fn [] (locking fence (close!)))
        :current (fn [actor id]
@@ -142,14 +145,14 @@
                                  :limits (select-keys grant [:max-age-ms :expires-at :purge-by]))))))))
 
 (defn- start-verifier
-  [{:keys [organization gmail-connector] :as host} owner {:keys [roster grant folder manifest]} live?]
+  [{:keys [organization gmail-connector] :as host} owner {:keys [roster grant folder manifest]} live? & [registration]]
   (let [{:keys [current now verify!]} gmail-connector
         permitted? (fn []
                      (try (and (live?) (= grant (current owner folder))
                                (= roster (org/room-audience @organization owner (:room roster))))
                           (catch Exception _ false)))
         authority (gmail-authority host owner folder (:ids manifest)
-                                   (assoc grant :now now :permitted? permitted?))
+                                   (merge grant registration {:now now :permitted? permitted?}))
         verify (fn [allowed? source ids cursor]
                  (let [result (verify! (:revision grant) allowed? source ids cursor)]
                    ;; Verify the private preview itself, including groups and
@@ -212,7 +215,7 @@
 (defn- prepare [{:keys [organization controlled-mail]} owner folder room thread choice]
   (let [db @organization
         audience (org/room-audience db owner room)
-        {:keys [source messages]} (authorized-copy db controlled-mail owner folder)
+        {:keys [source messages valid-until]} (authorized-copy db controlled-mail owner folder)
         rows (if thread (filterv #(= thread (:thread %)) messages) messages)]
     (check (or (nil? thread) (and (fmt/text? thread 160) (seq thread))))
     (let [result (selection/review (assoc source :thread thread) (mapv fmt/text-message rows) choice)]
@@ -225,7 +228,7 @@
                     (= choice (:candidate-choice controlled-mail)))))
       {:audience audience
        :manifest (selection/manifest result)
-       :display {:action "mail-share" :source (:label controlled-mail) :room (org/title db room) :room-id (str room)
+       :display {:action "mail-share" :valid-until valid-until :source (:label controlled-mail) :room (org/title db room) :room-id (str room)
                  :readers (mapv #(select-keys % [:name :handle :owner?]) (org/room-people db room))
                  :audience :fixed :messages (:messages result)
                  :scope (cond (:message choice) :message (:whole-thread? choice) :thread
@@ -238,7 +241,7 @@
   [{:keys [organization controlled-mail mail fence]} owner {:keys [manifest audience] :as plan}]
   (let [{:keys [room readers]} audience
         {:keys [approvals now]} controlled-mail
-        id (random-uuid)
+        id (or (:selection-id controlled-mail) (random-uuid))
         forget! (fn []
                   (locking fence (swap! approvals dissoc id))
                   (run! #((:wake! mail) (str %)) readers))]
@@ -251,14 +254,13 @@
           ;; A Gmail authority expires all its approvals with its snapshot.
           (when-not (:candidate-ids controlled-mail)
             (.schedule ^ScheduledExecutorService (:deadlines mail) ^Runnable forget! remaining TimeUnit/MILLISECONDS))
-          (swap! approvals assoc id (assoc (select-keys plan [:manifest :audience]) :generation (:generation basis)))
+          (swap! approvals assoc id (assoc (select-keys plan [:manifest :audience])
+                                           :generation (:generation basis) :current (:current controlled-mail)))
           (run! #((:wake! mail) (str %)) readers)
           {:room (str room) :memory (str id) :generation (:generation basis) :conversations? true})))))
 
 (defn confirm!
-  "Host integration seam for simulated consent. There is no HTTP command,
-   production authority or terminal action for sharing. A rehearsal cannot
-   answer a share request."
+  "Host integration seam for simulated consent. A rehearsal cannot answer a share request."
   [host owner folder room thread choice]
   (review/decide! host (str owner)
                   #(when (:controlled-mail host)
@@ -266,17 +268,80 @@
                           (catch clojure.lang.ExceptionInfo _ nil)))
                   (partial attach! host owner)))
 
+(defn- follow!
+  "Only this selection's verifier may extend its freshness deadline. Check
+   detachment even with no readers. Never block the deadline worker on I/O."
+  [{:keys [fence mail]} {:keys [current now refresh! withdraw!]} owner folder]
+  (let [^ScheduledExecutorService deadlines (:deadlines mail)]
+    (letfn [(tick! []
+              (try
+                (locking fence
+                  (when-let [{:keys [verified-at max-age-ms]} (current owner folder)]
+                    (if (< (- (now) verified-at) (quot max-age-ms 2))
+                      (.schedule deadlines ^Runnable tick! 1 TimeUnit/SECONDS)
+                      (Thread/startVirtualThread
+                       (fn []
+                         (when (refresh!) (tick!)))))))
+                (catch Exception _ (withdraw!))))]
+      (tick!))))
+
+(defn share!
+  "Two separate one-use decisions. The browser supplies only a private preview.
+   Register one verifier per attachment, never a mailbox-wide room authority."
+  [{:keys [controlled-mail mail organization] :as host} actor live? data]
+  (let [owner (parse-uuid actor)
+        id (random-uuid)
+        attached? (atom false)
+        plan! (fn []
+                (when (and (:registry? controlled-mail) (live?))
+                  (try
+                    (let [{:keys [folder display] :as plan} (connector-plan host owner data)]
+                      (when (and (#{:message :thread} (:scope display))
+                                 (some #(and (= folder (:id %)) (:share %)) (get-in mail [:sources actor])))
+                        (update plan :display assoc :action "gmail-prepare-v1" :pair (str id))))
+                    (catch Exception _ nil))))
+        source (review/decide!
+                host actor plan!
+                (fn [{:keys [folder roster] :as plan}]
+                  (let [room (:room roster)
+                        valid? #(and (live?) (or (not @attached?) (org/conversation? @organization room id)))]
+                    (assoc (start-verifier host owner plan valid?
+                                           {:registry (:approvals controlled-mail) :selection-id id})
+                           :folder folder))))]
+    (if-let [refresh! (:refresh! source)]
+      (try
+        (if-not (refresh!)
+          {:error :unverified}
+          (let [writer (assoc host :controlled-mail source)
+                result (review/decide!
+                        host actor
+                        #(when (plan!)
+                           (try
+                             (let [candidate (prepare writer owner (:folder source) (:candidate-room source)
+                                                      (:candidate-thread source) (:candidate-choice source))]
+                               (update candidate :display assoc :action "gmail-share-v1" :pair (str id)))
+                             (catch Exception _ nil)))
+                        (fn [plan]
+                          (let [result (attach! writer owner plan)]
+                            (when (:memory result)
+                              (reset! attached? true)
+                              (follow! host source owner (:folder source)))
+                            result)))]
+            (if (:memory result) {:shared true} result)))
+        (finally (when-not @attached? ((:withdraw! source)))))
+      source)))
+
 (defn- read-selection
   [db service person {:keys [memory room generation conversations?] :as request} previous]
   (check (and (true? conversations?) (string? memory) (string? room) (pos-int? generation)
               (= #{:memory :room :generation :conversations?} (set (keys request)))))
   (let [id (parse-uuid memory)
-        {:keys [manifest audience]} (get @(:approvals service) id)
+        {:keys [manifest audience current]} (get @(:approvals service) id)
         {:keys [owner]} audience]
     (check (and id (= memory (str id)) (= room (str (:room audience))) manifest))
     (let [basis (org/conversation-path db person id audience)]
       (check (= generation (:generation basis)))
-      (let [{:keys [source messages valid-until]} (authorized-copy db service owner (parse-uuid (get-in manifest [:source :memory])))
+      (let [{:keys [source messages valid-until]} (authorized-copy db (assoc service :current current) owner (parse-uuid (get-in manifest [:source :memory])))
             ids (set (:ids manifest))
             rows (into [] (comp (filter #(ids (:id %))) (map fmt/text-message)) messages)
             visible (selection/reviewed-messages manifest (assoc source :thread (get-in manifest [:source :thread])) rows)
