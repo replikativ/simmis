@@ -153,7 +153,7 @@
 
 (defn- merge-state
   "What stands in the way first, or that nothing does."
-  [{:keys [missing] {:keys [explanation]} :merge}]
+  [{:keys [missing mine?] {:keys [explanation]} :merge :as proposal}]
   (when-let [{:keys [need title status]} (first (remove #(= :version (:need %)) missing))]
     (el/p {:class (when-not (#{:agreement :commits} need) "patch-warning") :role "status"}
       (case need
@@ -162,7 +162,8 @@
                   (str "This builds on “" title "”, which was not accepted."))
         :agreement "This merges cleanly into the Memory as it is now."
         :commits "The Memory already has these commits."
-        :proposal "Nobody is asked to decide yet, and the Memory stays as it is."
+        :proposal (str "Nobody is asked to decide yet. Only " (if mine? "you" (or (:author-name proposal) "its author"))
+                       " and those who can change this Memory can read it.")
         explanation))))
 
 (defn- wiki-impact [pages room dispatch!]
@@ -416,7 +417,7 @@
                                              (when size (str " · " size " bytes")) "."))
         :else (el/button {:class "thread-action" :on-click #(dispatch! [:proposal-file pane path])} "Show changes")))))
 
-(defn- discussion [{:keys [pane waiting editor]} {:keys [id room discussion agents funded? agent] :as proposal} dispatch!]
+(defn- discussion [{:keys [pane waiting editor]} {:keys [id room discussion agents funded? agent manage-agents?] :as proposal} dispatch!]
   (let [base {:room room :review id}
         agents (sort-by #(vector (not= (:handle %) (str "@" agent)) (not (:usual? %))) agents)
         choice #(str (:id %) "/" (:route %))
@@ -443,7 +444,7 @@
                               (dispatch! [:act (cond-> (assoc base :op :ask-model :agent (:id agent) :route (:route agent)
                                                              :text text :stack (= action "stack"))
                                                  (and (= action "revise") (.has data "repair")) (assoc :repair (get-in proposal [:merge :attempts]))) pane]))))))}
-            (when-let [limit (and can-run? (get-in proposal [:merge :attempts]))]
+            (when-let [limit (and can-run? manage-agents? (get-in proposal [:merge :attempts]))]
               (el/element :label {}
                 (el/element :input {:name "repair" :type "checkbox"})
                 (str " Allow up to " limit " additional paid " (if (= 1 limit) "Run" "Runs")
@@ -461,11 +462,11 @@
               (when can-run?
                 (el/button {:type "submit" :value "revise" :disabled (boolean waiting)
                             :title "Use the room budget for the next version of this proposal"} "Request changes"))
-              (when (and can-run? (= :open (:status proposal)))
+              (when (and can-run? manage-agents? (= :open (:status proposal)))
                 (el/button {:type "submit" :value "stack" :disabled (boolean waiting)
                             :title "Ask for a separate proposal on top of this one"} "Build on this"))
               ;; Others cannot ask an agent for changes.
-              (when (and (some? funded?) (not can-run?))
+              (when (and (some? funded?) (not can-run?) (or manage-agents? (seq agents)))
                 (el/span {:class "team-note"}
                   (if funded? "Enable an agent model in room settings to request changes" "No credit left for agents"))))))))))
 

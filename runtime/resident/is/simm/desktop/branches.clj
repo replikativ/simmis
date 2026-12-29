@@ -553,10 +553,11 @@
 (defn- with-commit!
   "Commit `files`, bytes or nil by path, on top of the commit `from`, nil for
    none, and of the Memory's commit `onto`, if `from` does not have it yet.
-   With `basis` they were edited on that commit, see `commit-edit!`.
+   With `basis` they were edited on that commit, see `commit-edit!`. The result is
+   merged into the commit `into`, if there is one.
    Call publish! with the exact commit and a borrowed source store while its
    workspace is live. Nil if the files change nothing."
-  [{:keys [conn] main-objects :objects} from onto files {:keys [message author basis]} publish!]
+  [{:keys [conn] main-objects :objects} from onto files {:keys [message author basis into]} publish!]
   (checkout/with-workspace! conn
     (fn [child]
       (if from
@@ -565,30 +566,38 @@
         (check (nil? (main child)) :stale))
       (when (and from onto)
         (take-in! child onto (some? basis) author))
-      (when-let [commit (let [before (:geschichte.commit/id (main child))
-                              options {:message message :author author :discard-changes? true}]
-                          (some-> (if basis (commit-edit! child basis files options) (repo/commit-files! child files options))
-                                  (->> :geschichte.commit/id (hash-map ::before before :geschichte.commit/id))))]
-        (with-open [objects (exchange/open-objects child)]
-          (project/persist-missing! child objects (:geschichte.commit/id commit))
-          (publish! {:oid (oid-of child (:geschichte.commit/id commit))
-                     :paths (exchange/changed-paths child (::before commit) (:geschichte.commit/id commit))
-                     :source objects
-                     :haves (filterv #(store/stored? main-objects %)
-                                     (keep #(some->> % (oid-of child)) [(:geschichte.commit/id from) onto]))}))))))
+      (let [before (:geschichte.commit/id (main child))
+            options {:message message :author author :discard-changes? true}
+            own (:geschichte.commit/id (if basis (commit-edit! child basis files options) (repo/commit-files! child files options)))
+            [before commit] (if (and own into)
+                              (do (repo/create-ref! child "ahead" into)
+                                  (repo/checkout! child "ahead" {:force? true})
+                                  (exchange/merge! child own {:message message :author author})
+                                  [(:geschichte.commit/id into) (:geschichte.commit/id (main child))])
+                              [before own])]
+        (when (and commit (not= before commit))
+          (with-open [objects (exchange/open-objects child)]
+            (project/persist-missing! child objects commit)
+            (publish! {:oid (oid-of child commit)
+                       :own (oid-of child own)
+                       :paths (exchange/changed-paths child before commit)
+                       :source objects
+                       :haves (filterv #(store/stored? main-objects %)
+                                       (keep #(some->> % (oid-of child))
+                                             [(:geschichte.commit/id from) onto (:geschichte.commit/id into)]))})))))))
 
 (defn- free-branch [conn name]
   (let [taken (set (keys (heads conn)))]
     (first (remove #(or (taken %) (seq (proposals-of @conn %)))
                    (cons name (map #(str name "-" %) (iterate inc 2)))))))
 
-(defn- record-version! [{:keys [objects] :as repository} actor branch old {:keys [oid paths] :as commit} given]
+(defn- record-version! [{:keys [objects] :as repository} actor branch old {:keys [oid own paths] :as commit} given]
   (exchange/transfer! objects commit max-objects)
   (let [update {:ref (str "refs/heads/" branch) :old old :new oid}
         result (receive/update-refs! objects [update])]
     (check (= [update] (:updates result)) :unavailable)
     (let [{:keys [id event]} (settle! repository branch oid actor (assoc given :paths paths))]
-      (assoc (summary (find! repository id)) :event event))))
+      (assoc (summary (find! repository id)) :event event :own own))))
 
 (defn- check-submission!
   "Run the Memory's policy under the repository lock, outside the host fence. A
@@ -670,37 +679,63 @@
                                                    :simmis.proposal/drafted (long (count (versions proposal)))})]))
               (check-submission! repository (summary (find! repository id)))))))))
 
+(defn- contains-work?
+  "Whether the last text of one of the `paths` can have come from `other`, whose
+   commit neither the Memory nor the commit `oid` has."
+  [{:keys [conn]} oid paths other]
+  (when-let [id (:geschichte.commit/id (commit-of conn (:oid other)))]
+    (let [base #(some->> % :geschichte.commit/id (merge/merge-base conn id))
+          shared (base (main conn))]
+      (when-not (or (= id shared) (= id (some->> oid (commit-of conn) base)))
+        (boolean (some (set (exchange/changed-paths conn shared id)) paths))))))
+
 (defn propose!
   "Commit `files`, bytes or nil by path, to a branch of the review repository.
    They are changes to the commit `from`: `{:revision id}` of the Memory, or
    `{:oid oid}` of a proposal, there with `:onto` the revision of the Memory that
    they were made on. With `:proposal`, they are its next version as
-   long as `from` is still its last one. If it was decided or somebody pushed to
-   it meanwhile, they become a proposal of their own, so that nothing is lost.
+   long as `from` is still its last one. A draft that has moved on takes them in.
+   If that conflicts, if it was decided, or if somebody pushed to a proposal
+   meanwhile, they become a proposal of their own, so that nothing is lost.
    What comes from a draft stays a draft, since only a person proposes that.
+   `:others` are the `:proposal` and `:oid` of what the same workspace made for
+   other people before, the last one first. Where the files contain some of that,
+   they build on it.
    `:branch` names a new branch. `actor` proposes it, by the `:agent` with this
    handle if there is one. `:ran` are programs that ran for it, see `checks`.
    `settle!` takes more. Repeating a call with the same
-   `:id` finds the proposal it made. Returns a summary with the `:event`, or nil
-   if the files change nothing."
-  [service memory actor {:keys [id from proposal branch files message author] :as given}]
+   `:id` finds the proposal it made. Returns a summary with the `:event` and, as `:own`, the commit
+   before it was merged, or nil if the files change nothing."
+  [service memory actor {:keys [id from proposal others branch files message author] :as given}]
   (check (<= 1 (count files) exchange/max-changed-files) :limit)
   (call service memory {:create? true :space :review}
     (fn [{:keys [conn objects] :as repository}]
      (if-let [made (some->> id (proposal-at repository))]
       (assoc (summary made) :event :current)
-      (let [{:keys [oid revision onto]} from
+      (let [below (some #(when (contains-work? repository (:oid from) (keys files) %) %) others)
+            given (cond-> given
+                    (some-> below :proposal (->> (proposal-at repository)) pending?)
+                    (assoc :parent (parse-uuid (:proposal below))))
+            proposal (when-not below proposal)
+            {:keys [oid revision onto]} (if below {:oid (:oid below) :onto (or (:onto from) (:revision from))} from)
             start (cond oid (commit-of conn oid)
                         (not= "empty" revision) (repo/commit-by-id conn (parse-uuid revision)))
             _ (check (or start (= "empty" revision)) :missing)
             prior (some->> proposal (proposal-at repository))
             continue? (and prior (pending? prior) (= oid (tip prior)))
-            draft? (some-> (or prior (proposal-at repository (:parent given))) unproposed?)
-            branch (if continue? (:simmis.proposal/branch prior) (free-branch conn branch))]
-        (when-let [made (with-commit! repository start (when-not (= "empty" onto) (some-> onto parse-uuid))
-                          files {:message message :author author}
-                          #(record-version! repository actor branch (when continue? (tip prior))
-                                            % (cond-> given continue? (dissoc :title :text) draft? (assoc :status :draft))))]
+            private? (some-> (or prior (proposal-at repository (:parent given))) unproposed?)
+            commit! (fn [prior into]
+                      (let [branch (if prior (:simmis.proposal/branch prior) (free-branch conn branch))]
+                        (with-commit! repository start (when-not (= "empty" onto) (some-> onto parse-uuid))
+                          files {:message message :author author :into into}
+                          #(record-version! repository actor branch (some-> prior tip)
+                                            % (cond-> given prior (dissoc :title :text) private? (assoc :status :draft))))))]
+        (when-let [made (if (and prior (draft? prior) (not continue?))
+                          (try (commit! prior (commit-of conn (tip prior)))
+                               (catch clojure.lang.ExceptionInfo e
+                                 (when-not (= :conflict (:reason (ex-data e))) (throw e))
+                                 (commit! nil nil)))
+                          (commit! (when continue? prior) nil))]
           (check-submission! repository made)))))))
 
 (defn pushed!
