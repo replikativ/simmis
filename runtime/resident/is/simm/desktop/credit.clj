@@ -66,7 +66,7 @@
                                 :resources {unit (bigdec microdollars)} :tx-tempid (str id)
                                 :effective-date now :posted-at now}))))
 
-(defn- this-month [] (str (YearMonth/from (.atOffset (Instant/now) ZoneOffset/UTC))))
+(defn this-month [] (str (YearMonth/from (.atOffset (Instant/now) ZoneOffset/UTC))))
 
 (defn- holds [db person month]
   (->> (d/q '[:find [?h ...] :in $ ?id ?month

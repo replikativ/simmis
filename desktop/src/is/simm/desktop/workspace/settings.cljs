@@ -261,10 +261,26 @@
     (amount {:label "Allowance per month" :button "Set for everyone" :value allowance :minimum 0 :waiting waiting}
             #(dispatch! [:act {:op :set-allowance :microdollars %}]))))
 
-(defn- allowance [{:keys [id name credit]} waiting dispatch!]
+(defn- short-number [x]
+  (if (< x 0.01) "under 0.01" (.toLocaleString x js/undefined #js {:maximumSignificantDigits 2})))
+
+(defn- used-text
+  "What was used of the server, in units that people know."
+  [{:keys [cpu memory disk sent received]}]
+  (let [gigabytes #(/ % 1073741824) hours (/ cpu 3600000000) traffic (+ sent received)]
+    (str/join " · "
+      (remove nil? [(if (< hours 1) (str (short-number (* 60 hours)) " min processor") (str (short-number hours) " h processor"))
+                    (str (short-number (/ (gigabytes memory) 3600)) " GB-hours memory")
+                    (when (pos? disk) (str (short-number (/ (gigabytes disk) 86400)) " GB-days disk"))
+                    (when (pos? traffic) (str (short-number (/ traffic 1048576)) " MB network"))]))))
+
+(defn- ran? [usage] (some #(pos? (get usage % 0)) [:cpu :memory :disk :sent :received]))
+
+(defn- allowance [{:keys [id name credit usage]} waiting dispatch!]
   (let [{:keys [allowance used own-limit?]} credit]
     (el/details {:key (str "allowance-" id)}
       (el/summary {} (str (dollars used) " of " (dollars allowance) " used this month"))
+      (when (ran? usage) (el/p {} (str "Programs in their rooms: " (used-text usage))))
       (amount {:label (str "Allowance of " name) :button "Set allowance" :value allowance :minimum 0 :waiting waiting}
               #(dispatch! [:act {:op :set-allowance :person id :microdollars %}]))
       (when own-limit?
@@ -375,6 +391,19 @@
                   (el/span {} (dollars spent))))
               rooms)))
     (el/p {} "Admins see how much of your allowance you used, not in which rooms.")))
+
+(defn- my-usage
+  "What programs in the rooms of this person used. Nothing is charged for it."
+  [rooms]
+  (when-let [rooms (seq (filter ran? rooms))]
+    (el/details {}
+      (el/summary {} "What programs used this month by room")
+      (mapv (fn [{:keys [room title] :as used}]
+              (el/div {:key room :class "settings-row"}
+                (el/span {} (or title "A room you are no longer in"))
+                (el/span {} (used-text used))))
+            rooms)
+      (el/p {} "This costs no credit. Admins see the total of your rooms, not which ones."))))
 
 (defn- password [reply dispatch!]
   (el/form {:class "settings-password" :key (str "password-" (:changed reply))
@@ -534,6 +563,7 @@
         (el/element :summary {} "Person ID")
         (el/element :code {} (:id personal)))
       (when-let [credit (:credit personal)] (my-credit credit))
+      (my-usage (:usage personal))
       (when-let [offers (seq (:mail personal))]
         (el/section {}
           (el/h3 {} "Connections")

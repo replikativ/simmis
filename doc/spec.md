@@ -502,6 +502,12 @@ the others follow. An organization is such a room together with the rooms that f
   book and cannot post. `books_test/a-memory-keeps-its-book`,
   `memory_tools_test/an-agent-reads-the-book-of-a-memory-and-cannot-post`
 * **M5** Credit and books are separate. Credit belongs to the instance, a book to its Memory. No test.
+* **M7** What a room used of the server is written down by the hour, for the person who owned the room then. It is
+  never counted twice, also after a restart. A crash loses at most the last minute, and of what is held on disk
+  the last hour. Admins see the total of a person, and not the rooms (as in M3). Nothing is charged for it yet.
+  `usage_test/usage-is-counted-once`, `usage_test/what-is-held-counts-by-time`,
+  `usage_test/owners-see-their-rooms-and-admins-only-how-much`
+  **Gap:** what Memories take on disk is not counted.
 * **M6 Planned** An agent can ask to post an entry, as an action under C4.
 
 ## Simulations

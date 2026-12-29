@@ -16,6 +16,7 @@
             [dvergr.system.db :as system]
             [hasch.core :as hasch]
             [is.simm.desktop.credit :as credit]
+            [is.simm.desktop.usage :as usage]
             [is.simm.memory :as memory]))
 
 (def schema
@@ -119,7 +120,8 @@
 (defn install! [conn]
   (when-let [missing (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))]
     (d/transact conn (vec missing)))
-  (credit/install! conn))
+  (credit/install! conn)
+  (usage/install! conn))
 
 (def levels
   "What an attachment lets every member of the room do with the Memory."

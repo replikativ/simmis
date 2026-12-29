@@ -39,6 +39,9 @@
      :load!      (fn [world name]), lets those of a world go on from there, if there is anything
      :forget!    (fn [name]), gives that up
      :end!       (fn [world]), ends the programs of its room and forks
+     :spent      (fn []), what the programs of each room used since the keeper was opened, by
+                 account: `:cpu-us`, `:byte-seconds` of memory, `:sent` and `:received`, and the
+                 bytes that they take on `:disk` now
      :memory     bytes that they may hold in a room without a limit
 
    and provides the capacities `:programs` and `:program-files`, what they hold in memory
@@ -88,6 +91,11 @@
   "Bytes that the programs of a room may hold when nobody set a limit, nil on a server without a keeper."
   []
   (:memory @keeper))
+
+(defn spent
+  "What the programs of rooms used, by account, see `keep-in!`."
+  []
+  (if-let [f (:spent @keeper)] (f) {}))
 
 (defn- place
   "The name that the programs in the workspace of an agent are saved as."
