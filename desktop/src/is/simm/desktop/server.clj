@@ -20,6 +20,7 @@
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.room-client :as client]
+            [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -339,6 +340,17 @@
           (respond! exchange 200 "application/octet-stream" (.decode (java.util.Base64/getDecoder) ^String base64)))
       (reply! exchange 404 {}))))
 
+(defn- reviewed! [{:keys [fence reviewers] :as host} token actor uri data]
+  (let [grant? (= uri "/mcp-client")
+        prepare #(when (= actor (:actor (active host token)))
+                   (if grant? (client/grant-plan host actor data) (mail/review-plan host actor data)))
+        finish (if grant? (partial client/issue! host) (constantly {:reviewed true}))]
+    ;; Unpaired accounts retain the existing account-managed MCP workflow.
+    ;; A missing or failed device on a paired account must never fall back.
+    (if (and grant? (not (contains? reviewers actor)))
+      (locking fence (if-let [plan (prepare)] (finish plan) {:error :denied}))
+      (review/decide! host actor prepare finish))))
+
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
@@ -403,6 +415,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (or (= uri "/mail-review") (and (= uri "/mcp-client") (= "grant" (:action data))))
+      (respond (reviewed! host token signed-in uri data))
       (= uri "/logout")
       (do (locking fence
             (when (and (remember? host exchange) (some? (browser-key exchange))
@@ -601,7 +615,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :clients (atom {}) :tickets (atom {}) :git-handler (git-server/handler host))
+    (let [host (assoc host :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
@@ -687,6 +701,8 @@
         organization (organization/open!)
         invitation (accounts/ensure-admin! organization account)
         id (str (organization/id @organization))
+        reviewers (when-let [config (System/getenv "SIMMIS_REVIEW_SOCKET")]
+                    (review/reviewers organization (edn/read-string config)))
         issue (meeting/issuer #(System/getenv %) id)
         speech-secret (when issue (meeting/speech-secret #(System/getenv %)))
         {:keys [luna? models] :as options} (options)
@@ -746,7 +762,7 @@
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire!)]
                   (serve! (merge instance address sharing
-                                 {:mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
+                                 {:reviewers reviewers :mail mailbox :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams} metrics-token)})

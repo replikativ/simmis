@@ -31,11 +31,44 @@
                     (catch clojure.lang.ExceptionInfo _ false)))
       client)))
 
-(defn change! [{:keys [clients] :as host} actor {:keys [action label minutes id] :as request}]
-  (let [now (System/currentTimeMillis)
-        _ (swap! clients #(into {} (filter (fn [[_ c]] (< now (:until c)))) %))
-        mine (filter #(= actor (:actor (val %))) @clients)
-        summary #(select-keys % [:id :label :path :until :last-use :calls])
+(defn- mine! [clients actor]
+  (let [now (System/currentTimeMillis)]
+    (swap! clients #(into {} (filter (fn [[_ c]] (< now (:until c)))) %))
+    (filter #(= actor (:actor (val %))) @clients)))
+
+(defn- summary [client]
+  (select-keys client [:id :label :path :until :last-use :calls]))
+
+(defn grant-plan
+  "Recompute this at issuance. The reference pairs the initiating terminal
+   with an independent reviewer. It confers no permission."
+  [{:keys [clients reviewers] :as host} actor {:keys [room memory label minutes reference] :as request}]
+  (when (and (= "grant" (:action request))
+             (or (and (not (contains? reviewers actor)) (not (contains? request :reference)))
+                 (and (string? reference) (re-matches #"[0-9a-f]{8}" reference)))
+             (contract/valid? (contract/object
+                                (assoc path-fields :action contract/text-field :reference contract/text-field
+                                       :label (assoc contract/text-field :maxLength 80)
+                                       :minutes {:type "integer" :minimum 1 :maximum 480})
+                                [:action :room :memory :generation :label :minutes]) request)
+             (< (count (mine! clients actor)) 16))
+    (let [path (select-keys request (keys path-fields))]
+      (when-let [basis (try (admission host actor path) (catch clojure.lang.ExceptionInfo _ nil))]
+        (let [catalog (:catalog (directory/view host actor))]
+          {:actor actor :basis basis :path path :label label :minutes minutes
+           :display {:action "mcp-read" :reference reference :label label :minutes minutes
+                     :path path :room (get-in catalog [:rooms room :title])
+                     :memory (get-in catalog [:memories memory :title])}})))))
+
+(defn issue! [{:keys [clients]} {:keys [minutes] :as plan}]
+  (let [token (str (random-uuid) (random-uuid))
+        client (assoc (select-keys plan [:actor :path :basis :label]) :id (str (random-uuid))
+                      :until (+ (System/currentTimeMillis) (* minutes 60000)) :calls 0)]
+    (swap! clients assoc (str "Bearer " token) client)
+    (assoc (summary client) :token token)))
+
+(defn change! [{:keys [clients] :as host} actor {:keys [action id]}]
+  (let [mine (mine! clients actor)
         denied {:error :denied}]
     (case action
       "choices" {:choices (vec (for [room (:directory (directory/describe (directory/view host actor)))
@@ -46,22 +79,6 @@
       "list" {:clients (mapv (comp summary val) mine)}
       "revoke" (if-let [token (some (fn [[token c]] (when (= id (:id c)) token)) mine)]
                  (do (swap! clients dissoc token) {:revoked id}) denied)
-      "grant"
-      (if (and (< (count mine) 16)
-               (contract/valid? (contract/object
-                                  (assoc path-fields :action contract/text-field
-                                         :label (assoc contract/text-field :maxLength 80)
-                                         :minutes {:type "integer" :minimum 1 :maximum 480})
-                                  [:action :room :memory :generation :label :minutes]) request))
-        (let [path (select-keys request (keys path-fields))]
-          (if-let [basis (try (admission host actor path) (catch clojure.lang.ExceptionInfo _ nil))]
-            (let [token (str (random-uuid) (random-uuid))
-                  client {:actor actor :path path :basis basis :label label :id (str (random-uuid))
-                          :until (+ now (* minutes 60000)) :calls 0}]
-              (swap! clients assoc (str "Bearer " token) client)
-              (assoc (summary client) :token token))
-            denied))
-        denied)
       denied)))
 
 (defn invoke [host path op args]

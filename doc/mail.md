@@ -45,6 +45,14 @@ room resets this option. Neither choice includes future messages.
 Only you can see the preview. Nothing is shared or saved in the room.
 Publishing to a room is still in development.
 
+With a [paired Linux terminal](mcp.md#pair-a-local-reviewer), start the
+reviewer and choose **Rehearse confirmation** in the preview. This displays
+the selected mail, including quoted text, and the current readers in your
+terminal. They may remain in scrollback. Check the selection and whether
+later members would see the history. Type `REHEARSE` to finish or press
+Enter to decline. A rehearsal grants no rights, creates no reusable approval
+and sends no mail. A changed preview needs a fresh rehearsal.
+
 ## Prepare one copy
 
 The operator and mailbox owner should agree on the account, selection,

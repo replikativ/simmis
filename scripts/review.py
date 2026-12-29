@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Review one local Simmis request on a private Linux terminal."""
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import stat
+import struct
+import sys
+import termios
+import time
+
+
+def show(tty, review):
+    # Quote all data, including control characters, newlines and bidi markers.
+    def field(name, value):
+        print(name, json.dumps(value, ensure_ascii=True), file=tty)
+
+    if review["action"] == "mcp-read":
+        print("Grant read-only MCP access to the requesting client and its provider.", file=tty)
+        print("Includes all published text, file names and later updates during the grant.", file=tty)
+        field("Client label (supplied by the requester)", review["label"])
+        field("Room", review["room"])
+        field("Memory", review["memory"])
+        field("Exact path", review["path"])
+        field("Duration in minutes", review["minutes"])
+        return "Enter the reference from your own room-mcp.py grant terminal", review["reference"]
+    if review["action"] != "mail-rehearsal":
+        raise ValueError()
+    print("Private mail rehearsal. No access will be granted. Nothing will be sent.", file=tty)
+    field("Source", review["source"])
+    field("Selection", review["scope"])
+    field("Copied at (Unix milliseconds)", review["observed"])
+    field("Partial copy", review["partial"])
+    for index, message in enumerate(review["messages"], 1):
+        field(f"Message {index}", message)
+    print("End of messages. Attachments, edits and future messages are excluded.", file=tty)
+    field("Room", review["room"])
+    field("Room ID", review["room-id"])
+    for reader in review["readers"]:
+        field("Current reader", reader)
+    if review["audience"] == "members":
+        print("Future room members would also see this history.", file=tty)
+    elif review["audience"] == "fixed":
+        print("Only these readers. A membership change would require another review.", file=tty)
+    else:
+        raise ValueError()
+    return "Type REHEARSE to finish this private check", "REHEARSE"
+
+
+def review_once(path, tty, keyboard):
+    directory = path.parent.lstat()
+    if not (path.is_absolute() and stat.S_ISDIR(directory.st_mode)
+            and directory.st_uid == os.geteuid() and stat.S_IMODE(directory.st_mode) == 0o700):
+        sys.exit("Use an absolute socket path in your own private directory (mode 0700).")
+    os.umask(0o077)
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(path))
+        try:
+            server.listen(1)
+            server.settimeout(120)
+            print("Ready for one Simmis request. Start it now.", file=tty, flush=True)
+            peer, _ = server.accept()
+            with peer:
+                peer.settimeout(120)
+                _, uid, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if uid != os.geteuid():
+                    raise PermissionError()
+                with peer.makefile("rb") as incoming:
+                    prompt = json.loads(incoming.read(8 * 1024 * 1024 + 1))
+                print("Simmis person", json.dumps(prompt["person"]), file=tty)
+                question, expected = show(tty, prompt["review"])
+                remaining = prompt["expires"] / 1000 - time.time()
+                if remaining <= 0 or not expected:
+                    raise ValueError()
+                # Ignore anything entered before the full request was shown.
+                tty.flush()
+                termios.tcflush(keyboard, termios.TCIFLUSH)
+                print(f"{question} or press Enter to decline ({int(remaining)} seconds left).",
+                      file=tty, flush=True)
+                if not select.select([keyboard], [], [], remaining)[0]:
+                    print("Expired.", file=tty)
+                    return
+                answer = keyboard.readline().rstrip("\n")
+                if answer == expected and time.time() * 1000 < prompt["expires"]:
+                    peer.sendall(prompt["id"].encode("ascii"))
+                    print("Answer returned. Check Simmis for the result.", file=tty)
+                else:
+                    print("Declined or expired.", file=tty)
+        finally:
+            path.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("socket", type=Path)
+    args = parser.parse_args()
+    try:
+        with open("/dev/tty", "r", encoding="utf-8") as keyboard, open("/dev/tty", "w", encoding="utf-8") as terminal:
+            review_once(args.socket, terminal, keyboard)
+    except (OSError, ValueError, KeyError, TypeError, KeyboardInterrupt):
+        sys.exit("Review unavailable or cancelled. Check the terminal and socket path.")

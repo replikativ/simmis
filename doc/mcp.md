@@ -49,9 +49,46 @@ a `folder` (default `/`). Continue with `after-path` set to `next` and the retur
 Access expires after at most eight hours and stops on restart or revocation.
 Listing shows request counts and last use. Delete obsolete credential files.
 
-Management trusts the signed-in account. The terminal prompts before granting
-access. The server cannot distinguish a person from automation holding that
-account. Do not give the client access to account files or a full-account session.
+By default, the signed-in account can grant access. The SHARE prompt in
+the CLI alone cannot distinguish a person from account automation. Keep
+account files and full-account sessions away from the client.
+
+## Pair a local reviewer
+
+On a personal Linux desktop you can require a second terminal for every
+new limited MCP grant. Pair only the Simmis person who controls the Linux
+account running the host. **Any process running as that OS user can answer.**
+Keep agents and automation under a separate OS identity with no access to
+the host account, its terminal, settings or socket. Use a private terminal
+without recording. Anyone with a full-account credential still has the
+ordinary rights of that account.
+
+Find **Settings → Person ID**. Create a directory under your private runtime
+directory and set the following on the desktop host before starting it.
+Replace the example ID with your own. Check that the launcher passes the
+setting through on every start. Omitting it restores account-only issuance.
+
+```sh
+mkdir -m 700 "${XDG_RUNTIME_DIR:?}/simmis-review"
+export SIMMIS_REVIEW_SOCKET="{\"1a27c604-4b33-42aa-b4cc-3730e9a0d5fb\" \"$XDG_RUNTIME_DIR/simmis-review/review.sock\"}"
+```
+
+In a separate terminal on the same machine, run this once per decision.
+
+```sh
+python3 scripts/review.py "$XDG_RUNTIME_DIR/simmis-review/review.sock"
+```
+
+When it says it is ready, run `room-mcp.py grant` as above. Verify the room,
+Memory, IDs, duration and provider exposure. The requester chooses the label.
+Type the reference from **your own grant command** into the reviewer. Never
+take a reference from the label, chat or a message. Press Enter to decline.
+Check the result in the initiating terminal. Listing and revoking work without a reviewer.
+
+The reviewer waits two minutes for a request. Each decision has its own
+two-minute deadline. A missing reviewer, refusal, stale session or changed
+permissions prevent issuance. The same pairing can [rehearse a private mail
+preview](mail.md#preview-mail-for-a-room).
 
 ## Full account access
 

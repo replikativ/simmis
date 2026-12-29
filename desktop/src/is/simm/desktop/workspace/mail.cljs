@@ -26,7 +26,21 @@
       (el/button {:class "thread-action" :on-click #(preview! {:message id})}
         "Preview this message for a room"))))
 
-(defn- review [destinations {:keys [room scope] :as preview} {:keys [readers messages audience]} preview!]
+(defn- confirmation [{:keys [pending reviewed error]} review!]
+  (el/div {}
+    (el/p {:class "team-note"} "Start your paired terminal reviewer first. This rehearsal grants no access.")
+    (el/button {:class "thread-action" :disabled (boolean pending) :on-click review!}
+      "Rehearse confirmation")
+    (el/p {:role "status"}
+      (cond
+        pending "Waiting for your terminal…"
+        reviewed "Rehearsal complete. Nothing was shared."
+        (= :declined error) "Rehearsal declined."
+        (= :unavailable error) "Reviewer unavailable. Check your terminal and try again."
+        error "Review cancelled. Check the current preview and try again."))))
+
+(defn- review [destinations {:keys [room scope] :as preview}
+               {:keys [readers messages audience can-review?]} preview! status review!]
   (let [target (some #(when (= room (:id %)) %) destinations)]
     (el/div {:class "mail-review"}
       (el/h3 {} (case scope
@@ -49,6 +63,7 @@
             (if (= :members audience)
               "New members would see these messages, including earlier mail. People who leave would lose access."
               "Only these people. A membership change would close access for everyone until a new review."))
+          (when can-review? (confirmation status review!))
           (el/button {:class "thread-action" :on-click #(preview! (dissoc preview :room :audience))}
             "Choose another room"))
         (if (seq destinations)
@@ -69,7 +84,7 @@
 (defn label [{:keys [address folder provider account]}]
   (str address " · " (if account "Account copy" folder) " · " (if (= provider "gmail") "Gmail" "Briefkasten")))
 
-(defn view [{:keys [request result pane conversation-memory destinations]} dispatch!]
+(defn view [{:keys [request result pane conversation-memory destinations review-status]} dispatch!]
   (let [{:keys [query thread preview]} request
         {:keys [rows messages error observed revision partial?]} result
         select! #(dispatch! [:editor pane %])
@@ -113,7 +128,9 @@
           (= :changed error) (el/p {:role "status"} "The mailbox changed. Return to the list and review the new copy.")
           (and preview error) (el/p {:role "alert"} "Preview unavailable. Go back and review your selection.")
           error (el/p {:role "alert"} "Mail unavailable. Check the selected source in Settings.")
-          preview (review destinations preview result preview!)
+          preview (review destinations preview result preview!
+                          (when (= (:head result) (:head review-status)) review-status)
+                          #(dispatch! [:review-mail pane {:request request :head (:head result)}]))
           thread (el/div {}
                    (when (> (count messages) 1)
                      (el/button {:class "thread-action" :on-click #(preview! {:whole-thread? true})}

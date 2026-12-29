@@ -2,8 +2,9 @@
 
 **Partial implementation.** The [limited relay](mcp.md#read-one-memory) supports one
 read-only path at the current head. Grants last for one server lifetime at most.
-Proposal access, independent human confirmation and durable client auditing remain
-design requirements. The [specification](spec.md) governs the running system. The numbered
+A [paired local reviewer](mcp.md#pair-a-local-reviewer) can guard issuance
+and rehearse a private mail review. Remote human confirmation, proposal access
+and durable client auditing remain design requirements. The [specification](spec.md) governs the running system. The numbered
 requirements here are proposed extensions. The first deliverable lets an MCP client work in
 one selected room. No Google account, organization service or relationship library is required.
 The [source integration study](connected-sources.md) covers Dvergr, Google and Briefkasten.
@@ -45,6 +46,23 @@ Require direct confirmation by the person for issuance and any decision requirin
 Bind that confirmation to the exact request using a separate trusted interaction unavailable
 to account automation. Today's browser and full-account MCP share login credentials. A
 session, endpoint name or caller assertion alone cannot prove human participation.
+
+**Local implementation.** On a trusted Linux desktop the operator pairs one
+person with a Unix socket in a private directory. Both peers verify the local
+OS user. This assumes the desktop user is trusted and isolated from account
+automation. Neither a shared OS login nor a headless multi-user host provides
+that separation. Other Simmis accounts retain account-only issuance.
+
+The writer prepares the request under the desktop lock and sends only its
+display fields, person, deadline and a fresh request ID to the reviewer.
+The lock is free during the wait. Only the response on that connection can
+complete the pending call. The reference shown by the grant CLI helps match
+the two terminals. It conveys no authority. At most one decision per person
+can be pending. The writer rechecks the initiating session, rebuilds the
+request and checks the deadline before applying it once. A timeout, refusal
+or mismatch leaves no approval to retry. There is no HTTP confirmation route
+or persistent request queue. Losing the client connection after issuance
+can lose the reply. Use the grant list to check and revoke before retrying.
 
 One credential identifies one client installation. Start with a dedicated profile controlled
 by a single trusted requester. Anyone who can direct this profile may see the data or make
