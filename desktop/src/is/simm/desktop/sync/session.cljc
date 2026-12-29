@@ -3,10 +3,8 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as panes]))
 
-(defn forget-room-mail [state]
-  (if (get-in state [:enquiries :room-mail])
-    (update state :enquiries dissoc :room-mail)
-    state))
+(defn forget-sources [state]
+  (update state :enquiries dissoc :room-mail :external))
 
 (defn change-window [state pane window]
   (-> state
@@ -33,6 +31,9 @@
                           (:opened q) (update :opened dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
             (cond-> (assoc state :layout next-layout)
+              (when-let [room (get-in state [:enquiries :external :room])]
+                (not (some #{(panes/pane :room room)} (panes/showing next-layout))))
+              (update :enquiries dissoc :external)
               (get-in state [:enquiries :room-mail])
               (update-in [:enquiries :room-mail] select-keys (map panes/route (panes/showing next-layout))))
             removed)))
@@ -533,6 +534,9 @@
                                  {:erasures (get-in q [:settings :personal :erasures])
                                   :drafts (when-not (= kind :room) (select-keys (:drafts q) [pane]))
                                   :window window
+                                  :external (when (and (= :room kind) (not (panes/resource pane))
+                                                       (= room (get-in q [:external :room])))
+                                              (:external q))
                                   :room-mail (when (and (= :room kind) (or (:conversations window) (:thread window))
                                                         (= (:request page) (assoc window :room room)))
                                                (get-in q [:room-mail (panes/route pane)]))

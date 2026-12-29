@@ -738,11 +738,24 @@
     (is (not (str/includes? (pr-str (session/interests state)) "Approved text")))
     (is (nil? (visible (assoc-in state [:enquiries :pages key :request :room] "other"))))
     (is (nil? (visible (assoc-in state [:enquiries :windows room :selection :generation] 4))))
-    (is (nil? (visible (session/forget-room-mail state))))
+    (is (nil? (visible (session/forget-sources state))))
     (is (nil? (visible (-> state (session/change-window room {}) (session/change-window room window)))))
     (is (not (str/includes?
               (pr-str (session/change-layout state layout/step [:open (layout/pane :room "other")]))
               "Approved text")))))
+
+(deftest external-group-stays-with-the-open-room
+  (let [room (layout/pane :room "founders")
+        group {:room "founders" :messages [{:text "Group text"}]}
+        state {:status :online :layout (layout/step (layout/initial) [:open room])
+               :enquiries {:directory [{:id "founders"}] :external group}}
+        visible #(get-in (session/render-items nil %) [0 :data :external])]
+    (is (= group (visible state)))
+    (is (nil? (visible (assoc-in state [:enquiries :external :room] "other"))))
+    (is (not (str/includes? (pr-str (session/interests state)) "Group text")))
+    (is (nil? (visible (session/forget-sources state))))
+    (is (nil? (get-in (session/change-layout state layout/step [:open (layout/pane :room "other")])
+                      [:enquiries :external])))))
 
 (deftest a-workflow-can-launch-only-from-its-reviewed-file
   (let [p {:manage-agents? true :status :draft :tip "v1" :shown {:oid "v1"} :room "r" :id "d"}

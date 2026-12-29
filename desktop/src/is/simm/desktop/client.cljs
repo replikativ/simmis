@@ -111,7 +111,7 @@
         published (volatile! nil)
         visible (volatile! nil)
         sidebar (volatile! nil)
-        mail-expiry (atom nil)
+        source-expiry (atom nil)
         link (atom nil)
         session-key "simmis.desktop.session"
         dev-login (some-> (.querySelector js/document "meta[name=dev-login]") .-content)
@@ -119,7 +119,7 @@
         joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
-                 (js/clearTimeout @mail-expiry)
+                 (js/clearTimeout @source-expiry)
                  (capture/discard! state)
                  (share/discard! state)
                  (when-let [actor (:actor @link)]
@@ -144,17 +144,17 @@
     (letfn [(refresh! []
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
-                 (js/clearTimeout @mail-expiry)
-                 (when-let [ms (get-in result [:room-mail :remaining-ms])]
+                 (js/clearTimeout @source-expiry)
+                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)]))]
                    ;; The provider's freshness limit can precede the next poll.
                    ;; Drop the projection even when the server cannot be reached.
-                   (reset! mail-expiry
+                   (reset! source-expiry
                            (js/setTimeout (fn []
-                                            (swap! state session/forget-room-mail)
-                                            (when (= :online (:status @state)) (refresh!))) ms)))
+                                            (swap! state session/forget-sources)
+                                            (when (= :online (:status @state)) (refresh!))) (apply min limits))))
                  (cond
-                   (= :changed (:error result)) (do ((:reset! previews)) (swap! state session/forget-room-mail) :resync)
-                   (:error result) (swap! state #(-> % session/forget-room-mail
+                   (= :changed (:error result)) (do ((:reset! previews)) (swap! state session/forget-sources) :resync)
+                   (:error result) (swap! state #(-> % session/forget-sources
                                                      (assoc :status :offline :notice "Reconnecting…")))
                    (not (vector? (:directory result))) (do ((:stop! transport))
                                                             (swap! state assoc :status :incompatible))
@@ -184,6 +184,7 @@
                                            (session/change-layout layout/reconcile (:directory result) (:owned result) (:settings result))
                                            (update :enquiries merge {:settings (:settings result)
                                                                      :room-mail (get-in result [:room-mail :panes])
+                                                                     :external (some-> (:external result) (dissoc :remaining-ms))
                                                                      :proposals (:proposals result)
                                                                      :accounting nil :briefing nil :issues nil :search nil :activity nil :version nil
                                                                      :names (if (and (= (:directory result) (get-in % [:enquiries :directory]))
@@ -344,6 +345,18 @@
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
                                                 (assoc :join (:invitation x))))))))
+                :conversation-source
+                (let [session (:token @link)
+                      editor [:enquiries :editors x]
+                      location (conj editor :source-status)
+                      pending (assoc (select-keys (get-in @state location) [:simulated]) :pending (random-uuid))]
+                  (swap! state assoc-in location pending)
+                  ((:source! transport) session y
+                   (fn [result]
+                     (when (and (= session (:token @link)) (= pending (get-in @state location)))
+                       (swap! state update-in editor
+                              #(cond-> (assoc % :source-status (merge (dissoc pending :pending) result))
+                                 (:simulated result) (dissoc :source-reply)))))))
                 :rehearse-reply
                 (let [session (:token @link)
                       location [:enquiries :editors x :reply-status]
@@ -617,8 +630,8 @@
             _ (render/render! (.getElementById js/document "app") root
                               (browser/make-dom-discharge js/document) {:world world})
             dispose! (fn dispose! [event]
-                       (js/clearTimeout @mail-expiry)
-                       (swap! state #(-> % session/forget-room-mail (dissoc :meeting)))
+                       (js/clearTimeout @source-expiry)
+                       (swap! state #(-> % session/forget-sources (dissoc :meeting)))
                        (capture/discard! state)
                        (share/discard! state)
                        (when-not (.-persisted event)

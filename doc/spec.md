@@ -45,7 +45,7 @@ a simulation. These four principles keep the whole simple:
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
 | Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
-| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9). |
+| Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9, E11). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
@@ -355,6 +355,23 @@ file would be exported from, so every part of the tree has a place in the text:
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
   still said is then refused. Both end as files in the Memory of the room, a recording as one that can be erased (C12).
   `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`, `upkeep_test/a-recording-comes-into-the-memory`
+* **E11** In the Telegram rehearsal, the owner attaches one simulated group as
+  a conversation Memory after a single-use group match and a review of the room
+  and its fixed readers (E8). The owner chooses the display for that attachment.
+  **Separate** opens the group on its own. **Interleaved** also shows labeled
+  messages among the latest room posts. **Mirror** opens the group first and
+  gives it a dedicated simulated composer. **Internal chat** stays local.
+  No mode forwards room posts, grants agent access or contacts Telegram.
+  Only contributors may simulate a send. A change of mode invalidates old
+  composer requests. Edits keep the original message identity. Replays add
+  no duplicate and a topic alone does not mean a reply. Losing the reviewed
+  roster or attachment stops reads, intake and replies. Leave the room or
+  lose the connection and the desktop discards the group view.
+  `server_test/one-telegram-group-three-displays`,
+  `server_test/telegram-attachment-ends-with-the-grant`,
+  `server_test/telegram-stops-at-source-expiry`,
+  `session_test/external-group-stays-with-the-open-room`
+  **Planned** Live group pairing, ingestion and separately authorized delivery.
 
 ## Decisions
 
@@ -677,7 +694,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. **Planned** Live sharing and delivery. | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. The Telegram rehearsal uses the same attachment check through `conversation_source/admitted` for all three displays (E11). **Planned** Live sharing and delivery. | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

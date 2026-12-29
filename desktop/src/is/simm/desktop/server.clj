@@ -4,6 +4,7 @@
    request, and every answer is cut and checked under the host's fence."
   (:require [is.simm.desktop.camera :as camera]
             [is.simm.desktop.controlled-mail :as controlled-mail]
+            [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.world-tools :as world-tools]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -264,7 +265,7 @@
         (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %))))
     reply))
 
-(defn- snapshot [host actor data cursor {:keys [controlled room-pages]}]
+(defn- snapshot [host actor data cursor {:keys [controlled room-pages external]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
                        #(mapv (fn [entry] (cond-> entry
@@ -318,6 +319,9 @@
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
       shared (assoc :room-mail shared)
+      external (assoc :external (-> external
+                                    (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))
+                                    (dissoc :expires)))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -446,6 +450,7 @@
                    (= uri "/observe")
                    (assoc :controlled (controlled-mail/observations host signed-in data)
                           :room-pages (controlled-mail/room-pages host signed-in data)
+                          :external (source/projection host signed-in data)
                           :private (when (:mail host)
                                      (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))))
         cut (volatile! nil)
@@ -461,6 +466,7 @@
                 "/google/connect" (google-change! host exchange token actor data)
                 "/mail-connection" (mail/change! host actor data)
                 "/mail-reply" (mail/rehearse-reply! host actor data)
+                "/conversation-source" (source/change! host actor data)
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (if (= :discuss-conversation (:op data))
                              (controlled-mail/discuss! host actor (dissoc data :op))
@@ -507,6 +513,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (and (= uri "/conversation-source") (= :attach (:action data)))
+      (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/google/verify")
       (respond (controlled-mail/check-once! host signed-in #(= signed-in (:actor (active host token))) data))
       (or (= uri "/mail-review") (and (= uri "/mcp-client") (= "grant" (:action data))))
