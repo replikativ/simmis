@@ -128,6 +128,43 @@ git push https://simmis.example/git/tools-1f0c2a9e.git main:import
 The first import takes a moment: about half a minute for a project with 1,700
 files and 440 commits. Later pushes to it take a second or two.
 
+## Large files with Git LFS
+
+Use the shared Git address of a Memory. With Git LFS installed, start on a
+branch in your clone. For example, to propose a video, run
+
+```bash
+git lfs install --local
+git switch -c demo
+git lfs track '*.mp4'
+git add .gitattributes demo.mp4
+git commit -m "Add the demo"
+git push -u origin demo
+```
+
+**Use this only for files you want to share with every reader of the
+Memory.** Anyone who can propose may upload. A reader who knows a file's
+object ID can download it as soon as it is uploaded, even if the push
+fails or the proposal is rejected. The private `-review.git` address
+does not serve Git LFS. A Memory with hidden files refuses Git LFS
+transfers until they are shown again or erased.
+
+Git stores a small pointer in the commit. The usual 16 MiB limit applies
+to the pointer. Each separate Git LFS upload may be up to 2 GiB, independent
+of the incoming pack limit. Git LFS files
+stay beside the Memory, including files whose pointers were removed. To
+get history first and then only the files you need, use
+`GIT_LFS_SKIP_SMUDGE=1 git clone <address>` and, in the clone,
+`git lfs pull --include='demo.mp4'`.
+
+Simmis uses the same [large file store](memory.md#large-files) for Git
+and browser uploads. A clone without Git LFS gets the pointers. Install
+Git LFS and run `git lfs pull` to get the files later.
+The server does not fetch these files from other remotes during Git import
+or synchronization, or check their availability on acceptance. Keep a
+copy of the files and use the Git LFS client to transfer them. File
+locking is unavailable.
+
 ## What a Memory takes
 
 A Memory holds any kind of file, code included. These cannot be accepted, and
@@ -162,12 +199,6 @@ four simultaneous uploads, their stored objects and any remote import. A fifth
 upload gets HTTP 503 and can be retried. Large files, indexing, object
 metadata and checks still need memory. A pack limit alone cannot bound those
 costs. [Configured outbound sync](memory.md#git-synchronization) has a separate limit.
-
-[Git LFS](https://git-lfs.com) works at the same address, for files of up to
-2 GiB. Install it before cloning, or files that a Memory [keeps beside its
-history](memory.md#large-files) come as pointers, for which `git lfs pull` gets the
-files later. There are no locks. While a Memory has hidden files, none is given
-out.
 
 Tags are refused, and there is no SSH. A repository with symbolic links, records or files over the limit cannot
 become a Memory as it is.

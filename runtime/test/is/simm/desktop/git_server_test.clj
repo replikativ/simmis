@@ -8,6 +8,7 @@
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.collections :as collections]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.large :as large]
@@ -78,6 +79,64 @@
                                     (when-not (= :book-report op) {:command (c/id)}) args)))
 (defn- entry! [host actor lines]
   (book! host actor :post-entry {:date "2026-12-01" :note "Fair" :lines lines}))
+
+(defn- large-request [handler token path method body headers]
+  (let [{:keys [status body headers]}
+        (handler {:uri path :request-method method :origin "https://simmis.example"
+                  :headers (assoc headers "authorization" (str "Bearer " token))
+                  :body (when body (java.io.ByteArrayInputStream. (.getBytes ^String body "UTF-8")))})]
+    [status (when body (slurp body)) headers]))
+
+(deftest large-files-belong-to-one-shared-repository
+  (c/with-rooms {:peers ["Bob"]}
+    (fn [{owner :owner [bob] :peers :keys [open]}]
+      (let [memory (c/id)
+            path (str (git-server/address {:id memory}) "/info/lfs/objects/")
+            oid "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            object (str path oid)
+            upload (str "{\"operation\":\"upload\",\"objects\":[{\"oid\":\"" oid "\",\"size\":3}]}")
+            attach (fn [host permission]
+                     (c/do! host owner :link-memory {:destination c/room :memory memory
+                                                     :mode "attach" :permission permission}))]
+        (open
+          (fn [host]
+            (c/do! host owner :create-memory {:command memory :title "Videos"})
+            (attach host "read")
+            (let [request (partial large-request (git-server/handler host))
+                  token (token! host bob)
+                  put! #(first (request token object :put % {"content-length" "3"}))]
+              (is (= 401 (first (request "unknown" object :get nil {}))))
+              (is (= 403 (first (request token (str path "batch") :post upload {}))))
+              (is (= 403 (put! "abc")))
+              (attach host "propose")
+              (let [[status result] (request token (str path "batch") :post upload {})]
+                (is (= 200 status))
+                (is (str/includes? result (str "https://simmis.example" object))))
+              (is (= 413 (first (request token object :put "" {"content-length" (str (inc contract/max-large-bytes))}))))
+              (is (= 422 (put! "xyz")))
+              (is (= 404 (first (request token object :get nil {}))))
+              (is (= 200 (put! "abc")))
+              (is (empty? (proposals host owner)) "Uploading bytes alone publishes no branch")
+              (attach host "read"))))
+        (open
+          (fn [host]
+            (let [request (partial large-request (git-server/handler host))
+                  token (token! host bob)
+                  reviewer (token! host owner)
+                  conn ((:file-conn host) memory)
+                  get-file #(first (request token object :get nil {}))]
+              (is (= [200 "abc"] (take 2 (request token object :get nil {}))))
+              (is (= [206 "bc"] (take 2 (request token object :get nil {"range" "bytes=1-"}))))
+              (is (= [200 nil] (take 2 (request token object :head nil {}))))
+              (is (= 404 (first (request reviewer (str (git-server/address {:id c/memory}) "/info/lfs/objects/" oid)
+                                         :get nil {}))) "another Memory has its own store")
+              (is (= 404 (first (request reviewer (str/replace object ".git/" "-review.git/") :put "abc"
+                                         {"content-length" "3"}))) "never upload a private change to the shared store")
+              (save! host owner memory "Note.md" "Private")
+              (is (:receipt (arrange/write! conn owner {:op :arrange-files :kind "hide" :command (c/id)
+                                                        :basis (files/head conn) :files [{:path "Note.md"}]})))
+              (is (= 403 (get-file)))
+              (is (= 403 (first (request token (str path "batch") :post upload {})))))))))))
 
 (deftest two-people-with-git-alone
   (c/with-rooms {:owner-name "Ada" :peers ["Bob"]}

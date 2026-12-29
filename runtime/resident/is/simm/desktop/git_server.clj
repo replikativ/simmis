@@ -195,18 +195,27 @@
   {:status status :headers {"Content-Type" "text/plain; charset=utf-8"}
    :body (ByteArrayInputStream. (.getBytes (str message "\n") "UTF-8"))})
 
-(defn- with-upload [^Semaphore slots root request use!]
+(defn- with-slot [^Semaphore slots f]
   ;; Never wait for capacity while holding a repository or the host fence.
   (if (.tryAcquire slots)
-    (try
+    (try (f) (finally (.release slots)))
+    (plain 503 "Git uploads are busy. Try again shortly.")))
+
+(defn- with-upload [slots root request use!]
+  (with-slot slots
+    (fn []
       (let [tmp (Files/createTempFile ^java.nio.file.Path root ".simmis-push-" ".pack" (make-array FileAttribute 0))]
         (try
           (if (receive-body! (.toFile tmp) (:body request))
             (with-open [body (io/input-stream (.toFile tmp))] (use! body))
             (plain 413 "This push is too large. Push it in several steps."))
-          (finally (Files/deleteIfExists tmp))))
-      (finally (.release slots)))
-    (plain 503 "Git uploads are busy. Try again shortly.")))
+          (finally (Files/deleteIfExists tmp)))))))
+
+(defn- lfs [host memory]
+  ;; Git and the desktop share the Memory's store. Look it up once per batch.
+  (let [conn (delay ((:file-conn host) memory))
+        existing (delay (large/store @conn false))]
+    (fn [_ create?] (if create? (large/store @conn true) @existing))))
 
 (defn handler
   "A Ring handler for the addresses of `address`. `host` is that of
@@ -218,31 +227,35 @@
                            (organization/token-person @organization) str)
             name (second (re-find #"^/git/([^/]+?)(?:\.git)?/" (or uri "")))
             [memory space] (when (and actor name) (memory-at @organization (access/id actor) name))
+            lfs? (str/includes? (or uri "") "/info/lfs/")
             may? (fn [op] (and (some? memory)
                                (access/memory-can? host actor (cond (= :review space) :decide (= :write op) :propose :else :read) memory)))
             serve (fn [request options]
                     ((server/handler (merge {:prefix prefix :realm "Simmis" :max-pack-bytes exchange/max-pack
                                              :principal (constantly actor) :may? (comp may? :op)
-                                             :lfs (fn [_ create?] (large/store ((:file-conn host) memory) create?))
+                                             :lfs (when (and lfs? (= :shared space)) (lfs host memory))
                                              :origin origin :max-file-bytes contract/max-large-bytes
                                              :open (fn [_] (branches/serve branches memory space))}
                                             options))
                      request))]
         (when (may? :read) (organization/serve-git! organization (access/id memory)))
         (cond
+          (and lfs? (may? :read) (hidden/some? ((:file-conn host) memory)))
+          (plain 403 "Git LFS is unavailable while this Memory has hidden files.")
+          (and lfs? (= :shared space) (= :put (:request-method request)) (may? :write))
+          (with-slot slots
+            (fn []
+              (try (large/with-room! ((:file-conn host) memory) (or (some-> (get-in request [:headers "content-length"]) parse-long) 0)
+                     #(serve request nil))
+                   (catch clojure.lang.ExceptionInfo e
+                     (case (:reason (ex-data e))
+                       :space (plain 507 "The disk of the server is nearly full.")
+                       :limit (plain 413 "This file is too large.")
+                       (throw e))))))
           (and (may? :read) (hidden/some? ((:file-conn host) memory))
                (or (str/ends-with? uri "/git-upload-pack")
-                   (and (str/includes? uri "/info/lfs/objects/") (#{:get :head} (:request-method request)))
                    (str/includes? (or (:query-string request) "") "git-upload-pack")))
           (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
-          (and (= :put (:request-method request)) (may? :write))
-          (try (large/with-room! ((:file-conn host) memory) (or (some-> (get-in request [:headers "content-length"]) parse-long) 0)
-                 #(serve request nil))
-               (catch clojure.lang.ExceptionInfo e
-                 (case (:reason (ex-data e))
-                   :space (plain 507 "The disk of the server is nearly full.")
-                   :limit (plain 413 "This file is too large.")
-                   (throw e))))
           (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
           (serve request nil)
           :else
