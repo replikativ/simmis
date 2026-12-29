@@ -115,8 +115,26 @@ preview and uses the private folder revision for cache validation.
 The [controlled reader](../desktop/src/is/simm/desktop/controlled_mail.clj)
 runs with a synthetic authority and reviewer in the [HTTP test](../desktop/test/is/simm/desktop/server_test.clj).
 The test makes an actual organization attachment for the selection and
-observes it as a second signed-in person. The normal desktop starts no live source verifier and offers no share action. A terminal rehearsal grants
-nothing. Live mail and standing readers remain disabled.
+observes it as a second signed-in person. The [browser test](../desktop/test/room-mail.cjs)
+uses two independent sessions. Kim opens the selection in Sales, Ada removes
+it, and Kim loses the open text and list entry. The normal desktop offers
+no share action. A rehearsal or private Google check cannot attach mail.
+
+**Controlled display.** The latest Conversations page shows **Shared mail**
+above native room threads. One row represents one reviewed selection.
+The latest approved message supplies the sender, subject and date. The
+count covers only approved messages. The pilot shows the 30 most recently
+attached selections, ordered by attachment generation. Native pagination
+does not include them. Open a row to read the approved text. The room
+composer is hidden until you return to the list. Local discussion next to
+the source is still planned.
+
+Both list and detail use the same authorized reader. The desktop requests
+them only for a visible room window. The host rechecks both after encoding.
+The browser keeps the response apart from normal workspace data, clears it
+when leaving the view and sets a timer for the earliest freshness or access
+deadline. Detach uses the existing room command. The synthetic authority
+is installed only in tests.
 
 1. The source authority supplies a bounded immutable snapshot for the exact owner
    and private source. Its verified subject and authorization are opaque IDs.
@@ -410,10 +428,9 @@ refresh or expiry. Closing the mailbox clears all its published snapshots,
 cursors and approvals. Reopening the organization restores the opaque room
 reference only. A fresh check of the same IDs cannot revive an old path.
 These checks use simulated consent and synthetic provider responses. The
-ordinary desktop and terminal still expose only rehearsal. Before live use,
-provide a trusted connector that verifies actual provider permissions,
-test cancellation through its production transport and handle purge of any
-durable provider data. The private export file has its own retention policy.
+ordinary desktop and terminal support rehearsal and an optional one-time
+private Google check. Before live sharing, test cancellation through the
+production transport and handle purge of any durable provider data. The private export file has its own retention policy.
 
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)

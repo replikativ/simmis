@@ -274,6 +274,12 @@ file would be exported from, so every part of the tree has a place in the text:
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
+  In that test, the latest Conversations page lists up to 30 authorized
+  mail selections separately from native threads. Check access before
+  showing even a subject or count. Opening a selection shows only approved
+  text, with no composer, attachments or outside actions. The owner can
+  remove the selection from the room. Discard the view when leaving it,
+  on loss of access or when its freshness window ends.
   The paired owner may enable temporary Google checks on one connected
   Gmail Memory. Bind the one-use sign-in to the browser, active Simmis
   session and connection revision. Check the exact read-only grant, account
@@ -305,7 +311,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/gmail-reads-need-a-separate-decision`,
   `server_test/gmail-withdrawal-interrupts-a-stalled-response`,
   `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
-  `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
+  `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`,
+  `session_test/room-mail-is-transient-and-bound-to-the-visible-window`
   **Planned** A room can attach a live conversation
   Memory to read selected messages for an approved audience. Review the exact
   selection, future updates and audience policy independently. Adding a reader to
@@ -629,7 +636,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. The host holds temporary Google access in `google_connection/service`. Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together (E8). **Planned** Show approved sources in rooms (E8–E9). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). **Planned** Live sharing and local discussion (E8–E9). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
