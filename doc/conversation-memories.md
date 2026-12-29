@@ -7,9 +7,12 @@ about consent, retention, agents and delivery. The native view grants no new acc
 
 ## One conversation, two audiences
 
-Ada has personal and work accounts. Both appear under **Mail**, with an account
-filter. Only Ada sees those selections. Her Sales room has a separate, explicitly
-shared selection from the support account. Ada owns that connection and Sales.
+Ada connects personal and work folders under **Settings → Connections**. Each
+appears under **Memory** and opens in its own tab. Only Ada sees these copies.
+This is the private reader available today (R13).
+
+In the proposed room workflow, Sales gets a separate, explicitly shared
+selection from the support account. Ada owns that connection and Sales.
 She approves specific messages for the current Sales roster. The room calls this
 Memory **Sales correspondence**.
 
@@ -40,8 +43,8 @@ can read the attachment. Do not offer automatic forwarding in a mixed room.
 
 ## What changes in the specification
 
-The comparison uses Simmis main at `cb35697a` and the separate
-[private Mail pilot](https://github.com/replikativ/simmis/pull/305) at `f4ebfb42`.
+The [first pilot](https://github.com/replikativ/simmis/pull/305) and
+[multiple accounts](https://github.com/replikativ/simmis/pull/315) provide the private reader.
 The specification owns the rules. Change each Planned rule to a tested promise
 when its behavior lands. Update the related rules, named tests and guides in
 the same change. Keep provider details and the order of work here.
@@ -126,8 +129,7 @@ uncertain grouping as such. If grouping changes, keep the old evidence or show
    inline bytes. Keep downloads off initially. Later require separate approval,
    a fresh check and a bounded transfer for each requested attachment.
 4. Read a native room through [conversation](../runtime/resident/is/simm/desktop/conversation.clj)
-   and mail through its source reader. Start with separate lists and an account
-   filter. Apply the paging rules below before merging them.
+   and mail through its source reader. Start with separate Memory tabs. Apply the paging rules below before merging them.
 5. A row shows provider, reviewed account label, visible participants, excerpt,
    last activity, external message count and local reply count separately. Show
    partial coverage and stale or missing sources. Keep read position local to the
@@ -227,27 +229,24 @@ restoring the same roster never revives an approval. Start a new selection.
 An ordinary local comment remains visible under room history rules, including to later readers. Say so in the
 composer. Use simulated consent with fixtures only.
 
-**Catalog.** The current organization recognizes only `:repo` systems as Memories
-and constructs `[memory :main]` targets. Add an explicit conversation kind with
-a `[memory :conversations]` target. Change the owner query, grant projection and
-[directory](../runtime/resident/is/simm/desktop/directory.clj) together. Keep
-`:source` meaning the original room in today's catalog. Use a different field
-for the connection selection. Allow only an explicit read attachment. Even the
-owner manages the selection without gaining file writes. Reject default, native,
-Git, clone, mounted filesystem, program, book, wiki, proposal and other file-only
-paths before any file connection opens. Check both owned and room access. Preserve
-the existing file default. Introduce no synthetic folder of email bodies.
+**Catalog.** A connected folder is a `:conversations` system with an owner,
+consent epoch and generation. The desktop adds connected offers to the owner's
+Memory list. The service checks the offer and generation on each read. A
+capability such as `:files` or `:conversations` selects the right reader.
+Only the former can enter the file catalog. The owner has no file rights on
+the latter. Keep names, source bytes and provider identifiers out of room
+discovery. An unconnected offer is visible only in personal settings.
 
-**Checked against the implementation.** In a small REPL exercise with synthetic
-grants, `memory/admit` accepted the conversation read and refused both a proposal
-and a file read against the same ID. `memory/recheck!` rejected a replaced
-attachment and an altered epoch. However, `memory/attach` makes the first target
-the default and `default-to` accepts any link. The host separately constructs its
-catalog in `organization/view` and its `:set-default` command checks attachment
-existence. Test both construction paths. Filter conversation targets before
-`discovery/scope` collects Run bounds and before file summaries, search, book
-listing or workspace mounts. Filter Git addresses and the owner's
-management path too. Keep the interface in the key. The organization command log
+For E8, add a separate room read path keyed by `[memory :conversations]`.
+Keep `:source` meaning the original room in today's catalog and keep
+`[memory :main]` as the only target eligible for a file default, filesystem
+mount, Git, book or proposal. Extend the grant projection and
+[directory](../runtime/resident/is/simm/desktop/directory.clj) together.
+Test admission and recheck with a replaced grant and changed epoch. Test a
+mixed room through Run discovery, helper forks and simulation jobs. A source
+withdrawal must hide even previously observed versions.
+
+The organization command log
 retains arguments in `recorded`. Pass only opaque request references there.
 Store provider details, reviewed content and draft bytes separately with their
 own access checks and expiry.
@@ -357,14 +356,56 @@ connector. Mail is the first implementation.
 | [Matrix](https://spec.matrix.org/latest/client-server-api/#threading) | Keep room and event identity, thread root and direct reply separate. Preserve edits and redactions. | A fallback link with `is_falling_back` set to true is no evidence of a direct reply. Redaction removes derived text from all projections. |
 | [Gmail replies](https://developers.google.com/workspace/gmail/api/guides/threads) and [SMTP](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.5.3.2.6) | Bind the sender and audience. Gmail needs the thread ID, matching subject, References and In-Reply-To. [Gmail send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send) uses To, Cc and Bcc and returns a message. Only SMTP records per-recipient RCPT results and the final DATA response. | Lose the acknowledgement after submission. Never offer an automatic retry or label it delivered. |
 
-Matrix's [portal and plumbed room distinction](https://matrix.org/docs/older/types-of-bridging/)
-helps separate a dedicated bridge from a mixed room. The
+## Room display and bridge behavior
+
+Matrix's [older bridging guide](https://matrix.org/docs/older/types-of-bridging/)
+uses *portal* for a room dedicated to one remote room and *plumbed* for an
+existing room connected to remote rooms. That describes which rooms are linked.
+Simmis also needs to say what is visible and what leaves the room.
+
+| Choice | What happens when Sam writes in Telegram | What happens when I post in Founders |
+|---|---|---|
+| Attached, separate | The authorized message appears in the group Memory. | The post stays in Founders. |
+| Attached, interleaved | The same source item appears with a Telegram label in Chat. **Discuss here** opens a local thread. | The post stays in Founders. A separate **Reply in Telegram** would show the bot and group before confirmation. |
+| Dedicated mirror, deferred | One Simmis room represents one group. Incoming messages keep their external identities. | Only a clearly marked external composer may relay to that group. Internal notes, agent work and other Memories never cross. |
+
+A mirror of provider data on disk says nothing about forwarding. Interleaving is
+a read preference on a room attachment. Neither a change of view nor a new
+attachment can turn a mixed room into a bridge. Keep delivery separate from
+`:display`. Never relay one attached source to another.
+
+### Telegram group first, Slack channel second
+
+For a founders' group, connect the bot once under **Connections**. Pair the
+exact group using a single-use challenge confirmed by an authorized group admin
+and the signed-in owner in Simmis. Show participants what the bot can read and
+where it will appear. Bind the bot and numeric chat ID, then approve the selection
+and Founders roster under E8. A topic can narrow the selection. Preserve message
+ID, topic and direct reply independently. Sam's Telegram identity grants no
+Simmis membership. Joining Founders grants no access to other bot chats.
+
+Start with directed messages. [Privacy mode](https://core.telegram.org/bots/features#privacy-mode)
+limits which events the bot receives. Receiving ordinary discussion requires
+deliberate bot configuration and group approval. Mark coverage partial, including
+after outages. Do not promise old history or complete deletion notices. Stop on
+lost access or a changed group identity until reauthorized. Agent access, voice
+transcription and retention need separate approval and provider policy review.
+
+Use one update receiver for the bot. Deduplicate updates across restarts and
+route a group to exactly one ingestion path. The
 [pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.453/src/dvergr/adapters/core.clj#L145)
 relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
-the routed agent. Keep both paths out of mixed rooms. A later dedicated mirror must
-show the external audience before posting, route only authorized messages, reject hidden internal work and suppress
-loops across reconnects with durable provider mappings. Test with Telegram before
-considering a second chat provider.
+the routed agent. Keep both out of attached sources. Before enabling any
+delivery, test that a bot echo, edit or replay changes one item at most and
+starts no Run. Recheck the sender, remote destination and current audience at
+dispatch. A dedicated mirror would need a separate delivery policy beyond E9.
+
+Then exercise the same choices with a Slack channel. Bind workspace and channel,
+check [history](https://docs.slack.dev/reference/methods/conversations.history/)
+and [thread access](https://docs.slack.dev/reference/methods/conversations.replies/)
+separately, and preserve parent `thread_ts` and broadcast placement. Test a
+private channel removal and a missing thread permission. Never fill gaps from
+another person's broader authorization.
 
 ## Build and verify in order
 
@@ -376,9 +417,9 @@ is required.
 | Step | Deliverable | Acceptance gate |
 |---|---|---|
 | 1. Native conversations | Add a room Conversations view grouping the existing room posts by root. Use Chat, thread tabs and their current composer. | Backdate a new reply to an old root with 51 replies. Page across it once. Edits invalidate the cursor. Test deleted and inaccessible roots, Issues and proposals. Opening or refreshing starts no Run. Narrow screens preserve drafts. |
-| 2. Private accounts | After #305, replace its single offer, person field, cache and pane selection with per-account selections. Present one Mail view with filters. Reuse the list and detail interface. | Overlapping IDs from two accounts stay distinct. Disconnect one during response encoding. The other remains usable. No room or tool can discover either. |
+| 2. Private accounts | Connect each offered folder as a private read-only Memory. Use independent tabs and the existing browser subscription. | Overlapping IDs from two accounts stay distinct. Disconnect one during response encoding. The other remains usable. No room or tool can discover either. |
 | 3a. Publication | Prove bounded publication, deletion and recovery with Briefkasten and host fixtures. Begin with Gmail for Workspace. Run IMAP identity tests independently. | Simulate missing blobs, an index crash, UID reset, label loss and expired cursor. Require a complete authorized snapshot or no result across restart. |
-| 3b. Controlled access | Introduce the typed read-only Memory, audience approval and exact path checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
+| 3b. Controlled access | Add separate shared selections, audience approval and exact attachment checks. Use simulated consent until independent confirmation and provider policy review are complete. | Test unauthorized counts, alternate file paths, MCP calls, stale links and roster or ownership changes reversed during a read. Inspect journals and receipts for protected fields. |
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private human draft, review and simulated outbox. Gate any later agent assistance independently. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |

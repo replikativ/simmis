@@ -45,7 +45,7 @@
           (.catch (fn [_] {:error :unavailable}))))
     (post! token path data abort)))
 
-(defn- reuse-files [previous result]
+(defn- reuse-browsers [previous result]
   ;; Only within this subscription. The server checks the actor and attachment
   ;; generation before each unchanged response. A denial drops the old data.
   (if-not (:browsers result) result
@@ -87,22 +87,19 @@
                 (request! token "/observe" (merge interest subscription)
                           (fn [{:keys [error cursor] :as result}]
                           ;; Roster reconciliation can subscribe again during apply!.
-                            (let [result (reuse-files (:browsers previous) result)
-                                  result (if (and (get-in result [:mail :data :unchanged?])
-                                                  (= (get-in result [:mail :request]) (get-in previous [:mail :request])))
-                                           (assoc result :mail (:mail previous))
-                                           result)
+                            (let [result (reuse-browsers (:browsers previous) result)
                                   status (apply! result)
                                   heads (into {} (for [[pane entry] (:browsers result)
-                                                       :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
+                                                       :let [head (if (get-in entry [:request :conversations?])
+                                                                    (get-in entry [:data :revision])
+                                                                    (or (get-in entry [:data :state]) (get-in entry [:data :head])))]
                                                        :when head] [pane head]))]
                               (when (= epoch @generation)
                                 (cond
                                   (= :resync status) (observe! token interest {} apply! nil)
                                   (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply! nil) 2000))
-                                  :else (observe! token interest {:cursor cursor :after (:position result) :heads heads
-                                                                 :mail-head (get-in result [:mail :data :revision])}
-                                                  apply! (select-keys result [:browsers :mail])))))))))]
+                                  :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
+                                                  apply! (select-keys result [:browsers])))))))))]
       {:stop! clear!
        :meeting! (fn [token data reply!]
                    ;; Page teardown aborts ordinary requests. A final leave

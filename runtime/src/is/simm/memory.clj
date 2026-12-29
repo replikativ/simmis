@@ -34,6 +34,14 @@
              :when path]
          path)))
 
+(defn file-target? [[_ interface]]
+  (= :main interface))
+
+(defn file-paths
+  "Only file targets can enter a filesystem or an agent's file catalog."
+  [catalog scope room]
+  (filterv (comp file-target? :target) (paths catalog scope {:room room})))
+
 (defn admit
   "Resolve once. Keep the returned basis with the proposal or command receipt."
   [catalog scope room target action]

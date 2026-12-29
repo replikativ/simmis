@@ -275,9 +275,11 @@ to recover the same message. Choosing the file again creates a new post.
 
 ## Mail
 
-Open **Settings → Private mail** to connect [private mailbox copies](mail.md)
-offered by your operator. **Mail** appears in the sidebar after you connect one.
-Choose an account and folder there to search and read its conversations. **Inbox** continues to show work in Simmis.
+In **Settings → Connections**, choose **Connect mail** for a
+[private mailbox copy](mail.md) offered by your operator. Each folder appears
+under **Memory** in the sidebar. Open two side by side with Shift-click.
+Search and read each folder independently. **Inbox** tracks work in Simmis.
+These copies stay private and cannot be attached to rooms.
 
 ## Calendar
 

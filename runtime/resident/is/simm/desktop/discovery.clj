@@ -48,7 +48,7 @@
            :denied)
     {:organization (:organization owner-scope) :actor id
      :grants (into {} (for [[[r target :as k] grant] (:grants owner-scope)
-                            :when (= r room)
+                            :when (and (= r room) (memory/file-target? target))
                             :let [held (map #(get-in % [:grants k]) (vals principals))
                                   allowed (if (every? some? held)
                                             (apply set/intersection rights (map :rights held))
@@ -101,7 +101,7 @@
    summarize function receives a Memory id and returns its summary, or nil
    when the Memory has no file store."
   [directory scope room summarize]
-  (let [paths (memory/paths directory scope {:room room})]
+  (let [paths (memory/file-paths directory scope room)]
     {:room room
      :title (get-in directory [:rooms room :title])
      :bounds (into {} (map (fn [{:keys [target] :as path}]

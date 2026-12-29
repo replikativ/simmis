@@ -269,8 +269,6 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
-        folder (when (and mailbox (map? (:mail data)))
-                 (mail/observe host actor (:mail data) (:mail-head data)))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
                                  {:keys [id generation native?]} memories
@@ -288,9 +286,11 @@
                                          (:path request) (assoc :focused true)
                                          (get (:heads data) pane) (assoc :if-head (get (:heads data) pane)))]
                                [pane {:request request
-                                      :data (if (:git? request)
-                                              (ops/invoke! host actor :git-status (dissoc request :git?))
-                                              (ops/invoke! host actor :files cmd))}])))
+                                      :data (cond
+                                              (:conversations? request)
+                                              (mail/observe host actor request (get (:heads data) pane))
+                                              (:git? request) (ops/invoke! host actor :git-status (dissoc request :git?))
+                                              :else (ops/invoke! host actor :files cmd))}])))
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane {:request request :data (ops/invoke! host actor :workspace request)}]))
@@ -302,7 +302,7 @@
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
-      folder (assoc :mail {:request (:mail data) :data folder})
+      mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
       (assoc :accounting {:request (:accounting data) :data (ops/invoke! host actor :book-report (:accounting data))})
       (map? (:briefing data))
@@ -345,8 +345,8 @@
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
         version #(vector (ops/directory-version host)
-                         (when (and (= uri "/observe") (:mail data) (:mail host))
-                           (mail/snapshot-revision (:mail host) signed-in (:mail data)))
+                         (when (and (= uri "/observe") (:mail host))
+                           (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))
                          (some->> signed-in parse-uuid (organization/access-revision @organization)))
         cut (volatile! nil)
         run (fn [actor mcp]

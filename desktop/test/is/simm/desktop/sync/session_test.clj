@@ -630,24 +630,36 @@
     (is (nil? (target "m" {} {} {:id "b"})))))
 
 (deftest mail-is-only-requested-while-visible-and-connected
-  (let [layout (layout/step (layout/initial) [:open :mail])
-        request {:selection "one" :connection "rev" :query "hello" :thread "pair" :revision "file"}
-        state {:layout layout :status :online
-               :enquiries {:settings {:personal {:mail [{:selection "one" :connected? true :revision "rev"}
-                                                     {:selection "two" :connected? true :revision "work"}]}}
-                           :editors {:mail request}
-                           :mail {:request request :data {:rows ["private"]}}}}
+  (let [a {:id "one" :generation 1 :private? true :capabilities [:conversations]}
+        b (assoc a :id "two")
+        tab (layout/attachment "owned" a)
+        other (layout/attachment "owned" b)
+        state {:layout (reduce layout/step (layout/initial) [[:open tab] [:alongside other]])
+               :status :online
+               :enquiries {:owned [a b] :names {tab "Personal" other "Work"}
+                           :editors {tab {:query "hello" :thread "pair" :revision "file"}}
+                           :trees {tab {:open? true}}}}
+        request {:conversations? true :memory "one" :generation 1 :query "hello" :thread "pair" :revision "file"}
+        route (layout/route tab)
+        state (assoc-in state [:enquiries :browsers route] {:request request :data {:rows ["private"]}})
+        interests (session/interests state)
         rail (session/render-sidebar nil state)
         result #(-> (session/render-items [] %) first :data :result)]
-    (is (some #{:mail} (get-in rail [:enquiries :perspectives])))
-    (is (nil? (get-in rail [:enquiries :mail])))
-    (is (= request (:mail (session/interests state))))
+    (is (not-any? #{:mail} (get-in rail [:enquiries :perspectives])))
+    (is (empty? (get-in rail [:enquiries :browsers])))
+    (is (empty? (:rail interests)))
+    (is (empty? (:documents interests)))
+    (is (empty? (:without (session/book-scope (:enquiries state)))))
+    (is (= {route request (layout/route other) {:conversations? true :memory "two" :generation 1}}
+           (:browsers interests)))
     (is (= {:rows ["private"]} (result state)))
-    (doseq [switched [(assoc-in state [:enquiries :editors :mail :selection] "two")
-                      (assoc-in state [:enquiries :settings :personal :mail 0 :connected?] false)]]
-      (is (= {:selection "two" :connection "work"} (:mail (session/interests switched))))
-      (is (nil? (result switched))))
-    (is (nil? (result (assoc-in state [:enquiries :settings :personal :mail 0 :revision] "new"))))
-    (is (nil? (:mail (session/interests (assoc state :layout (layout/initial))))))
-    (is (nil? (:mail (session/interests (assoc-in state [:enquiries :settings] {})))))
-    (is (not-any? #{:mail} (layout/tabs (layout/reconcile layout [] [] {}))))))
+    (is (nil? (result (assoc-in state [:enquiries :editors tab :query] "new"))))
+    (is (empty? (:browsers (session/interests (assoc state :layout (layout/initial))))))
+    (let [next-state (session/change-layout state layout/reconcile [] [(assoc a :generation 2) b] {})]
+      (is (not-any? #{tab} (layout/tabs (:layout next-state))))
+      (is (some #{other} (layout/tabs (:layout next-state))))
+      (is (nil? (get-in next-state [:enquiries :editors tab]))))
+    (doseq [resource [{:settings true} {:path "mail.md"}]]
+      (let [file-tab (layout/address tab resource)
+            attempt (layout/step (layout/initial) [:open file-tab])]
+        (is (not-any? #{file-tab} (layout/tabs (layout/reconcile attempt [] [a]))))))))

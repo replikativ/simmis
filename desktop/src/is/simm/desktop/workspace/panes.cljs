@@ -17,12 +17,12 @@
       (:settings :organization :system) (settings/view state dispatch! perspective)
       :proposals (reviews/perspective state dispatch!)
       :issues (issues/view state dispatch!)
-      :mail (mail/view state dispatch!)
       :search (finder/view state dispatch!)
       :accounting (accounting/view state dispatch!)
       :history (history/view state dispatch!)
       (let [k (layout/kind perspective)]
         (cond
+          (:conversation-memory state) (mail/view (assoc state :pane perspective) dispatch!)
           (= :proposal k) (reviews/page (assoc state :pane perspective) dispatch!)
           (layout/memory-settings? perspective) (settings/memory state dispatch! perspective)
           (or (#{:room :feed :inbox} k) (:workspace state))

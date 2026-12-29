@@ -22,10 +22,10 @@
   (let [{:keys [native title parent personal?]} (get-in catalog [:rooms id])]
     {:id id :personal? (boolean personal?) :parent parent :title title :native native
      :memories
-     (->> (memory/paths catalog scope {:room id})
+     (->> (memory/file-paths catalog scope id)
           (map (fn [{[memory] :target :keys [generation default? rights]}]
                  (let [{:keys [title manage? source]} (get-in catalog [:memories memory])]
-                   {:id memory :native? (= memory native) :manage? (boolean manage?) :rename? (and manage? (not personal?))
+                   {:id memory :capabilities [:files] :native? (= memory native) :manage? (boolean manage?) :rename? (and manage? (not personal?))
                     :title title :files-only? (nil? source) :generation generation :default? default?
                     :permission (permission rights) :read-only? (not (contains? rights :propose))})))
           (sort-by (juxt :read-only? :title :id)) vec)}))
@@ -41,7 +41,7 @@
    :owned (->> (:memories catalog)
                (keep (fn [[id {:keys [owner source title parent]}]]
                        (when (and owner (nil? source))
-                         {:id id :title title :parent parent :generation owned-generation :manage? true :rename? true})))
+                         {:id id :capabilities [:files] :title title :parent parent :generation owned-generation :manage? true :rename? true})))
                (sort-by (juxt :title :id)) vec)
    :version (:version catalog)})
 
