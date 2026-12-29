@@ -29,13 +29,13 @@
   (update s :notices (fnil conj []) (merge {:id (str (random-uuid)) :chat chat :text text} more)))
 
 (defn unlinked
-  "Nothing that is still on its way for a sender arrives, and what they said by the bot is withdrawn."
-  [{:keys [links posts] :as s} sender]
-  (let [person (get-in links [sender :person])]
-    (cond-> (-> s (update :links dissoc sender)
-                (update :inbox (partial filterv #(not= sender (:sender %)))))
-      person (update :withdraw (fnil into [])
-                     (for [{:keys [post by]} posts :when (= sender by)] {:post post :person person})))))
+  "Nothing that is still on its way for a sender arrives, and what they said by the bot is withdrawn,
+   also what they said before they unlinked their account themselves."
+  [{:keys [posts] :as s} sender]
+  (-> s (update :links dissoc sender)
+      (update :inbox (partial filterv #(not= sender (:sender %))))
+      (update :withdraw (fnil into []) (for [{:keys [post by person]} posts :when (= sender by)] {:post post :person person}))
+      (update :posts (partial filterv #(not= sender (:by %))))))
 
 (defn moved
   "The numbers of the messages begin at one again."
@@ -79,7 +79,7 @@
     (cond
       (not edit?) (when-not (or waiting (some #(= message_id (:remote %)) posts)) (update s :inbox (fnil conj []) entry))
       waiting (assoc-in s [:inbox waiting :text] text)
-      :else (when-let [{:keys [post]} (some #(when (and (= message_id (:remote %)) (= (:id from) (:by %))) %) posts)]
+      :else (when-let [{:keys [post]} (some #(when (and (= message_id (:remote %)) (= (:id from) (:by %)) (= (:person link) (:person %))) %) posts)]
               (update s :inbox (fnil conj []) (assoc entry :edit post))))))
 
 ;; What people of the room do in Simmis.
@@ -167,7 +167,10 @@
             (cond
               ;; The numbers of a group that has moved meanwhile mean nothing any more.
               sent (cond-> s keep (remember (cond-> keep (= group (:chat s)) (assoc :remote sent))))
-              wait (-> (assoc s :wait-until (+ ((:now external)) wait)) (update :again (fnil conj []) row))
+              ;; It was not sent, so it is said again as it is then.
+              wait (cond-> (assoc s :wait-until (+ ((:now external)) wait))
+                     keep (update :passed disj id)
+                     (not keep) (update :notices (fnil conj []) row))
               keep (update s :uncertain (fnil conj []) {:post (:post keep)})
               :else s)))))))
 
@@ -191,9 +194,9 @@
              (let [said (str/trim (str/replace text (mention s) (java.util.regex.Matcher/quoteReplacement (:handle agent))))]
                (if named said (cond->> said (not (str/includes? said (:handle agent))) (str (:handle agent) " ")))))}))
 
-(defn- done [s {:keys [id sender message thread]} post]
+(defn- done [s {:keys [id sender message thread link]} post]
   (cond-> ((without-id :inbox id) s)
-    post (remember {:post post :remote message :by sender :thread thread})))
+    post (remember {:post post :remote message :by sender :person (:person link) :thread thread})))
 
 (defn- say!
   "One message from the group, as its author says it in the room."
@@ -247,19 +250,25 @@
         (change-state! host #(-> (assoc % :position next-position) (dissoc :passed)))))))
 
 (defn- correct!
-  "Messages that were corrected or deleted in the room since they were sent."
+  "Bring what was sent up to what the room says now, after messages were corrected or deleted there.
+   Doing this twice does no harm, so what fails is tried again. What Telegram refuses, because
+   it is too old or gone, stays as it is."
   [{:keys [external] :as host} change]
   (let [{:keys [audience posts chat token]} @(:state external)
         sent (filter #(and (:text %) (:remote %)) posts)
-        now (ops/words host (str (:owner audience)) (str (:room audience)) (map :post sent))]
-    (doseq [{:keys [post remote text author]} sent
-            :let [words (get now post)]
-            :when (or (nil? words) (not= text (hasch/uuid words)))]
-      (if words
-        (api! token "editMessageText" {:chat_id chat :message_id remote :text (plain (str author ": " words)) :link_preview_options {:is_disabled true}})
-        (api! token "deleteMessage" {:chat_id chat :message_id remote}))
-      (change-state! host (fn [s] (update s :posts (partial into [] (keep #(cond (not= post (:post %)) % words (assoc % :text (hasch/uuid words)))))))))
-    (change-state! host assoc :change change)))
+        now (ops/words host (str (:owner audience)) (str (:room audience)) (map :post sent))
+        correct-one! (fn [{:keys [post remote author]} words]
+                       (let [{:keys [result refused? wait]}
+                             (if words
+                               (api! token "editMessageText" {:chat_id chat :message_id remote :text (plain (str author ": " words)) :link_preview_options {:is_disabled true}})
+                               (api! token "deleteMessage" {:chat_id chat :message_id remote}))]
+                         (if (or result refused?)
+                           (change-state! host (fn [s] (update s :posts (partial into [] (keep #(cond (not= post (:post %)) % words (assoc % :text (hasch/uuid words))))))))
+                           (do (change-state! host assoc :wait-until (+ ((:now external)) (or wait 10000))) nil))))
+        stale (for [{:keys [post text] :as row} sent :let [words (get now post)]
+                    :when (or (nil? words) (not= text (hasch/uuid words)))] [row words])]
+    (when (every? (fn [[row words]] (correct-one! row words)) stale)
+      (change-state! host assoc :change change))))
 
 (defn- follow!
   "A request from the group: show that it is worked on, and say if nothing comes of it."
@@ -278,7 +287,9 @@
   [{:keys [audience chat voice? handle] :as s} host]
   (let [room (:room audience)
         {:keys [position change]} (ops/said host (str (:owner audience)) (str room) nil)]
-    (-> (assoc s :position position :change change)
+    ;; What was sent before a pause can have been corrected or deleted since.
+    (-> (assoc s :position position)
+        (update :change #(if (seq (:posts s)) % change))
         (update :out #(or % #{}))
         (tell chat (str "This group is now connected to the room “" (org/title @(:organization host) room) "” in Simmis. What is written here also appears there and is kept, and what is said in the room appears here."
                         (when voice? " Voice messages are written down.")
@@ -298,14 +309,17 @@
                       ;; Nobody wrote down what became of it, so it is not sent again.
                       sending (dissoc :sending)
                       (:post sending) (update :uncertain (fnil conj []) (select-keys sending [:post]))))))))
-  (let [{:keys [inbox notices again asked withdraw change audience]} @(:state external)
+  (let [{:keys [inbox notices asked withdraw change audience]} @(:state external)
         may-send? #(and (locking fence (going? host)) (>= ((:now external)) (or (:wait-until @(:state external)) 0)))]
     (doseq [{:keys [post person]} withdraw]
-      (ops/invoke! host (str person) :change-message {:room (str (:room audience)) :command (str (hasch/uuid [::withdraw post])) :message post :delete true}))
+      ;; Who has left the room asks for it, too. Then it is deleted for them by its owner.
+      (some #(not (:error (ops/invoke! host (str %) :change-message {:room (str (:room audience)) :command (str (hasch/uuid [::withdraw post %]))
+                                                                     :message post :delete true})))
+            [person (:owner audience)]))
     (when (seq withdraw) (change-state! host #(update % :withdraw (partial into [] (remove (set withdraw))))))
     (run! (partial say! host) inbox)
     (when (may-send?)
-      (doseq [[k rows] [[:again again] [:notices notices]] row rows :when (may-send?)] (send! host row (without-id k (:id row))))
+      (doseq [row notices :when (may-send?)] (send! host row (without-id :notices (:id row))))
       (run! (partial follow! host) asked)
       (loop [left 20]
         (when (and (pos? left) (may-send?) (pass-on! host)) (recur (dec left))))

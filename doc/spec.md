@@ -452,7 +452,7 @@ file would be exported from, so every part of the tree has a place in the text:
   main chat, with their rights and like every post there read by assistants. That is their
   consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
-  pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this. After /forget the bot also deletes what it said for them.
+  pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
 
 ## Decisions

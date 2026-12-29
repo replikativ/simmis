@@ -193,7 +193,7 @@
 
 (defn- about
   "A small label in the heading. Everything about the group is behind it."
-  [{:keys [external] :as state} pending error dispatch!]
+  [{:keys [external workspace pane] :as state} pending error dispatch!]
   (let [{:keys [title online? uncertain owner? pages]} external
         show! (show-history! state dispatch!)]
     (el/element :details {:class "telegram-help" :key "telegram"}
@@ -207,6 +207,11 @@
           (el/div {}
             (el/p {:role "alert"} (str (count uncertain) (if (= 1 (count uncertain)) " message" " messages")
                                        " may not have reached the group. Nothing is sent twice, so look in Telegram."))
+            (mapv (fn [id]
+                    (let [text (some #(when (= id (:id %)) (:text %)) (:chat workspace))]
+                      (el/button {:key id :class "parent-preview" :on-click #(dispatch! [:window pane {:anchor id}])}
+                        (if text (apply str (take 96 text)) "Show the message"))))
+                  uncertain)
             (when owner?
               (el/button {:class "thread-action" :disabled pending
                           :on-click #(request! state dispatch! {:action :checked :seen (vec uncertain)})} "I checked Telegram"))))

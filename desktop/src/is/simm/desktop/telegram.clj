@@ -107,9 +107,12 @@
       (= command (str "/join" handle)) (when (contains? out sender) (update s :out disj sender))
       (or (contains? out sender) (nil? text) (and command (str/starts-with? command "/"))) nil
       ;; Forwarded words are somebody else's, who linked nothing.
-      (and (bridge/linked? s sender) (not (:forward_origin msg))) (bridge/received s msg text edit?)
-      :else (some-> (or (shown s id msg text now edit?) (when edit? (edited-page external s id msg text)))
-                    (cond-> (not edit?) (bridge/unknown-asker msg))
+      (and (not edit?) (bridge/linked? s sender) (not (:forward_origin msg))) (bridge/received s msg text false)
+      ;; A message stays where it was when its author has linked an account since.
+      edit? (or (shown s id msg text now true) (edited-page external s id msg text)
+                (when (bridge/linked? s sender) (bridge/received s msg text true)))
+      :else (some-> (shown s id msg text now false)
+                    (bridge/unknown-asker msg)
                     (->> (source/retain external))))))
 
 (defn- voice-text [host token message]

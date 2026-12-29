@@ -2263,7 +2263,8 @@
                 "getChatMember" {:status "member"}
                 "getChatAdministrators" [{:status "administrator" :user {:id 47}}]
                 "sendChatAction" true
-                ("editMessageText" "deleteMessage") (do (swap! changed conj [method (:message_id params) (:text params)]) true)
+                ("editMessageText" "deleteMessage") (do (when (= :correcting @trouble) (reset! trouble nil) (throw (ex-info "Trouble" {:error_code 429 :retry_after 1})))
+                                                          (swap! changed conj [method (:message_id params) (:text params)]) true)
                 "sendMessage" (if-let [failure (first (reset-vals! trouble nil))]
                                 (do (when (= :lost failure) (swap! sent conj params))
                                     (throw (ex-info "Trouble" (if (map? failure) failure {}))))
@@ -2331,6 +2332,7 @@
                     (write! kim "Only in the thread" {:reply first-post})
                     (is (:receipt (command ada {:op :change-message :room room :message first-post :text "Hello all"})))
                     (wait #(= [["editMessageText" 1002 "Ada: Hello all"]] @changed))
+                    (reset! trouble :correcting)
                     (is (:receipt (command kim {:op :change-message :room room :message second-post :delete true})))
                     (wait #(= ["deleteMessage" 1003 nil] (last @changed)))))
                 (testing "everybody in the group is seen in the room at once, and no assistant is given it"
@@ -2346,6 +2348,15 @@
                   (wait #(= 5 (count (shown))))
                   (wait #(= 4 (count @sent)))
                   (is (str/includes? (last (texts)) "Link my Telegram")))
+                (testing "a message is corrected where it was, also when its author has linked an account since"
+                  (let [before (message "Ada" "Written before linking")]
+                    (say! before)
+                    (wait #(= "Written before linking" (last (shown))))
+                    (link! ada "Ada")
+                    (say! {:update_id (swap! ids inc) :edited_message (assoc (:message before) :text "Corrected")})
+                    (wait #(= "Corrected" (last (shown))))
+                    (is (:changed (act ada {:action :unlink})))
+                    (is (empty? (:links (state))))))
                 (testing "a link is shown to its person only and works once"
                   (let [code (link! ada "Ada")]
                     (is (nil? (:link (look kim))))
@@ -2364,7 +2375,7 @@
                     (wait #(boolean (some (fn [row] (= "Just talking, really" (:text row))) (chat ada))))
                     (is (= 1 (count (filter #(str/starts-with? (:text %) "Just talking") (chat ada)))))
                     (is (= n (count @sent)) (str id))
-                    (is (= 5 (count (shown))))))
+                    (is (= 6 (count (shown))))))
                 (testing "a question from the group is answered in both places"
                   (let [question (message "Ada" "@foundersbot, what is due?" {:message_thread_id 7 :is_topic_message true})]
                     (say! question)
@@ -2393,9 +2404,13 @@
                   (reset! trouble :lost)
                   (let [post-id (write! ada "Did it arrive?")]
                     (wait #(= [post-id] (:uncertain (look ada))))
-                    (reset! trouble {:error_code 429 :retry_after 1})
-                    (write! ada "A little later")
-                    (went "Ada: A little later")
+                    (reset! trouble {:error_code 429 :retry_after 3})
+                    (let [later (write! ada "Too early") never (write! ada "Never mind")]
+                      (wait #(nil? @trouble))
+                      (is (:receipt (command ada {:op :change-message :room room :message later :text "A little later"})))
+                      (is (:receipt (command ada {:op :change-message :room room :message never :delete true})))
+                      (went "Ada: A little later")
+                      (is (not-any? #{"Ada: Too early" "Ada: Never mind"} (texts))))
                     (is (= [1 1] (map (frequencies (texts)) ["Ada: Did it arrive?" "Ada: A little later"])))
                     (is (= :denied (:error (act kim {:action :checked :seen [post-id]}))))
                     (is (:changed (act ada {:action :checked :seen ["not seen"]})))
@@ -2413,6 +2428,7 @@
                     (is (zero? exit) err)
                     (went "Ada: From the browser")))
                 (testing "who sends /forget is gone from the room and left out, and can come back"
+                  (is (:changed (act ada {:action :unlink})) "also what they said before they unlinked themselves")
                   (say! (message "Ada" "/forget@FoundersBot") (message "Lee" "/forget@FoundersBot")
                         (message "Lee" "Not shown") (message "Ada" "Not shown") (message "Lee" "/join@FoundersBot") (message "Lee" "Back again"))
                   (wait #(= ["Back again"] (shown)))
@@ -2427,13 +2443,18 @@
                 (testing "nothing that is said while it is disconnected goes out later"
                   (is (:changed (act ada {:action :disconnect})))
                   (write! ada "Between us")
+                  (is (:receipt (command ada {:op :change-message :room room :delete true
+                                              :message (:id (some #(when (= "A little later" (:text %)) %) (chat ada)))})))
                   (wait #(false? (boolean (get-in (post "/observe" ada {}) [:settings :connections room :stopping?]))))
                   (let [n (count @sent)]
                     (is (:changed (act ada {:action :resume :token token})))
                     (wait #(< n (count @sent)))
                     (write! ada "Again for all")
                     (went "Ada: Again for all")
-                    (is (not-any? #{"Ada: Between us"} (texts))))))))
+                    (is (not-any? #{"Ada: Between us"} (texts)))
+                    (testing "but what was deleted meanwhile is deleted there, too"
+                      (wait #(= "deleteMessage" (first (last @changed))))
+                      (is (= (+ 1001 (.indexOf ^java.util.List (texts) "Ada: A little later")) (second (last @changed))))))))))
           {:credit 1000000 :allowance 100000
            :telegram-audio (fn [_ _] (byte-array 15))
            :transcribe-file (fn [_] {:chunks [{:text "A voice note"}]})
