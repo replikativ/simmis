@@ -1,6 +1,5 @@
-;; One review across many bounded Runs. The trusted host supplies events
-;; from authorized assignments and Run records. This program has no effects
-;; beyond committing the current decision. An answer cannot publish a file.
+;; Trusted host events for human review or a single evaluated assignment.
+;; The program cannot start an agent, write files or accept a proposal.
 (require '[org.replikativ.spindel.core :as sp] '[room :as room])
 
 (defn decide [state {:keys [id op basis run request verdict]}]
@@ -27,9 +26,31 @@
 
     :else [state :out-of-order]))
 
+;; A measured result is separate from a reviewer's acknowledgement and verdict.
+;; One approved assignment per workflow. The host can dispatch only after
+;; committing the claim. Further inputs only inspect the Run and its output.
 (sp/task
   (loop [cursor inbox state initial]
     (when-let [[event tail] (sp/await cursor)]
-      (let [[next-state result] (decide state event)]
-        (room/commit (:id event) next-state result)
+      (let [{:keys [id op basis]} event
+            phase (:phase state)
+            [next-state result]
+            (cond
+              (not (:evaluation state)) (decide state event)
+
+              (and (= :ready phase) (= :claim op))
+              [(assoc state :phase :claimed :command (str id) :basis basis) :claimed]
+
+              (and (#{:claimed :running} phase) (= :advance op))
+              (let [seen (room/perform :observe-run (select-keys state [:command :basis :run]))]
+                [(merge state seen) (:phase seen)])
+
+              (and (= :checking phase) (= :advance op))
+              (let [score (room/perform :check-draft (select-keys state [:command :basis :run :output]))
+                    verdict (or (:error score)
+                                (if (= (:passed score) (:cases state)) :matched :mismatch))]
+                [(assoc state :phase verdict :score score) verdict])
+
+              :else [state :closed])]
+        (room/commit id next-state result)
         (recur tail next-state)))))
