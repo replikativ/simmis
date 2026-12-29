@@ -97,4 +97,31 @@ for (const [tick, extra] of [
     assert.equal(v.sample().before, resumed);
   }
 }
-console.log('S3 scene playback, timing, copy boundaries and camera samples passed');
+// Weather always starts from the captured dry state, even after many frames.
+{
+  const context = {AbortController};
+  vm.runInNewContext(code, context, {filename: 'scene-kit.js'});
+  const THREE = require('three');
+  const mat = new THREE.MeshStandardMaterial({color: '#7799aa', roughness: 0.8});
+  const dry = mat.color.clone(), original = {};
+  const stage = {scene: {fog: original}, sun: {intensity: 4}, skyLight: {intensity: 1}};
+  const apply = context.kit.weather(stage, {surfaces: [mat]});
+  const rain = {cloud: 0.7, wetness: 1, visibility: 80};
+  apply(rain);
+  const wet = mat.color.clone();
+  assert.ok(wet.r < dry.r && mat.roughness < 0.8);
+  assert.ok(stage.sun.intensity < 4 && stage.skyLight.intensity > 1);
+  assert.ok(Math.abs(Math.exp(-((stage.scene.fog.density * 80) ** 2)) - 0.05) < 1e-9);
+  apply(rain);
+  assert.ok(mat.color.equals(wet));
+  assert.throws(() => apply({cloud: 2}), /Cloud/);
+  assert.throws(() => apply({visibility: 0}), /Visibility/);
+  assert.throws(() => context.kit.weather(stage, {surfaces: [{}]}), /roughness/);
+  apply();
+  assert.ok(mat.color.equals(dry));
+  assert.equal(mat.roughness, 0.8);
+  assert.equal(stage.sun.intensity, 4);
+  assert.equal(stage.skyLight.intensity, 1);
+  assert.equal(stage.scene.fog, original);
+}
+console.log('S3 scene playback, timing, copy boundaries, camera samples and weather passed');

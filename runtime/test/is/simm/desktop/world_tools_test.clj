@@ -6,6 +6,7 @@
             [dvergr.media.vision :as vision]
             [dvergr.model.registry :as registry]
             [dvergr.tools :as tools]
+            [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
@@ -74,6 +75,35 @@
                 (if (= :success type) (edn/read-string {:default (fn [_ v] v)} content) error)))
             jobs)
          (finally (reset! world-tools/camera previous)))))
+
+(deftest a-scene-declares-bounded-local-media
+  (let [asked (atom [])
+        read! (fn [path] (swap! asked conj path) (.getBytes "ab"))
+        load! #(assets/bundle "a/park" % read!)]
+    (is (nil? (load! "export default function(){}")))
+    (doseq [bad ["../photo.png" "/photo.png" "sub//a.glb" "note.md" "https://host/x.jpg" "dir\\file.wav"]]
+      (is (:problem (load! (str "// @asset " bad)))))
+    (is (empty? @asked))
+    (is (= {:items [["bus/a.glb" "model/gltf-binary" "YWI="]]}
+           (load! "// @asset bus/a.glb\n// @asset bus/a.glb")))
+    (is (= ["a/park.assets/bus/a.glb"] @asked))
+    (is (:problem (load! (str/join "\n" (map #(str "// @asset " % ".ogg") (range 33))))))
+    (with-redefs [assets/max-size 1]
+      (is (:problem (load! "// @asset a.glb"))))
+    (with-redefs [assets/max-total 3]
+      (let [r (load! "// @asset a.glb\n// @asset b.glb")]
+        (is (:problem r))
+        (is (nil? (:items r)))))))
+
+(deftest a-camera-reads-the-runs-own-media
+  (let [path "/memories/m/pond.scene.js"
+        ctx {:filesystem (virtual/make {path "// @asset s.ogg" "/memories/m/pond.assets/s.ogg" "test"
+                                        "/memories/m/pond.model.clj" (example "clojure")})
+             :cwd "/memories/m"}
+        seen (atom nil)]
+    (with-redefs [world-tools/camera (atom (fn [job] (reset! seen (:assets job)) {:png (png true)}))]
+      (#'world-tools/attempt! {:path "pond.scene.js" :seconds 1} ctx)
+      (is (= [["s.ogg" "audio/ogg" "dGVzdA=="]] (:items @seen))))))
 
 (deftest an-agent-tries-its-draft
   (with-tool (fn [_] {:png (png true) :problems ["A warning"]})
@@ -148,7 +178,8 @@
                    (merge {:service service :name "mira" :actor "m1" :run run}
                           (if (= pin playtest)
                             {:key (into key [:playtest (:proposal pin) (:version pin) (:tip pin)])
-                             :text (str/replace code "{:n 1}" "{:n 8}") :code "version two"}
+                             :text (str/replace code "{:n 1}" "{:n 8}") :code "version two"
+                             :load-assets (fn [] {:items [["p.png" "image/png" "YQ=="]]})}
                             {:key key :text @published})))))
         ctx {:filesystem (virtual/make {"/memories/m/lab.model.clj" code "/memories/m/lab.scene.js" "draft scene"})
              :cwd "/memories/m" :actor :ada :tools (tools/normalize-tools world-tools/tool-keys)}
@@ -180,11 +211,12 @@
               (is (= [{} [] false] ((juxt :seen :viewers :live) frame)))))))
       (testing "a playtest uses its own rules, camera and copies, even with a different workspace"
         (let [seen (atom nil)]
-          (with-redefs [world-tools/camera (atom (fn [job] (reset! seen (:code job)) {:png (png true)}))]
+          (with-redefs [world-tools/camera (atom (fn [job] (reset! seen job) {:png (png true)}))]
             (let [result (observe (assoc pin :picture true))]
               (is (= pin (:playtest result)))
               (is (= [8] (get-in result [:view "flags"])))
-              (is (= "version two" @seen)))
+              (is (= "version two" (:code @seen)))
+              (is (= [["p.png" "image/png" "YQ=="]] (get-in @seen [:assets :items]))))
             (is (re-find #"no copy" (observe (assoc pin :copy 1))))
             (is (re-find #"cannot inspect" (observe (assoc pin :version 3))))
             (is (re-find #"requires observe" (observe (dissoc pin :tip))))

@@ -628,6 +628,10 @@ is called a simulation in Simmis becomes a use of these.
   Each version of an open proposal has its own playtest. Players and agents must
   still be able to read the proposal and the Memory in the room. Both files come
   from the same recorded commit. Deciding the proposal closes access at the next check.
+  A scene can declare bounded media in its sibling `NAME.assets/` directory.
+  The desktop and the agent camera supply only the declared files from the
+  selected source. A playtest pins those bytes to the same commit as the scene.
+  Missing media stops loading. Scene assets have no effect on model identity.
   Scenes can smooth motion between public ticks on one live copy. Playback never
   changes the model or confirms inputs. Pausing, looking back or changing copies
   shows the selected frame immediately.
@@ -635,6 +639,10 @@ is called a simulation in Simmis becomes a use of these.
   `camera_test/a-camera-sample-settles-buffered-motion`
   `live_test/rooms-and-rules-have-simulations-of-their-own`
   `git_server_test/a-playtest-pins-the-pair-until-the-proposal-is-decided`
+  `git_server_test/a-playtest-pins-its-media-and-rechecks-access`
+  `world_tools_test/a-scene-declares-bounded-local-media`
+  `world_tools_test/a-camera-reads-the-runs-own-media`
+  `camera_test/a-scene-gets-only-its-declared-assets-before-the-first-frame`
   `world_tools_test/observing-a-copy-reads-only-its-public-view`
 * **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which

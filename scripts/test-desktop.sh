@@ -76,7 +76,7 @@ if [[ ${2:-} == --wiki ]]; then
   # The Memory of the Team room in desktop/test/company.cjs. Its id follows from the room's.
   echo '{"3454dc9e-ab69-5e28-b78c-8d212d4d3d83" {:url "https://example.invalid/notes.git" :branch "notes"}}' >"$SIMMIS_GIT_REMOTES"
 fi
-if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit ]]; then
+if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit || ${2:-} == --scene ]]; then
   start
   node desktop/test/browser.cjs "$2"
   stop

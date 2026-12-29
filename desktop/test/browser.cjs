@@ -2693,12 +2693,25 @@ async function creditAndBooks(page) {
         assert.ok(mcp([['save-file',{...ref,path,text,basis,command:uuid()}]],true)[0].receipt);
       }
       save(base+'.model.clj', '(ns town) (defn init [_] {}) (defn step [s _ _] s) (defn view [s] s)');
-      save(base+'.scene.js', 'export default function(world){world.onFrame(() => document.body.textContent = "Ready")}');
+      save(base+'.assets/marker.glb', 'Ready');
+      save(base+'.scene.js', `// @asset marker.glb
+        export default async function(world){
+          const marker = await world.file('marker.glb');
+          const text = await marker.text();
+          world.onFrame(() => document.body.textContent = text);
+        }`);
       await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+base+'.scene.js');
       await page.frameLocator('.scene-frame').getByText('Ready').waitFor();
       await button('Try something from here').click();
       await page.getByLabel('Name of the copy').waitFor();
       await require('./scene.cjs')(page);
+      const draft = mcp([['save-draft', {...ref, command:uuid(),
+        path:base+'.assets/marker.glb', text:'Changed', basis:mcp([['files',ref]],true)[0].head}]],true)[0];
+      assert.ok(draft.receipt?.proposal);
+      await page.goto(origin+'/?workspace=proposal.'+STUDIO_FILES+'.'+draft.receipt.proposal);
+      await page.getByRole('button',{name:'Playtest · '+base+'.scene.js',exact:true}).click();
+      await page.frameLocator('.review-playtest .scene-frame').getByText('Changed').waitFor();
+      console.log('Scene media, full screen and a playtest changing only a scene asset passed');
       assert.deepEqual(errors, []);
       return;
     }
