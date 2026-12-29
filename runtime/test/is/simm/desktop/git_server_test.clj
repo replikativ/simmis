@@ -724,45 +724,6 @@
                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stale" (read-one)))
                (is (= :stale (refusal owner b)))))))))))
 
-(deftest a-person-can-edit-and-build-on-a-pinned-file
-  (c/with-rooms {:peers ["Ben"]}
-    (fn [{:keys [open owner] [ben] :peers}]
-      (open
-       (fn [host]
-         (let [memory c/memory conn ((:file-conn host) memory)
-               path "Park.scene.js"
-               _ (save! host owner memory "Report.md" "Inherited")
-               _ (save! host owner memory path "published")
-               first-version (git-server/propose! host owner memory
-                               {:branch "park" :room c/room :message "Park"
-                                :author (files/author conn owner) :from {:revision (files/head conn)}
-                                :files {path (files/write-bytes path "one")}})
-               address {:memory memory :proposal (:id first-version) :version 1}
-               edit (assoc address :tip (:tip first-version) :path path :command (c/id) :mode "version" :text "two")
-               send! #(ops/invoke! host %1 :edit-proposal %2)
-               read! #(get-in (ops/invoke! host owner :read-proposal (assoc % :tree true)) [:proposal])
-               proposed #(->> (:changes (read! %)) (filter (comp #{path} :path)) first :after)]
-           (is (every? (set (:tree (read! address))) [path "Report.md"]))
-           (is (= :denied (:error (send! ben edit))))
-           (is (= :missing (:error (send! owner (assoc edit :path "Missing.js")))))
-           (is (= :stale (:error (send! owner (assoc edit :tip "other")))))
-           (is (= 2 (get-in (send! owner edit) [:receipt :version])))
-           (is (= :stale (:error (send! owner (assoc edit :command (c/id) :text "late")))))
-           (is (= "one" (proposed address)))
-           (is (= "two" (proposed (assoc address :version 2))))
-           (is (= [[:version :agreement] [:agreement]] (map #(mapv :need (:missing (read! (assoc address :version %)))) [1 2])))
-           (let [request (assoc edit :mode "child" :command (c/id) :text "alternative")
-                 receipt (:receipt (send! owner request))
-                 child (assoc address :proposal (:proposal receipt))]
-             (is (some? receipt))
-             (is (= receipt (:receipt (send! owner request))))
-             (is (not= (:proposal address) (:proposal child)))
-             (is (= (:proposal address) (get-in (read! child) [:builds-on :id])))
-             (is (= "alternative" (proposed child)))
-             (is (= [:parent :agreement] (mapv :need (:missing (read! child)))))
-             (is (= :parent (:error (decide host owner (assoc receipt :id (:proposal receipt)) "accepted"))))
-             (is (= "published" (source host memory path))))))))))
-
 (deftest a-draft-is-quiet-until-a-person-proposes-it
   (c/with-rooms {:owner-name "Ada" :peers ["Ben"]}
     (fn [{:keys [open owner] [ben] :peers}]
@@ -809,10 +770,8 @@
              (is (stays-draft? 3)))
            (testing "saving takes in what the Memory has meanwhile"
              (save! host owner memory "Staff.md" "# Staff")
-             (let [{:keys [tip version]} (row owner)]
-               (is (= 4 (get-in (ops/invoke! host owner :edit-proposal
-                                             {:command (c/id) :memory memory :proposal draft :version version :tip tip :mode "version"
-                                              :path "Prices.md" :text "# Prices\n\nTea 4"}) [:receipt :version]))))
+             (is (c/save-in! host owner memory draft "Prices.md" "# Prices\n\nTea 4"))
+             (is (= 4 (:version (row owner))))
              (is (= (head) (:base (row owner))))
              (is (= #{page "Prices.md"} (set (map :path (:changes (read!)))))))
            (testing "nobody is asked to decide, and the room hears nothing"
@@ -874,16 +833,13 @@
                  (is (= [:trial :accept] (mapv :phase reports)))
                  (is (= [before before] (mapv :basis reports)))
                  (is (not-any? :report (mapcat :results reports))))))
-           (testing "a pinned edit is checked against the Memory's required tests"
+           (testing "an edit is checked against the Memory's required tests"
              (let [path "src/shop/total.clj"
                    p (propose {path "(ns shop.total) (defn total [n] (+ n 2))"})
                    _ (is (= :passed (:status (result p))))
-                   edit {:memory memory :proposal (:id p) :version (:version p) :tip (:tip p)
-                         :mode "version" :path path :command (c/id)
-                         :text "(ns shop.total) (defn total [n] (+ n 3))"}
-                   saved (:receipt (ops/invoke! host owner :edit-proposal edit))
-                   edited (assoc saved :id (:proposal saved))]
-               (is (= 2 (:version saved)))
+                   _ (is (c/save-in! host owner memory (:id p) path "(ns shop.total) (defn total [n] (+ n 3))"))
+                   edited (assoc (proposal! host owner p) :memory memory)]
+               (is (= 2 (:version edited)))
                (is (= [[:trial :failed]]
                       (mapv (juxt :phase #(get-in % [:results 0 :status]))
                             (:reports (proposal! host owner edited)))))

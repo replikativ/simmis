@@ -25,7 +25,7 @@
                       (let [{:keys [directory]} enquiries]
                         (and owner (= actor owner)
                              (some #{"simmis_save-file"} (session/actions enquiries pane))
-                             (session/writable? directory pane)
+                             (session/writable? enquiries pane)
                              (= (dissoc request :path :revision) (session/file-request directory pane)))))
         message! #(set! (.-textContent status) %)
         busy! (fn [op]

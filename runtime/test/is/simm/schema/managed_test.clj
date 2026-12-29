@@ -201,3 +201,17 @@
             (is (= after (get-in latest [:rows alice]))))
           (finally (d/release reopened))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
+
+(deftest what-two-sides-did-to-a-schema
+  (let [base {:schema {:name :Memory :objects [:task] :requires {} :attr-types [:String] :homs [] :equations []
+                       :attrs [{:name :task/state :dom :task :codom :String :choices ["open" "done"]}]}
+              :ids {:task 1 :task/state 2}}
+        add (fn [definition k id] (-> definition (update-in [:schema :objects] conj k) (assoc-in [:ids k] id)))
+        choice (fn [definition c] (update-in definition [:schema :attrs 0 :choices] conj c))
+        label (fn [definition l] (assoc-in definition [:schema :attrs 0 :label] l))]
+    (is (= (-> base (add :boat 3) (add :crew 4)) (managed/merged base (add base :boat 3) (add base :crew 4))))
+    (is (= (-> base (choice "late") (choice "lost")) (managed/merged base (choice base "late") (choice base "lost"))))
+    (is (= (-> base (label "State") (add :crew 4)) (managed/merged base (add base :crew 4) (label base "State"))))
+    (is (= base (managed/merged nil base base)))
+    (is (nil? (managed/merged base (label base "State") (label base "Status"))))
+    (is (nil? (managed/merged base (add base :boat 3) (add base :boat 4))) "a type of the same name is another one")))
