@@ -1,11 +1,14 @@
 (ns is.simm.desktop.programs
-  "Python and Node for the agents of a room, on the files of its Memories.
+  "Python, Node and Clojure for the agents of a room, on the files of its Memories.
 
    They run in Dvergr's jail (`dvergr.intake.jail`): a program sees the Memory that it
    is started in as the Run has it, and no keys. They run in machines of the server's keeper
    (`keep-in!`), in which they go on: for the next command, for the next Run in the workspace,
    and with a copy of their own in a fork. They reach outside what the owner of the room
    chose. A server without a keeper runs none.
+
+   They are the programs of this server, or those of an image (`images`) that the operator of the server
+   added and the owner of the room chose.
 
    They run on the server that everybody shares. So an admin allows them first, and
    then the owner of a room chooses some. What a Run started is remembered until its
@@ -16,14 +19,45 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.organization :as organization]
+            [jsonista.core :as json]
             [org.replikativ.spindel.core :as sp])
-  (:import [java.io File]))
+  (:import [java.io File]
+           [java.nio.file Files LinkOption Path]))
 
 (def ^:private kits
-  {"python" {:needs "python3" :commands ["python3" "python" "pip" "pip3" "pytest" "ruff" "mypy"]
+  {"python" {:needs ["python3"] :commands ["python3" "python" "pip" "pip3" "pytest" "ruff" "mypy"]
              :note "python, pip and pytest"}
-   "node" {:needs "node" :commands ["node" "npm" "npx"]
-           :note "node, npm and npx"}})
+   "node" {:needs ["node"] :commands ["node" "npm" "npx"]
+           :note "node, npm and npx"}
+   "clojure" {:needs ["clojure" "clj-nrepl-eval"] :commands ["clojure" "java" "bb" "clj-nrepl-eval"]
+              :note "clojure, java, bb and clj-nrepl-eval"}})
+
+(defn- kits-in
+  "The names of those whose programs are in one of `directories`."
+  [directories]
+  ;; a link in an image may name a place that exists only there, so none is followed
+  (let [there? (fn [program] (some #(Files/exists (Path/of (str %) (into-array String [program])) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                                   directories))]
+    (into [] (comp (filter #(every? there? (:needs (val %)))) (map key)) (sort-by key kits))))
+
+(defn- read-image
+  "An image from its directory, which has its files in `root` and in `image.json` what Docker says
+   about it (deploy/unpack-image.sh)."
+  [^File directory]
+  (let [{id "Id" {env "Env" labels "Labels"} "Config"} (json/read-value (File. directory "image.json"))
+        root (.toRealPath (.toPath (File. directory "root")) (make-array LinkOption 0))
+        env (into {} (map #(str/split % #"=" 2)) env)]
+    {:id (.getName directory)
+     :title (get labels "org.opencontainers.image.title" (.getName directory))
+     :description (get labels "org.opencontainers.image.description" "")
+     :digest id :root (str root) :env env
+     :programs (kits-in (map #(str root %) (str/split (get env "PATH" "/usr/local/bin:/usr/bin:/bin") #":")))}))
+
+(defn- read-images [directory]
+  (->> (some-> directory File. .listFiles)
+       (filter #(.isFile (File. ^File % "image.json")))
+       (sort-by #(.getName ^File %))
+       (mapv read-image)))
 
 (defonce ^:private keeper (atom nil))
 
@@ -43,27 +77,51 @@
                  account: `:cpu-us`, `:byte-seconds` of memory, `:sent` and `:received`, and the
                  bytes that they take on `:disk` now
      :memory     bytes that they may hold in a room without a limit
+     :images     the directory of the images, if there are any. They are read now, and not again
 
    and provides the capacities `:programs` and `:program-files`, what they hold in memory
    and on disk (`dvergr.room.capacity`)."
   [k]
-  (reset! keeper k)
+  (reset! keeper (some-> k (update :images read-images)))
   nil)
 
 (def ^:private installed
   "Machines have the programs of this server too."
-  (delay (into [] (comp (filter (fn [[_ {:keys [needs]}]] (.canExecute (File. "/usr/bin" ^String needs)))) (map key))
-               (sort-by key kits))))
+  (delay (kits-in ["/usr/bin"])))
 
-(defn offered
-  "What this server can run, by name."
+(defn images
+  "What the owner of a room can choose from: the programs of this server, whose `:id` is empty, and
+   the images that were added. Each has the names of its `:programs`."
   []
-  (if @keeper @installed []))
+  (when-let [{:keys [images]} @keeper]
+    (cond->> images
+      (seq @installed) (into [{:id "" :title "Standard" :description "The programs of this server" :programs @installed}]))))
+
+(defn image
+  "The one of `images` that a room has now, or nil when the server does not have it any more."
+  [{:keys [organization room-id]}]
+  (let [id (organization/image @organization (access/id room-id))]
+    (some #(when (= id (:id %)) %) (images))))
+
+(defn offered?
+  "Whether a room can have these programs, from the image that is named or else from the one it has."
+  [db {:keys [room programs image]}]
+  (let [id (or image (organization/image db (access/id room)))
+        found (some #(when (= id (:id %)) %) (images))]
+    ;; a room can always give up its programs
+    (or (and (nil? image) (empty? programs))
+        (and (some? found) (every? (set (:programs found)) programs)))))
 
 (defn available
   "The names of what agents can run in a room now."
-  [{:keys [organization room-id]}]
-  (filterv (organization/programs @organization (access/id room-id)) (offered)))
+  [{:keys [organization room-id] :as host}]
+  (filterv (organization/programs @organization (access/id room-id)) (:programs (image host))))
+
+(defn- settings
+  "What Dvergr needs to run the programs of `image` in `world`."
+  [{:keys [settings]} world network {:keys [root env digest]}]
+  (cond-> (settings world (cond-> {:network network} root (assoc :base {:rootfs root :env env})))
+    root (assoc :toolchain digest)))
 
 (defn networks
   "What the owner of a room can choose for its programs, see `organization/networks`."
@@ -143,10 +201,15 @@
                 (when hosts "What they send there is really sent, also when this Run fails. ")
                 (if packages?
                   (str "Install packages with "
-                       (str/join " or " (keep {"python" "pip install -r requirements.txt" "node" "npm install"} names))
+                       (str/join " or " (keep {"python" "pip install -r requirements.txt" "node" "npm install" "clojure" "clojure -P"} names))
                        ", which reads what the project declares. ")
                   "Packages cannot be installed. ")
                 "The owner of the room can change this. "))
+         (when (some #{"clojure"} names)
+           (str "For Clojure keep one nREPL server per project instead of starting Java for each command: clojure -J-Xmx1g -M:nrepl --port 7888 & "
+                "and then clj-nrepl-eval -p 7888 with the code as its argument or on its input. It keeps its session. "
+                "After you edited a file, load it with (require 'the.namespace :reload). The alias :nrepl works in every project, add those of the project to it, such as -M:test:nrepl. "
+                "Libraries from Git need the site github.com. "))
          "After your last edit run the tests again. Reviewers see what ran on exactly the files that you propose.\n")))
 
 (def ^:private remembered 40)
@@ -187,17 +250,17 @@
 
 (defn serve
   "Let the Runs of a host start programs while `f` runs. `allowed` gets a Run
-   (`memory-fs/run-of`) and returns the `:names` of what it may start, a function `:network` that says
+   (`memory-fs/run-of`) and returns the `:names` of what it may start, the `:image` that has them, a function `:network` that says
    what they reach now, and the assignment's `:run` that it belongs to, or nil when the Run is not the host's."
   [allowed f]
   (let [id (keyword "is.simm.desktop.programs" (str "host-" (random-uuid)))]
     (jail/register! id (fn [{:keys [world]}]
                          (let [{:keys [run-id] :as asking} (some-> world memory-fs/run-of) k @keeper]
-                           (when-let [{:keys [run names network]} (some-> asking allowed)]
+                           (when-let [{:keys [run names network image]} (some-> asking allowed)]
                              ;; none is an answer too: Dvergr must not run them in a way of its own
                              (if (and k (seq names))
                                (merge (when (:packages? (network)) {:packages {}})
-                                      ((:settings k) world {:network network})
+                                      (settings k world network image)
                                       {:commands (into ["machine" "nohup"] (mapcat (comp :commands kits)) names)
                                        :on-exit (fn [result]
                                                   (when (= run run-id) (swap! sessions assoc run ((:session k) world)))
@@ -214,4 +277,4 @@
      :once (fn [kit]
              (when-let [k @keeper]
                (when (some #{kit} (available desk))
-                 (:once ((:settings k) (get-in desk [:control :ctx]) {:network (constantly {})})))))}))
+                 (:once (settings k (get-in desk [:control :ctx]) (constantly {}) (image desk))))))}))

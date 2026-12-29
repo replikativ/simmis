@@ -428,6 +428,7 @@ they go on after a restart. `:account-disk` limits what those of a room may take
 10 GB by itself. At the limit the room starts no other program until some have ended. What
 runs then can still be tidied up or saved, for which it gets at most as much more as its memory
 limit. `:disk-reserve` stays free on the disk of the store whatever rooms do, 2 GB by itself.
+`:images` is a directory with [images](deploy.md#more-programs-for-rooms), as `deploy/unpack-image.sh` lays it out.
 
 Programs hold in memory what they work on, so protect the store like the profile. It
 needs no backup. To keep the programs of rooms when the disk is lost, let `:archive`

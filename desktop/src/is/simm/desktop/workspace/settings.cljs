@@ -137,10 +137,10 @@
         (el/button {:class "thread-action" :disabled (boolean waiting)
                     :on-click #(dispatch! [:act {:op :set-room-limit :room id}])} "No limit")))))
 
-(def ^:private program-names {"python" "Python" "node" "Node.js"})
+(def ^:private program-names {"python" "Python" "node" "Node.js" "clojure" "Clojure"})
 
 (def ^:private reaches
-  {"off" "Nothing" "packages" "Packages from PyPI and npm" "sites" "Packages, and sites that you name" "any" "Any public site"})
+  {"off" "Nothing" "packages" "Packages from PyPI, npm, Maven Central and Clojars" "sites" "Packages, and sites that you name" "any" "Any public site"})
 
 (defn- room-network
   "What the programs of a room reach outside. It holds at once."
@@ -168,13 +168,22 @@
 
 (defn- room-programs
   "What agents may run here. Only its owner sees it."
-  [{:keys [waiting] {:keys [offered allowed? networks]} :programs :as state} {:keys [id programs] :as info} dispatch!]
-  (when (seq offered)
+  [{:keys [waiting] {:keys [images allowed? networks]} :programs :as state} {:keys [id programs image] :as info} dispatch!]
+  (when (seq images)
     (el/div {:class "room-programs"}
       (el/h3 {} "Programs")
       (if allowed?
         (el/div {}
           (el/p {} "Agents can run these on the files of a Memory, for example its tests.")
+          (when (or (next images) (not= image (:id (first images))))
+            (el/div {}
+              (mapv (fn [{:keys [title description] there :programs other :id}]
+                      (el/label {:key (str other (= other image)) :class "settings-check"}
+                        (el/input {:type "radio" :name "image" :checked (= other image) :disabled (boolean waiting)
+                                   :on-change #(dispatch! [:act {:op :set-programs :room id :image other :programs (filterv (set there) programs)}])})
+                        (str title (when (seq description) (str ": " description)))))
+                    images)
+              (el/p {} "Another choice ends the programs that run in this room.")))
           (mapv (fn [kit]
                   (let [on? (boolean (some #{kit} programs))]
                     (el/label {:key (str kit on?) :class "settings-check"}
@@ -182,12 +191,13 @@
                                  :on-change #(dispatch! [:act {:op :set-programs :room id
                                                                :programs (vec (if on? (remove #{kit} programs) (conj (vec programs) kit)))}])})
                       (program-names kit kit))))
-                offered)
+                (some #(when (= image (:id %)) (:programs %)) images))
           (when (and (seq programs) (seq networks)) (room-network state info dispatch!)))
-        (el/p {} "Agents cannot run Python or Node.js. An admin can allow it under People.")))))
+        (el/p {} "Agents cannot run programs. An admin can allow it under People.")))))
 
-(defn- company-programs [{:keys [waiting] {:keys [offered allowed? any-site?]} :programs} dispatch!]
-  (let [names (str/join " and " (map program-names offered))]
+(defn- company-programs [{:keys [waiting] {:keys [images allowed? any-site?]} :programs} dispatch!]
+  (let [offered (into [] (comp (mapcat :programs) (distinct)) images)
+        names (str/join ", " (map program-names offered))]
     (el/div {}
       (el/h3 {} "Programs")
       (cond
@@ -195,7 +205,7 @@
         (el/p {} "This server cannot run Python or Node.js for agents. It needs one of them, and gVisor.")
         allowed?
         (el/div {:key "allowed"}
-          (el/p {} (str "Owners can let the agents of a room run " names "."))
+          (el/p {} (str "Owners can let the agents of a room run programs: " names "."))
           (el/label {:key (str "any" any-site?) :class "settings-check"}
             (el/input {:type "checkbox" :checked (boolean any-site?) :disabled (boolean waiting)
                        :on-change #(dispatch! [:act {:op :allow-programs :enabled true :any_site (not any-site?)}])})
@@ -204,7 +214,7 @@
                {:op :allow-programs :enabled false}))
         :else
         (el/div {:key "off"}
-          (el/p {} (str "Agents cannot run programs. If you allow it, each owner can choose " names " for their rooms."))
+          (el/p {} (str "Agents cannot run programs. If you allow it, each owner can choose from " names " for their rooms."))
           (act dispatch! waiting "Allow programs" "all rooms"
                "Programs run on this server in sandboxes, apart from its files and keys. Owners choose what they reach outside."
                {:op :allow-programs :enabled true}))))))

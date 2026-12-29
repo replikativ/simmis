@@ -93,7 +93,7 @@ selected version. The server checks the merge again when you accept from any cli
 [Machine checks](code.md#python-and-nodejs-checks) run in disposable machines.
 Opening the review never runs them. A pending check will run when you accept.
 
-If the agent [ran programs](room-agents.md#let-agents-run-python-or-nodejs) on
+If the agent [ran programs](room-agents.md#let-agents-run-programs) on
 exactly these files, for example the tests, the page lists them with their
 result.
 

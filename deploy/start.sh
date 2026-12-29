@@ -53,7 +53,7 @@ fi
 if [ -z "${SIMMIS_MACHINES:-}" ]; then
   # simVisor saves only what changed
   case "$(/opt/gvisor/runsc --version)" in *-simvisor*) incremental=true ;; *) incremental=false ;; esac
-  export SIMMIS_MACHINES="{:runsc \"/opt/gvisor/runsc\" :store \"/data/machines\" :cgroup \"$groups/machines\" :incremental? $incremental}"
+  export SIMMIS_MACHINES="{:runsc \"/opt/gvisor/runsc\" :store \"/data/machines\" :images \"/data/images\" :cgroup \"$groups/machines\" :incremental? $incremental}"
 fi
 if [ -n "${SIMMIS_URL:-}" ]; then
   live=wss://${SIMMIS_URL#https://}
@@ -68,6 +68,16 @@ export HOME=/data/home PATH="$PATH:/data/tools/bin"
 mkdir -p "$HOME" "$CODEX_HOME"
 cd /simmis
 [ $# = 0 ] || exec "$@"
+# Images that add-image.sh has replaced or that somebody took away. What ran with them starts anew.
+if [ -d /data/images/.files ]; then
+  exec 9>/data/images/.lock; flock 9
+  for files in /data/images/.files/*; do
+    kept=
+    for name in /data/images/*; do [ "$(readlink -f "$name")" != "$files" ] || kept=yes; done
+    [ -n "$kept" ] || rm -rf "$files"
+  done
+  exec 9>&-
+fi
 if [ -n "${SIMMIS_DEV:-}" ]; then
   rm -f desktop/target/watch/js/app.js
   ./scripts/build.sh watch </dev/null &

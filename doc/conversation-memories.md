@@ -698,12 +698,12 @@ ordinary discussion, third-party material and AI processing out of this pilot.
 
 ### Further integration
 
-The [Dvergr receiver](https://github.com/replikativ/dvergr/blob/64555c6334447dcd96e2b647ad7b585aec230bd3/src/dvergr/channels/telegram.clj)
+The [Dvergr receiver](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/channels/telegram.clj)
 delivers updates in order. The host consumes a selected event after applying
 it to the temporary view. A future retained import needs an encrypted store,
 deletion and restart recovery, with durable publication before acknowledgement.
 The
-[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/64555c6334447dcd96e2b647ad7b585aec230bd3/src/dvergr/adapters/core.clj#L145)
+[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/adapters/core.clj#L145)
 relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
 the routed agent. Keep both out of attached sources. Before enabling any
 delivery, test that a bot echo, edit or replay changes one item at most and

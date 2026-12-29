@@ -128,6 +128,48 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
                    (is (= [:completed ["count 1"]] (ask host call (shell count-up))) "what the owner ended does not come back"))))))
       (finally (stop!)))))
 
+(deftest programs-of-an-image
+  ;; Any image with Python that deploy/add-image.sh added, and that sets a variable of its own
+  (let [{:keys [images] :as options} (update (edn/read-string (System/getenv "SIMMIS_MACHINES")) :store str "-image") keeper (atom nil)
+        serve! #(programs/keep-in! (assoc (reset! keeper (ableger/open! (dissoc options :images))) :images images))
+        stop! #(do (programs/keep-in! nil) ((:close! @keeper)))]
+    (serve!)
+    (try
+      (if-let [{:keys [id env]} (some #(when (and (:root %) (some #{"python"} (:programs %))) %) (programs/images))]
+        (scripted/with-composite
+         (fn [open agent]
+           (let [[variable value] (first (dissoc env "PATH" "LANG"))
+                 look (str "python -c \"import os, idna; p='/home/n'; n=int(open(p).read())+1 if os.path.exists(p) else 1; open(p,'w').write(str(n)); print('count', n, os.environ.get('" variable "'), idna.encode('ä.de'))\"")
+                 shell #(scripted/tool-call "shell" {:command (str "cd /memories/" c/memory " && " %)} 0)
+                 ask (fn [host call & steps]
+                       (let [results (atom [])]
+                         (scripted/with-model* (fn [{:keys [step] seen :results}] (swap! results into seen) (nth steps step "Done"))
+                           (fn []
+                             (let [run (get-in (call :ask-model {:command (c/id) :agent agent :route "rehearsal" :text "Go on"}) [:receipt :run])]
+                               (scripted/join! host 300000)
+                               [(get-in @(:state host) [:turns run :status])
+                                (for [n (range 1 5) :when (str/includes? (pr-str @results) (str "count " n " " value " b'xn--4ca.de'"))] n)
+                                @results])))))
+                 choose! (fn [call image] (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs ["python"] :image image}))))]
+             (open (fn [{:keys [owner] :as host} call]
+                     (let [project ((:file-conn host) c/memory)]
+                       (is (:receipt (files/save! project owner {:command (c/id) :path "requirements.txt" :text "idna==3.10\n" :basis (files/head project)}))))
+                     (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+                     (is (:receipt (call :allow-programs {:command (c/id) :enabled true})))
+                     (choose! call id)
+                     (let [[status counts results] (ask host call (shell "pip install -r requirements.txt") (shell look) (shell look))]
+                       (is (= [:completed [1 2]] [status counts]) (pr-str results)))))
+             (stop!) (serve!)
+             (open (fn [host call]
+                     (testing "after a restart they go on"
+                       (let [[status counts results] (ask host call (shell look))] (is (= [:completed [3]] [status counts]) (pr-str results))))
+                     (testing "and with another choice they start with other files"
+                       (choose! call "")
+                       (let [[_ counts results] (ask host call (shell "python -c \"import os; print('there', os.path.exists('/home/n'))\""))]
+                         (is (= [] counts)) (is (str/includes? (pr-str results) "there False") (pr-str results)))))))))
+        (println "Skipped: this server has no image with Python"))
+      (finally (stop!)))))
+
 (deftest machine-checks-on-proposals
   (let [keeper (ableger/open! (update (edn/read-string (System/getenv "SIMMIS_MACHINES")) :store str "-checks"))]
     (programs/keep-in! keeper)
