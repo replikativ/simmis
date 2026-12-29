@@ -344,18 +344,36 @@ For controlled access, `controlled-mail/gmail-authority` tracks one exact
 ordered selection on one connection. A trusted worker can supply
 `mail-import/verify-gmail` with a fresh `google-read/gmail-reader` on each
 refresh. It checks membership before fetching each raw message, on the raw
-response, and again after the batch. The verifier reads only the named IDs.
+response, and again after the batch. Only selected IDs receive body requests.
 Raw MIME can include attachments. Only the bounded text projection survives
 in the verifier's current snapshot. The verification clock starts before I/O.
+
+Each check follows [Gmail history](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list)
+from the previous successful cursor, or from the mailbox profile before the
+first read. It requests mailbox-wide change metadata without a label filter
+so a move out and back remains visible. This requires authorization to
+process change metadata for **other messages** too. The worker discards each
+page after inspection and keeps the next cursor only in memory alongside the
+verified text. A change to unrelated mail leaves the room view unchanged.
+
+The last page must cover the profile after the reads. An expired cursor,
+ambiguous change to a selected message or incomplete scan ends access.
+The pilot requests up to 16 pages of 100 records with a 2 MiB limit per
+page. Exceeding that budget requires a fresh review. A
+[full sync](https://developers.google.com/workspace/gmail/api/guides/sync)
+cannot establish continuity after a gap.
 
 The worker must refresh before the previous window expires. On an error,
 loss of a label, changed projected message, disconnect or lapse, the authority
 discards its snapshot and approvals. A late response cannot reopen it.
 A fresh authority has a new authorization ID and needs a fresh decision.
-The checks are observations at refresh time. They do not establish an
-uninterrupted history between polls. Before live use, implement provider
-change reconciliation, cancellation and purge across restarts, and wire
-the trusted worker to a separately reviewed connector grant.
+Changes after the last completed scan can remain unseen until the next
+refresh or expiry. Closing the mailbox clears all its published snapshots,
+cursors and approvals. Reopening the organization restores the opaque room
+reference only. A fresh check of the same IDs cannot revive an old path.
+Before live use, handle cancellation of provider I/O and purge of any
+durable provider data. Wire the trusted worker to a separately reviewed
+connector grant.
 
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)

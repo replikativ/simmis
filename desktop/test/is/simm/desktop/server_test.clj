@@ -525,11 +525,14 @@
         clock (atom 100000)
         limits {:now #(deref clock) :max-age-ms 30000 :expires-at 500000 :purge-by 510000}
         rows [(first (:messages sample-mail))]
-        verify (fn [source ids]
+        cursors (atom [])
+        reply {:messages rows :cursor "101"}
+        verify (fn [source ids previous]
                  (is (not (Thread/holdsLock (:fence base))))
                  (is (= (dissoc offer :file) source))
                  (is (= ["b"] ids))
-                 rows)]
+                 (swap! cursors conj previous)
+                 reply)]
     (with-open [service (mail/service base {(str owner) [offer]} identity)]
       (with-redefs [organization/mail-connection (fn [_ _ _] @connection)]
         (let [folder (get-in service [:sources (str owner) 0 :id])
@@ -545,6 +548,8 @@
           (let [before (current first-source)]
             (swap! clock + 20000)
             (is ((:refresh! first-source) verify))
+            (is (= [nil "101"] @cursors))
+            (is (not (contains? (current first-source) :cursor)))
             (swap! clock + 15000)
             (is (= (:authorization before) (:authorization (current first-source))))
             (is (< (:verified-at before) (:verified-at (current first-source))))
@@ -557,8 +562,9 @@
               (is ((:refresh! fresh) verify))
               (is (not= (:authorization before) (:authorization (current fresh))))))
           (doseq [lost [(fn [& _] (throw (ex-info "source unavailable" {})))
-                        (constantly []) (constantly (assoc-in rows [0 :thread] "moved"))
-                        (constantly (assoc-in rows [0 :text] "edit"))]]
+                        (constantly {:messages rows}) (constantly (assoc reply :messages []))
+                        (constantly (assoc-in reply [:messages 0 :thread] "moved"))
+                        (constantly (assoc-in reply [:messages 0 :text] "edit"))]]
             (let [source (open)]
               (is ((:refresh! source) verify))
               (is (false? ((:refresh! source) lost)))
@@ -570,16 +576,96 @@
                   resume (promise)
                   pending (future ((:refresh! source) (fn [& _] (deliver entered true) (deref resume 5000 nil))))]
               (is (= true (deref entered 5000 false)))
-              ((:withdraw! source) owner folder)
-              (deliver resume rows)
+              ((:withdraw! source))
+              (deliver resume reply)
               (is (false? (deref pending 5000 :timeout)))
               (is (nil? (current source)))))
           (testing "a late reply cannot follow a replacement connection"
             (let [source (open)]
               (is (false? ((:refresh! source) (fn [& _]
                                                 (swap! connection assoc :revision (random-uuid) :generation 3)
-                                                rows))))
+                                                reply))))
               (is (nil? (current source))))))))))
+
+(defn- with-mail-organization [config owner room f]
+  (let [new? (not (d/database-exists? config))]
+    (when new? (d/create-database config))
+    (let [conn (d/connect config)]
+      (try
+        (when new?
+          (d/transact conn system/schema)
+          (organization/install! conn)
+          (organization/bootstrap! conn {:id owner :home (random-uuid) :memory (random-uuid)
+                                         :name "Ada" :email "ada@example.invalid" :password-hash "set"})
+          (organization/change! conn owner {:op :create-room :command (random-uuid) :title "Sales"
+                                            :id room :memory (random-uuid)}))
+        (let [host {:fence (Object.) :organization conn :reviewing (atom #{}) :reviewers {(str owner) :id}}
+              offer (assoc (select-keys sample-mail [:address :provider :folder :google-account]) :file "/unused")]
+          (with-open [mailbox (mail/service host {(str owner) [offer]} identity)]
+            (let [folder (get-in mailbox [:sources (str owner) 0 :id])]
+              (when new?
+                (organization/change! conn owner {:op :select-mail :command (random-uuid)
+                                                  :source folder :connect true}))
+              (f (assoc host :mail mailbox) folder))))
+        (finally (d/release conn))))))
+
+(deftest controlled-mail-stops-with-the-mailbox
+  (let [owner (random-uuid)
+        room (random-uuid)
+        root (.toFile (Files/createTempDirectory "mail-restart" (make-array FileAttribute 0)))
+        config {:store {:backend :file :path (str (io/file root "organization")) :id (random-uuid)}
+                :schema-flexibility :write}
+        open #(controlled/gmail-authority %1 owner %2 ["a"]
+                {:now (constantly 100000) :max-age-ms 60000 :expires-at 300000 :purge-by 310000})
+        verify (constantly {:messages [(second (:messages sample-mail))] :cursor "123"})
+        read! (fn [host path head]
+                (get (controlled/observations host (str owner) {:browsers {"tab" path} :heads {"tab" head}}) "tab"))
+        approve #(controlled/confirm! %1 owner %2 room "pair" {:message "a"})
+        run (partial with-mail-organization config owner room)]
+    (try
+      (let [[path head]
+            (run (fn [{:keys [mail] :as host} folder]
+                   (let [source (open host folder)
+                         host (assoc host :controlled-mail source)
+                         _ (is ((:refresh! source) verify))
+                         path (approve host folder)
+                         result (read! host path nil)
+                         entered (promise)
+                         resume (promise)
+                         pending (future ((:refresh! source)
+                                          (fn [& args] (deliver entered true) @resume (apply verify args))))]
+                     (try
+                       (is (= ["Private agenda"] (mapv :text (:messages result))))
+                       (is (= true (deref entered 5000 false)))
+                       (.close ^java.io.Closeable mail)
+                       (is (empty? @(:approvals source)))
+                       (is (empty? @(:withdrawals mail)))
+                       (is (nil? ((:current source) owner folder)))
+                       (is (= {:error :denied} (read! host path (:head result))))
+                       (is (thrown? clojure.lang.ExceptionInfo (open host folder)))
+                       (finally (deliver resume true)))
+                     (is (false? (deref pending 5000 :timeout)))
+                     (is (not ((:refresh! source) verify)))
+                     [path (:head result)])))]
+        (run (fn [{:keys [organization fence] :as host} folder]
+               (let [source (open host folder)
+                     host (assoc host :controlled-mail source)]
+                 (is (d/entity @organization [:simmis.audit/id (parse-uuid (:memory path))]))
+                 (is ((:refresh! source) verify))
+                 (is (= {:error :denied} (read! host path head)))
+                 (let [fresh (approve host folder)
+                       second-source (open host folder)]
+                   (is (not= path fresh))
+                   (is (:messages (read! host fresh nil)))
+                   (is (= {:error :denied} (read! host path nil)))
+                   (is ((:refresh! second-source) verify))
+                   (locking fence
+                     (is (:changed (mail/change! host (str owner)
+                                     (assoc (first (mail/settings host (str owner))) :connect false)))))
+                   (is (empty? @(:approvals source)))
+                   (is (empty? @(:withdrawals (:mail host))))
+                   (is (= {:error :denied} (read! host fresh nil))))))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (deftest controlled-mail-through-one-room
   (let [running (atom nil)

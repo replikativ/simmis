@@ -96,6 +96,8 @@
 
 (def ^:private me "/gmail/v1/users/me/")
 
+(def ^:private excluded-labels #{"DRAFT" "SPAM" "TRASH"})
+
 (defn- gmail-item [fetch {:keys [folder account]} id format]
   (check (and (fmt/text? id 160) (re-matches #"[A-Za-z0-9_-]+" id)))
   (let [path (str me "messages/" id)
@@ -104,7 +106,7 @@
     (check (and (= id (:id m)) (vector? labelIds) (every? string? labelIds)))
     ;; The list can race a move. A cached body never confers membership.
     (when (if account
-            (not-any? #{"DRAFT" "SPAM" "TRASH"} labelIds)
+            (not-any? excluded-labels labelIds)
             (some #{folder} labelIds))
       (check (and (fmt/text? threadId 160) (seq threadId)))
       m)))
@@ -117,16 +119,86 @@
         (parse-message id threadId (parse-long internalDate)
                        (.decode (Base64/getUrlDecoder) ^String raw))))))
 
+(defn- history-number [id]
+  ;; Gmail IDs increase with gaps and need not fit in a signed long.
+  (check (and (string? id) (re-matches #"[1-9][0-9]{0,19}" id)))
+  (bigint id))
+
+(defn- profile-cursor [fetch {:keys [address google-account]}]
+  (let [profile (google/gmail-profile fetch address)]
+    (check (= google-account (:google-account profile)))
+    (:history-id profile)))
+
+(defn- changed-id [{:keys [id]}]
+  (check (and (fmt/text? id 160) (seq id)))
+  id)
+
+(defn- changes [record kind]
+  (let [entries (get record kind [])]
+    (check (vector? entries))
+    entries))
+
+(defn- check-change! [{:keys [folder account]} selected record]
+  ;; Generic messages can duplicate typed changes. Never infer continued
+  ;; membership from a generic entry alone, or from the final labels.
+  (doseq [kind [:messagesAdded :messagesDeleted]
+          {:keys [message]} (changes record kind)]
+    (check (not (selected (changed-id message)))))
+  (let [generic (changes record :messages)
+        labels (for [kind [:labelsAdded :labelsRemoved]
+                     {:keys [message labelIds]} (changes record kind)]
+                 [(changed-id message) kind labelIds])
+        exits (if account :labelsAdded :labelsRemoved)
+        excluded (if account excluded-labels #{folder})]
+    (check (some seq [generic labels (:messagesAdded record) (:messagesDeleted record)]))
+    (doseq [[id kind ids] labels :when (selected id)]
+      (check (and (vector? ids) (seq ids) (every? #(and (fmt/text? % 255) (seq %)) ids)))
+      (when (= exits kind) (check (not-any? excluded ids))))
+    (let [explained (set (map first labels))]
+      (doseq [m generic :let [id (changed-id m)] :when (selected id)]
+        (check (explained id))))))
+
+(def ^:private history-fields
+  (str "historyId,nextPageToken,history(id,messages/id,messagesAdded(message/id),"
+       "messagesDeleted(message/id),labelsAdded(message/id,labelIds),labelsRemoved(message/id,labelIds))"))
+
+(defn- reconcile-history! [fetch source selected start through]
+  ;; No label filter. Losing the label is precisely the event we need.
+  ;; Discard each page before requesting the next. Only publish a cursor
+  ;; after draining the entire interval, including changes during the reads.
+  (loop [token nil seen #{} previous (history-number start) minimum through]
+    (check (and (< (count seen) 16) (not (contains? seen token))))
+    (let [page (google/request fetch (str me "history")
+                               {:startHistoryId start :maxResults 100 :fields history-fields :pageToken token})
+          records (get page :history [])
+          _ (check (vector? records))
+          last-id (reduce (fn [prior record]
+                            (let [id (history-number (:id record))]
+                              (check (< prior id))
+                              (check-change! source selected record)
+                              id))
+                          previous records)
+          next-token (:nextPageToken page)
+          high (history-number (:historyId page))]
+      (check (<= last-id high))
+      (check (<= minimum high))
+      (if (contains? page :nextPageToken)
+        (do (check (and (fmt/text? next-token 4096) (not (str/blank? next-token))))
+            (recur next-token (conj seen token) last-id high))
+        (:historyId page)))))
+
 (defn verify-gmail
   "Recheck one fixed set for the controlled reader. Never infer access from
    a page, a previous export or another message in the same thread. Discard
    attachments and require a complete result before publishing any text."
-  [fetch {:keys [provider address google-account] :as source} ids]
+  [fetch {:keys [provider] :as source} ids cursor]
   (fmt/selection! source)
   (check (and (= provider "gmail") (vector? ids) (seq ids) (<= (count ids) fmt/max-messages)
-              (= (count ids) (count (set ids)))
-              (= google-account (google/gmail-account fetch address))))
-  (let [rows (mapv (fn [id]
+              (= (count ids) (count (set ids)))))
+  (let [before-id (profile-cursor fetch source)
+        start (if (nil? cursor) before-id cursor)
+        _ (check (<= (history-number start) (history-number before-id)))
+        rows (mapv (fn [id]
                      (let [before (gmail-item fetch source id "minimal")]
                        (check before)
                        (let [message (gmail-message fetch source nil {:id id})]
@@ -135,8 +207,9 @@
                    ids)]
     (doseq [{:keys [id thread]} rows]
       (check (= thread (:threadId (gmail-item fetch source id "minimal")))))
-    (check (= google-account (google/gmail-account fetch address)))
-    rows))
+    (let [after (history-number (profile-cursor fetch source))]
+      (check (<= (history-number before-id) after))
+      {:messages rows :cursor (reconcile-history! fetch source (set ids) start after)})))
 
 (defn- previous-messages [source file]
   (when (and file (.isFile (io/file file)))

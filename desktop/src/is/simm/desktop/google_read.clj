@@ -47,7 +47,7 @@
   (let [token! (constantly (slurp (java.io.File. ^String token-file)))
         userinfo (fixed-reader "https://openidconnect.googleapis.com" #"/v1/userinfo" token!)
         gmail (fixed-reader "https://gmail.googleapis.com"
-                            #"/gmail/v1/users/me/(?:profile|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
+                            #"/gmail/v1/users/me/(?:profile|history|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
     (fn [path params limit]
       (if (= path userinfo-path)
         (do (check (empty? params) :invalid)
@@ -59,7 +59,7 @@
     (check (map? result) :invalid)
     result))
 
-(defn gmail-account
+(defn gmail-profile
   "Bind the mailbox to the account returned by Google's fixed UserInfo
    endpoint. Only the opaque account key may enter the local copy."
   [fetch address]
@@ -68,9 +68,15 @@
     (check (and (= issuer (:iss info issuer))
                 (string? sub) (re-matches #"[!-~]{1,255}" sub)
                 (true? email_verified) (string? email) (not (str/blank? email))
-                (= email address (:emailAddress (request fetch "/gmail/v1/users/me/profile" {}))))
+                (= email address))
            :identity)
-    (str (hasch/uuid [issuer sub]))))
+    (let [profile (request fetch "/gmail/v1/users/me/profile" {})]
+      (check (= email (:emailAddress profile)) :identity)
+      {:google-account (str (hasch/uuid [issuer sub]))
+       :history-id (:historyId profile)})))
+
+(defn gmail-account [fetch address]
+  (:google-account (gmail-profile fetch address)))
 
 (defn pages [fetch path params field max-pages]
   (loop [items [] token nil seen #{}]

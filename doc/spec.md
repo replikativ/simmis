@@ -261,10 +261,16 @@ file would be exported from, so every part of the tree has a place in the text:
   the source still vouches for the reviewed content, identity and time limits.
   Recheck before delivery, even on a cache hit. The organization stores only
   opaque references. An attachment alone cannot restore a lost review.
-  The Gmail verifier checks the selected IDs directly. A failed or late
-  verification, changed selection or disconnect ends that authorization.
-  A later successful check needs a new authorization and room decision.
-  `mail_import_test/gmail-verifies-the-exact-selection`, `server_test/gmail-withdrawal-is-final`,
+  The Gmail verifier checks the selected IDs directly and follows mailbox
+  history between checks, starting before the first read. Leaving the approved
+  scope even briefly ends the authorization. Unrelated mail does not change
+  the room view. A gap in history, failed or late verification, changed
+  selection or disconnect also ends that authorization. Closing the mailbox
+  discards verified text and approvals, even during a refresh. A later
+  successful check, including after restart, needs a new authorization and
+  room decision.
+  `mail_import_test/gmail-verifies-the-exact-selection`, `mail_import_test/gmail-history-follows-the-selection`,
+  `server_test/gmail-withdrawal-is-final`, `server_test/controlled-mail-stops-with-the-mailbox`,
   `server_test/controlled-mail-through-one-room`, `organization_test/selected-conversation-reference`
   **Planned** A room can attach a live conversation
   Memory to read selected messages for an approved audience. Review the exact
