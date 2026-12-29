@@ -17,7 +17,7 @@
 (def ^:private schema "Schema/managed.edn")
 (def ^:private today (LocalDate/now ZoneOffset/UTC))
 
-(defn- example [name]
+(defn example "One of the actions that Simmis shows as an example." [name]
   (slurp (first (filter #(.exists (io/file %)) (map #(str % "examples/actions/" name) ["" "../"])))))
 
 (defn shed!

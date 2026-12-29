@@ -1,0 +1,301 @@
+(ns is.simm.desktop.work-test
+  "The work of one invented company, from end to end (T7). Harbour Tools lends
+   tools. Sam owns the room of its front desk, Kim answers the customers, and
+   Mira is the assistant of both. Ada manages the people, and is in no room.
+
+   What came of the work is read as the people of the company read it, never
+   from what the script of Mira did. So the same checks can judge a real agent."
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.actions-test :as actions-test]
+            [is.simm.desktop.company :as c :refer [do!]]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.scripted :as scripted]
+            [jsonista.core :as json])
+  (:import [java.time LocalDate ZoneOffset]
+           [java.time.format DateTimeFormatter]
+           [java.util Locale]))
+
+(def ^:private types "Schema/managed.edn")
+(def ^:private lend "Actions/lend.action.clj")
+(def ^:private take-back "Actions/return.action.clj")
+(def ^:private until (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9)))
+(def ^:private day (DateTimeFormatter/ofPattern "d MMMM yyyy" Locale/ENGLISH))
+(def ^:private inquiry
+  "New inquiry by phone.\nName: Elena Example\nEmail: elena@example.invalid\nShe needs a drill next week, and prefers calls after 4 pm.")
+
+;; What people do with the pages of a room
+
+(defn- files [host actor place & [more]] (ops/invoke! host actor :files (merge place more)))
+
+(defn- write! [host actor place op args]
+  (:receipt (do! host actor op (merge place {:basis (:revision (files host actor (merge place (select-keys args [:proposal]))))} args))))
+
+(defn- domain [host actor place & [as-type]]
+  (get-in (files host actor place (cond-> {:path types} as-type (assoc :as-type as-type))) [:document :domain]))
+
+(defn- record! [host actor place path roles values body & [more]]
+  (let [ids (into {} (map (juxt :key :id)) (:fields (domain host actor (merge place more))))]
+    (write! host actor place :save-entity
+            (merge {:path path :text (json/write-value-as-string {:roles roles :values (update-keys values ids) :body body})} more))))
+
+(defn- front-desk
+  "The company before its first customer."
+  [host admin]
+  (let [{:keys [sam room agent] :as team} (c/team host admin) place (c/native host sam room)
+        extend! (fn [property kind & [as-type target]]
+                  (write! host sam place :extend-crm
+                          (cond-> {:path types :property property :kind kind} as-type (assoc :as-type as-type) target (assoc :target target))))]
+    (do! host sam :set-agent {:room room :agent agent :policy "contextual" :ask "room"
+                              :basis (:agent-version (ops/invoke! host sam :workspace {:room room}))})
+    (write! host sam place :install-crm {:path types})
+    (doseq [property [["tool" "type"] ["price" "decimal" "tool"] ["loan" "type"] ["tool" "ref" "loan" "tool"] ["to" "ref" "loan" "customer"]
+                      ["from" "date" "loan"] ["until" "date" "loan"] ["returned" "date" "loan"]]]
+      (apply extend! property))
+    (write! host sam place :save-file {:path "Prices.md" :text "# Prices\n\nA day costs what the page of the [[Drill]] or [[Ladder]] says."})
+    (doseq [[path price] {"Tools/Drill.md" "4.50" "Tools/Ladder.md" "3.00"}]
+      (write! host sam place :save-file {:path path :text "Kept in the shed. See [[Prices]].\n"})
+      (record! host sam place path ["tool"] {"tool/price" price} "Kept in the shed. See [[Prices]].\n"))
+    (doseq [path [lend take-back]]
+      ;; Here customers borrow, and not members.
+      (write! host sam place :save-file {:path path :text (str/replace (actions-test/example (subs path 8)) ":member" ":customer")}))
+    (do! host sam :create-book (assoc place :title "Harbour Tools" :currency "CAD"))
+    (do! host sam :post-entry (assoc place :date "2026-12-01" :note "Opening capital" :lines "Assets:Bank 5000\nEquity:Owner -5000"))
+    (assoc team :place place)))
+
+;; What the people see of the result. Each returns what is wrong, in words.
+
+(defn- customer-problems
+  "Whether `actor` finds exactly one record of this customer, with `values`."
+  [host actor place title values]
+  (let [rows (filter #(= title (:title %)) (:rows (ops/invoke! host actor :wiki (assoc place :as-type "customer"))))
+        shown (update-vals (:cells (first rows)) (fn [v] (if (coll? v) (first v) v)))
+        found (for [{:keys [id files]} (:groups (ops/invoke! host actor :search {:query title})) :when (= id (:memory place)) {:keys [path]} files] path)]
+    (cond-> []
+      (not= 1 (count rows)) (conj (str (count rows) " customers are called " title))
+      (not= values (select-keys shown (keys values))) (conj (str "The record says " (pr-str shown)))
+      (not-any? #{(:path (first rows))} found)
+      (conj "The search does not find it"))))
+
+(defn- loans
+  "What is lent: the tool, to whom, and whether it came back."
+  [host actor place]
+  (let [ids (into {} (map (juxt :id :key)) (:fields (domain host actor place)))
+        text #(str/join ", " (map (fn [v] (or (:title v) v)) %))]
+    (set (for [{:keys [cells]} (get-in (domain host actor place "loan") [:table :rows]) :let [cells (update-keys cells ids)]]
+           [(text (cells "loan/tool")) (text (cells "loan/to")) (if (seq (cells "loan/returned")) :back :out)]))))
+
+(defn- disorder
+  "What nobody would want to find when work is done: links to nothing, work
+   that waits, credit that is nowhere, and things that strangers can see."
+  [host {:keys [admin sam kim room place]} secrets]
+  (let [pages (filter #(str/ends-with? (:path %) ".md") (:files (files host sam place)))
+        chat (:chat (ops/invoke! host kim :workspace {:room room}))
+        settings #(:settings (ops/invoke! host % :rooms {}))
+        organization (:organization (settings admin))
+        used (reduce + (map #(get-in % [:credit :used]) (:people organization)))]
+    (vec
+     (concat
+      (for [{:keys [path]} pages {:keys [target resolved]} (:references (ops/invoke! host kim :knowledge (assoc place :path path)))
+            :when (not resolved)]
+        (str path " links to nothing: " target))
+      (for [actor [sam kim] {:keys [status title]} (c/proposals host actor) :when (#{:open :draft} status)]
+        (str "Nobody decided: " title))
+      (for [{:keys [status says]} (mapcat :requests chat) :when (= :open status)]
+        (str "Nobody answered: " says))
+      (when-not (= c/credit (+ used (:company (:credit organization)))) [(str "Credit is missing: " (pr-str used (:credit organization)))])
+      (for [{:keys [commodity balanced?]} (:trial-balance (ops/invoke! host kim :book-report (assoc place :view "trial" :through "2027-12-31")))
+            :when (not balanced?)]
+        (str "The book does not add up in " commodity))
+      (for [actor [sam kim admin] :let [held (get-in (settings actor) [:personal :credit :held])] :when (some-> held pos?)]
+        (str held " is held for work that ended"))
+      (for [[op args] [[:workspace {:room room}] [:files place] [:wiki place]] :when (not= {:error :denied} (ops/invoke! host admin op args))]
+        (str "The admin can use " op))
+      (for [word secrets {:keys [title messages files proposals runs]} (:groups (ops/invoke! host admin :search {:query word}))
+            :when (seq (concat messages files proposals runs))]
+        (str "The admin finds " word " in " title))))))
+
+;; Mira's part
+
+(defn- follow
+  "A model that goes through `steps`. Each is a function of the results so far,
+   and returns the input of a tool with its name, or an answer."
+  [steps]
+  (fn [{:keys [step results]}]
+    (let [did ((nth steps step (constantly "I am done.")) (mapv #(if (str/starts-with? % "{") (edn/read-string %) %) results))]
+      (if (string? did)
+        {:content did :usage {:input-tokens 0 :output-tokens 50}}
+        (scripted/tool-call (first did) (second did) 100)))))
+
+(defn- ask!
+  "Ask Mira in the room, wait for the end, and return the answer that appears there."
+  [host actor {:keys [room agent]} text steps]
+  (scripted/with-model* (follow steps)
+    (fn []
+      (do! host actor :ask-model {:room room :agent agent :text text})
+      (when-let [worker (:worker @(get-in ((:lookup host) room) [:models :active]))]
+        (is (not= :late (deref worker 60000 :late))))
+      (let [answer (last (:chat (ops/invoke! host actor :workspace {:room room})))]
+        (is (= [:agent :completed] [(:author-kind answer) (get-in answer [:model-run :status])]) (pr-str answer))
+        answer))))
+
+(defn- write-down
+  "Read the inquiry in the room, and prepare a record of it."
+  [memory path]
+  [(constantly ["simmis_chat" {:search "inquiry"}])
+   (constantly ["simmis_wiki" {:memory memory}])
+   (fn [[chat records]]
+     (let [said #(some (fn [{:keys [text]}] (second (re-find (re-pattern (str "(?m)^" % ": (.+)$")) text))) (:messages chat))]
+       ["simmis_wiki" {:memory memory :path path :kind "create" :revision (:revision records)
+                       :text (json/write-value-as-string
+                              {:roles ["customer"] :body "Needs a [[Drill]]. Prefers calls after 4 am."
+                               :set {"party/name" (said "Name") "person/email" (said "Email") "customer/status" "Inquiry"}})}]))
+   (fn [results] (let [{:keys [destination text]} (peek results)] ["write_file" {:path destination :content text}]))
+   (constantly "I wrote down Elena. Please check it.")])
+
+(defn- use-action
+  "Look which pages the action takes, and ask for it with those of these titles."
+  [memory action titles more]
+  [(constantly ["simmis_action" {:memory memory :action action}])
+   (fn [[{[{:keys [inputs]}] :actions}]]
+     ["simmis_action" {:memory memory :action action
+                       :inputs (merge more (into {} (for [[input title] titles]
+                                                      [input (some (fn [page] (when (= title (:title page)) (:path page)))
+                                                                   (:pages (some #(when (= (name input) (name (:id %))) %) inputs)))])))}])
+   (fn [results] (let [reply (peek results)] (if (map? reply) "Please look." (str "It was refused. " reply))))])
+
+(deftest from-an-inquiry-to-a-tool-that-came-back
+  (c/with-company {:prepare front-desk}
+    (fn [{:keys [sam kim room place open move!] :as company}]
+      (let [memory (:memory place)
+            path (str "Entities/" (c/id) ".md")
+            elena {"party/name" "Elena Example" "person/email" "elena@example.invalid" "customer/status" "Active"}
+            lend-it (fn [tool] (use-action memory lend {:tool tool :to "Elena Example"} {:until until}))
+            in-order (fn [host] (is (= [] (disorder host company ["Elena" "Drill" "inquiry"]))))
+            answer! (fn [host actor request answer] (do! host actor :answer-request {:room room :request (:id request) :answer answer}))]
+        (open
+         (fn [host]
+           (testing "an inquiry becomes a customer record"
+             (do! host kim :post {:room room :text inquiry})
+             (ask! host kim company "Write down the new inquiry" (write-down memory path))
+             (let [[{:keys [id status mine?]} & more] (c/proposals host kim)
+                   in-draft {:proposal id}]
+               (is (= [:draft true nil] [status mine? more]) "what Kim asked for is Kim's draft")
+               (is (= ["Nobody decided: Write down the new inquiry" "Nobody decided: Write down the new inquiry"] (disorder host company [])))
+               (is (= "0 customers are called Elena Example" (first (customer-problems host sam place "Elena Example" elena))))
+               (testing "Kim corrects what the assistant got wrong, and proposes it"
+                 (record! host kim place path ["customer"] elena "Needs a [[Drill]]. Prefers calls after 4 pm." in-draft)
+                 (is (:receipt (c/decide! host kim (c/proposal host kim id) "proposed")))
+                 (is (= :denied (:error (c/decide! host kim (c/proposal host kim id) "accepted")))))
+               (testing "Sam accepts it as corrected"
+                 (is (= [:open 2] ((juxt :status :version) (c/proposal host sam id))))
+                 (is (:receipt (c/decide! host sam (c/proposal host sam id) "accepted")))))
+             (doseq [actor [sam kim]] (is (= [] (customer-problems host actor place "Elena Example" elena))))
+             (is (= ["Needs a [[Drill]]. Prefers calls after 4 pm."] [(:body (ops/invoke! host kim :wiki (assoc place :path path)))]))
+             (in-order host))
+           (testing "a tool is lent to this customer"
+             (let [[request & more] (:requests (ask! host kim company "Lend the drill to Elena for nine days" (lend-it "Drill")))]
+               (is (nil? more))
+               (is (str/starts-with? (str (:says request)) "Lend Drill to Elena Example until "))
+               (is (= #{} (loans host kim place)) "nothing happens before somebody says yes")
+               (is (= [(str "Nobody answered: " (:says request))] (disorder host company [])))
+               (answer! host sam request "always"))
+             (is (= [:done] (mapv :status (:requests (ask! host kim company "And the ladder" (lend-it "Ladder"))))) "Sam allowed it for the room")
+             (is (= #{["Drill" "Elena Example" :out] ["Ladder" "Elena Example" :out]} (loans host kim place)))
+             (in-order host))))
+        (move!)
+        (open
+         (fn [host]
+           (testing "from a copy in another place the company goes on"
+             (is (= [] (customer-problems host kim place "Elena Example" elena)))
+             (testing "a tool that is out is not lent again, though lending is allowed"
+               (let [answer (ask! host kim company "Lend the drill once more" (lend-it "Drill"))]
+                 (is (empty? (:requests answer)))
+                 (is (str/includes? (:text answer) "It is already on loan."))))
+             (testing "the drill comes back"
+               (let [[request] (:requests (ask! host kim company "The drill is back" (use-action memory take-back {:tool "Drill"} {})))]
+                 (is (= [:open "Take Drill back"] ((juxt :status :says) request)))
+                 (answer! host sam request "do")))
+             (is (= #{["Drill" "Elena Example" :back] ["Ladder" "Elena Example" :out]} (loans host sam place)))
+             (in-order host))))))))
+
+(deftest an-invoice-is-checked-posted-and-corrected
+  (c/with-company {:prepare front-desk}
+    (fn [{:keys [sam kim place open] :as company}]
+      (open
+       (fn [host]
+         (let [memory (:memory place)
+               book (fn [actor args] (ops/invoke! host actor :book-report (merge place {:through "2026-12-31"} args)))
+               balance (fn [account] (:running (first (:rows (book kim {:view "ledger" :account account})))))
+               post! (fn [note amount] (do! host sam :post-entry (assoc place :date "2026-12-20" :note note
+                                                                         :lines (str "Expenses:Stock " amount "\nLiabilities:Suppliers -" amount))))]
+           (write! host sam place :save-file {:path "Orders/Drill bits.md" :text "# Drill bits\n\n10 boxes at 8.00 from Nordic Tools.\n\nTotal: 80.00\n"})
+           (write! host sam place :save-file {:path "Invoices/Nordic 114.md" :text "# Invoice 114\n\nFor [[Drill bits]], 10 boxes at 9.00.\n\nTotal: 90.00\n"})
+           (testing "the assistant compares the invoice with the order and the book"
+             (let [answer (ask! host kim company "Is invoice 114 right?"
+                                [(constantly ["shell" {:command (str "cat '/memories/" memory "/Invoices/Nordic 114.md'")}])
+                                 (constantly ["shell" {:command (str "cat '/memories/" memory "/Orders/Drill bits.md'")}])
+                                 (constantly ["simmis_book" {:memory memory :view "journal" :through "2026-12-31"}])
+                                 (fn [[invoice order journal]]
+                                   (let [[billed ordered] (map #(second (re-find #"(?m)^Total: (.+)$" %)) [invoice order])]
+                                     (str "Billed " billed ", ordered " ordered ", entries " (str/join ", " (map :narration (:rows journal))))))])]
+               (is (= "Billed 90.00, ordered 80.00, entries Opening capital" (:text answer)))))
+           (testing "only somebody who may edit the Memory posts it"
+             (is (= {:error :denied} (ops/invoke! host kim :post-entry (assoc place :command (c/id) :date "2026-12-20" :note "Invoice 114"
+                                                                              :lines "Expenses:Stock 90\nLiabilities:Suppliers -90"))))
+             (post! "Invoice 114" "90.00"))
+           (testing "a second entry takes the wrong one back, and both stay"
+             (let [wrong (:id (some #(when (= "Invoice 114" (:narration %)) %) (:rows (book sam {:view "journal"}))))]
+               (do! host sam :reverse-entry (assoc place :entry wrong :date "2026-12-21")))
+             (post! "Invoice 114, corrected" "80.00")
+             (is (= ["80.00" "-80.00"] (map balance ["Expenses:Stock" "Liabilities:Suppliers"])))
+             (is (= 4 (count (:rows (book kim {:view "journal"}))))))
+           (is (= [] (disorder host company ["Nordic" "Drill"])))))))))
+
+(deftest a-colleague-leaves
+  (c/with-company {:prepare front-desk}
+    (fn [{:keys [admin sam kim room place open move!] :as company}]
+      (let [memory (:memory place) kept (atom nil)
+            workspace (fn [host actor] (ops/invoke! host actor :workspace {:room room}))
+            recurring (fn [host actor] (frequencies (map #(get-in % [:plan :state]) (get-in (workspace host actor) [:automations :monitor :activities]))))
+            hand-over! (fn [host what] (ops/invoke! host admin :transfer (merge {:command (c/id) :person kim} what)))]
+        (open
+         (fn [host]
+           (let [suppliers (get-in (do! host sam :create-memory {:title "Suppliers"}) [:receipt :id])]
+             (do! host sam :link-memory {:destination room :memory suppliers :mode "attach" :permission "read"})
+             (do! host sam :set-monitor {:room room :action "start" :basis 0})
+             (write! host sam place :save-file {:path "Holidays.md" :text "# Holidays\n\nClosed on Monday." :proposal "new"})
+             (record! host sam place (str "Entities/" (c/id) ".md") ["customer"] {"party/name" "Elena Example"} "")
+             (let [answer (ask! host kim company "Lend the drill to Elena" (use-action memory lend {:tool "Drill" :to "Elena Example"} {:until until}))]
+               (reset! kept {:suppliers suppliers :request (:id (first (:requests answer)))}))
+             (is (= {:enabled 1} (recurring host sam)))
+             (testing "an admin hands on what somebody owned only once they are gone"
+               (is (= {:error :denied} (hand-over! host {:room room})))
+               (do! host admin :set-status {:person sam :status "suspended"})
+               (doseq [what [{:room room} {:memory suppliers}]] (is (:receipt (hand-over! host what))))))))
+        (move!)
+        (open
+         (fn [host]
+           (let [{:keys [suppliers request]} @kept]
+             (testing "the new owner has the room and the Memory"
+               (is (:manage-room? (c/entry host kim room)))
+               (is (= [suppliers] (map :id (:owned (ops/invoke! host kim :rooms {})))))
+               (is (= {:error :denied} (ops/invoke! host sam :workspace {:room room}))))
+             (testing "and sees what was left waiting"
+               (is (= ["Nobody decided: Holidays" (str "Nobody answered: Lend Drill to Elena Example until " (.format (LocalDate/parse until) day))]
+                      (disorder host company [])))
+               (doseq [decision ["proposed" "accepted"]]
+                 (is (:receipt (c/decide! host kim (first (c/proposals host kim)) decision)) decision))
+               (is (str/includes? (get-in (files host kim place {:path "Holidays.md"}) [:document :text]) "Closed on Monday"))
+               (do! host kim :answer-request {:room room :request request :answer "do"})
+               (is (= #{["Drill" "Elena Example" :out]} (loans host kim place))))
+             (testing "what ran again and again waits for the new owner to approve it"
+               (is (= {:held 1} (recurring host kim)))
+               (do! host kim :set-monitor {:room room :action "start" :basis (get-in (workspace host kim) [:automations :monitor :basis])})
+               (is (= {:held 1 :enabled 1} (recurring host kim))))
+             (testing "the assistant starts afresh, at the cost of the new owner"
+               (is (= {} (get-in (workspace host kim) [:models :workspaces])))
+               (is (= "Hello." (:text (ask! host kim company "Hello" [(constantly "Hello.")]))))
+               (is (= [{:room room :title "Launch" :spent 50}] (get-in (ops/invoke! host kim :rooms {}) [:settings :personal :credit :rooms]))))
+             (is (= [] (disorder host company ["Elena" "Holidays"]))))))))))
