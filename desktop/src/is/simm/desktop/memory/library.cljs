@@ -333,7 +333,7 @@
             (el/button {:disabled (boolean waiting) :on-click keep!} (str "Keep what the " kind " says")))))
       (mapv (fn [{:keys [says problem revision]}]
               (el/div {:key revision :class "file-toolbar draft-conflicts" :role "alert"}
-                (el/span {} (str "The Memory has changed since “" says "”. " problem))
+                (el/span {} (str "“" says "” does not fit the Memory any more. " problem))
                 (when take-out!
                   (el/button {:disabled (boolean waiting) :on-click #(take-out! revision)} "Take it out"))))
             steps))))
@@ -742,7 +742,7 @@
                 (el/div {}
                   (when-not (or readonly? (:entity editor))
                     (page-actions/bar document editor select! open! write! (boolean (or waiting (:refreshing? files)))))
-                  (collections/view document editor select! open! write! readonly? waiting wiki (not drafting?)))))
+                  (collections/view document editor select! open! write! readonly? waiting wiki))))
             document
             (el/div {:class "file-editor"}
               (page-actions/about (:action document))

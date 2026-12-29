@@ -226,13 +226,19 @@
           (is (= "It is already on loan." (:problem (act! owner draft "lend" (loan drill)))))
           (is (:receipt (act! owner draft "lend" (loan ladder))))
           (is (:receipt (act! owner draft "return" {:tool ladder}))))
+        (testing "it is undone at once, and can be done again"
+          (let [undo! (fn [{:keys [revision]}] (write! owner draft :arrange-files {:kind "undo" :revision revision}))]
+            (is (:receipt (undo! (:receipt (act! owner draft "lend" (loan ladder))))))
+            (is (nil? (:error (look owner draft))))
+            (is (:receipt (act! owner draft "lend" (loan ladder))))
+            (is (:receipt (act! owner draft "return" {:tool ladder})))))
         (testing "who may not change the Memory begins a draft with it"
           (is (= :denied (:error (act! ben nil "lend" (loan drill)))))
           (is (= :draft (:status (row ben (get-in (act! ben "new" "lend" (loan drill)) [:receipt :proposal]))))))
         (is (:receipt (write! owner nil :save-file {:path "Hours.md" :text "# Hours"})))
         (is (= [] (steps draft)) "other changes do not matter")
         (is (:receipt (accept! draft)))
-        (is (= ["Drill" "Ladder"] (loans)))))))
+        (is (= ["Drill" "Ladder" "Ladder"] (loans)))))))
 
 (deftest an-action-that-was-overtaken
   (with-tools

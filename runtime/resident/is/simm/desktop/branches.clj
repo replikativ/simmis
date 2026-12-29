@@ -723,19 +723,24 @@
   (let [id (:simmis.proposal/id proposal) k (view-key repository proposal) known (get @views id)]
     (if (= k (:key known))
       known
-      (let [{:keys [from haves]} (or (view-before repository proposal known) {:from live :haves (keep identity [(main-oid repository)])})
-            incoming {:oid (tip proposal) :source objects :haves haves}
-            made (try
-                   (checkout/with-workspace! from
-                     (fn [child]
-                       (let [made (exchange/stage-incoming! child incoming {:max-objects max-objects :author "simmis"
-                                                                            :message "Take in what changed in the Memory"})]
-                         ;; A stored commit does not know where its store is.
-                         (assoc made :steps (overtaken repository proposal live)
-                                :db (assoc (d/commit-as-db @live (d/commit-id @child)) :config (:config @live))))))
-                   (catch Exception e
-                     (when-not (:reason (ex-data e)) (log/error ::view-failed "A proposal cannot be shown" {:error (ex-message e)}))
-                     {:error (merge {:reason :unavailable} (select-keys (ex-data e) [:reason :path]))}))
+      (let [attempt (fn [f]
+                      (try (f)
+                           (catch Exception e
+                             (when-not (:reason (ex-data e)) (log/error ::view-failed "A proposal cannot be shown" {:error (ex-message e)}))
+                             {:error (merge {:reason :unavailable} (select-keys (ex-data e) [:reason :path]))})))
+            make (fn [{:keys [from haves]}]
+                   (attempt
+                    #(checkout/with-workspace! from
+                       (fn [child]
+                         (let [made (exchange/stage-incoming! child {:oid (tip proposal) :source objects :haves haves}
+                                                              {:max-objects max-objects :author "simmis"
+                                                               :message "Take in what changed in the Memory"})]
+                           ;; A stored commit does not know where its store is.
+                           (assoc made :db (assoc (d/commit-as-db @live (d/commit-id @child)) :config (:config @live))))))))
+            made (some-> (view-before repository proposal known) make)
+            ;; A record that a draft takes back was never in the Memory, though in the last view.
+            made (if (and made (not (:error made))) made (make {:from live :haves (keep identity [(main-oid repository)])}))
+            made (if (:error made) made (attempt #(assoc made :steps (overtaken repository proposal live))))
             k (when-not (some :slow? (:steps made)) k)]
         (get (swap! views #(assoc (if (or (% id) (< (count %) max-views)) % {}) id (assoc made :key k))) id)))))
 
@@ -806,6 +811,8 @@
                 branch (if next? (:simmis.proposal/branch prior) (free-branch conn (str "edits/" (files/slug title))))
                 given (cond-> {:command (parse-uuid command) :step step}
                         (not next?) (assoc :id (parse-uuid command) :title title :room room :status :draft
+                                           ;; The title says it, and the commit has what a program needs.
+                                           :text (when step "")
                                            :parent (:simmis.proposal/id prior)))]
             (check (if keep? (seq paths) (seq files)) :invalid)
             (let [made (with-commit! repository (if prior (commit-of conn (tip prior)) (main conn))

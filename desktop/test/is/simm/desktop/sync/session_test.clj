@@ -614,6 +614,11 @@
         (is (nil? (session/drafted in-draft {:op :save-file :path "A.md"} {:revision "r" :proposal id})))
         (is (nil? (session/drafted notes {:op :save-file :path "A.md"} {:revision "r"})))
         (is (nil? (session/drafted (layout/pane :room "studio") {:op :save-file :path "A.md"} saved)))))
+    (testing "an action is taken back in the draft"
+      (is (= {:label "Lent Drill in the draft"
+              :command (assoc named :op :arrange-files :kind "undo" :revision "r" :basis "r" :proposal id)}
+             (let [cmd (assoc named :op :run-action :command "1" :proposal id)]
+               (:undo (session/finish-command {:waiting cmd} cmd {:receipt {:revision "r" :proposal id} :said "Lent Drill"} false))))))
     (testing "the last change of files is taken back in the draft"
       (let [undo #(get-in (session/finish-command {:waiting %} % {:receipt {:revision "r" :proposal id}} false) [:undo])
             cmd (assoc named :op :arrange-files :command "1" :proposal id :files [{:path "A.md" :destination "B.md"}])]

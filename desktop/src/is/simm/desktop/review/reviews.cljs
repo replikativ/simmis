@@ -167,8 +167,8 @@
                   (str "This builds on “" title "”, which was not accepted."))
         :agreement "This merges cleanly into the Memory as it is now."
         :commits "The Memory already has these commits."
-        :steps (str (str/join " " (map (fn [{:keys [says problem]}] (str "“" says "”: " problem)) steps))
-                    " The Memory has changed since. Open a file with it to take that out.")
+        :steps (str (str/join " " (map (fn [{:keys [says problem]}] (str "“" says "” does not fit the Memory any more. " problem)) steps))
+                    " Open its files to take it out.")
         :proposal (str "Nobody is asked to decide yet. Only " (if mine? "you" (or (:author-name proposal) "its author"))
                        " and those who can change this Memory can read it.")
         explanation))))
