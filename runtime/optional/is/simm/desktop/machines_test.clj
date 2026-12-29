@@ -4,6 +4,7 @@
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [dvergr.room.capacity :as capacity]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
@@ -84,6 +85,9 @@ http.server.HTTPServer(('127.0.0.1', 8000), H).serve_forever()
                   (reach! {:reach "off"})
                   (is (= "may not connect to localhost" (says)))
                   (reach! {:reach "packages"})))
+              (testing "what they used is counted for the room"
+                (let [{:keys [cpu-us byte-seconds disk]} (get (programs/spent) (capacity/account (get-in host [:control :ctx])))]
+                  (is (< 500000 (or cpu-us 0))) (is (< (* 10 1048576) (or byte-seconds 0))) (is (pos? (or disk 0)))))
               (testing "it ends when the owner no longer wants any"
                 (is (:receipt (call :set-programs {:command (c/id) :room c/room :programs []})))
                 (is (nil? (memory)))

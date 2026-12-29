@@ -337,6 +337,18 @@ server says otherwise. The operating system counts and enforces it, so these
 figures are exact. **Room context** also shows what copies of these programs take on
 disk.
 
+### What rooms used
+
+Simmis writes down by the hour what each room used of the server: processor time, memory and disk for as
+long as programs held them, and what they exchanged with sites. Packages from PyPI and npm do not count,
+as one download serves all rooms. The person who owned the room at that time finds it in **Personal settings** under **What
+programs used this month by room**. Admins see the total of a person under **People**, not the
+rooms. It costs no credit.
+
+The operating system measures the processor, and memory is looked at about twice a second. When the
+server crashes, up to a minute of them is missing, and up to an hour of the disk. The memory of code
+that agents evaluate is written down too, but it is an estimate and not shown.
+
 ## Keep a business book
 
 The owner of a Memory can start one double-entry book in it under

@@ -7,7 +7,7 @@
                         org.replikativ/kabel {:mvn/version "0.3.150"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
   ;; Lets rooms keep programs running, with SIMMIS_MACHINES.
-  :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.40"}}}
+  :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.41"}}}
   ;; MIME parsing for offline import and optional Gmail checks. Briefkasten supplies offline IMAP copies.
   :mail {:extra-paths ["mail"]
          :extra-deps {org.replikativ/briefkasten {:git/url "https://github.com/replikativ/briefkasten.git"

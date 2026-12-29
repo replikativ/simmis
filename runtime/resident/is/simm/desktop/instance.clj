@@ -3,6 +3,7 @@
    Memories. Rooms open the same way whether they existed at the start or are
    created while running."
   (:require [dvergr.room.capacity :as capacity]
+            [dvergr.runtime.memory :as memory]
             [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.agents :as agents]
@@ -14,7 +15,9 @@
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.rooms :as rooms]
+            [is.simm.desktop.usage :as usage]
             [is.simm.desktop.worlds :as worlds]))
 
 (defn- add-assistant! [host {:keys [id owner home?]} desk]
@@ -47,6 +50,17 @@
         (doseq [{:keys [control notify!]} (vals (desks)) :when (= (:id room) (:id control))]
           (notify!))))
     #(capacity/on-level! key nil)))
+
+(defn- count-usage!
+  "Write down what the open rooms use of this server. Returns what ends that."
+  [organization desks]
+  (usage/start! organization
+                {:spent programs/spent
+                 :rooms (fn []
+                          (for [{:keys [control room-id] :as desk} (vals (desks))
+                                :let [world (:ctx control) account (capacity/account world)] :when account]
+                            {:account account :room (access/id room-id) :person (access/id (access/owner desk))
+                             :code (get-in (memory/status world) [:heap :held])}))}))
 
 (defn with-instance
   "Open everything under `path` and call `serve` with the host that
@@ -94,10 +108,11 @@
                 (ops/with-memory-tools host
                   (fn []
                     (reset! runtime host)
-                    (let [end! (show-memory-levels! (:desks host))]
+                    (let [end! (show-memory-levels! (:desks host)) end-usage! (count-usage! organization (:desks host))]
                       (try (serve host)
                            (finally
                              (end!)
+                             (end-usage!)
                              (reset! runtime nil)
                              (try (batches/close! (:batches base))
                                   (finally (worlds/close! (:worlds base)))))))))))))))))))
