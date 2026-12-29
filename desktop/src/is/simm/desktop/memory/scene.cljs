@@ -21,17 +21,18 @@
 
 (defn view
   "The scene that `text` describes, saved or not. `target` can name the `:copy` to begin with."
-  [{:keys [path text]} {:keys [copy] :as target} dispatch!]
+  [{:keys [path text revision]} {:keys [copy] :as target} dispatch!]
   (el/div {:class "scene-view"}
     (el/div {:class "scene-bar"})
     (el/element :iframe
-      {:key (str path (hash text) copy (select-keys target [:room :memory :generation :playtest])) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
+      {:key (str path (hash text) copy (when (and text (str/includes? text "// @asset")) revision)
+                 (select-keys target [:room :memory :generation :playtest])) :sandbox "allow-scripts" :class "scene-frame" :src "/scene.html"
        :title (str "Scene · " (last (str/split path #"/")))
        :on-load (fn [event]
                   (let [frame (.-currentTarget event)]
                     (when-not (.hasAttribute frame "data-requested")
                       (.setAttribute frame "data-requested" "true")
-                      (dispatch! [:show-scene (assoc target :path path) frame text]))))})))
+                      (dispatch! [:show-scene (assoc target :path path :revision revision) frame text]))))})))
 
 (defn- tag [name text & [class]]
   (let [e (.createElement js/document name)]
@@ -97,15 +98,19 @@
   (let [channel (js/MessageChannel.)
         port (.-port1 channel)
         viewer (str (random-uuid))
-        file (-> target (dissoc :copy) (assoc :path (rules-of path)))
+        file (-> target (dissoc :copy :revision) (assoc :path (rules-of path)))
+        declarations (when code (filter #(str/starts-with? (str/trim %) "// @asset") (str/split-lines code)))
+        preview (when (and (not (:playtest file)) (seq declarations))
+                  {:revision (:revision target) :declarations (str/join "\n" declarations)})
         bar (.querySelector (.-parentElement frame) ".scene-bar")
         link (atom nil) ended (atom false)
         answered (atom (js/performance.now))
         started (atom false)
-        start! (fn [source]
+        start! (fn [source assets]
                  (when (and source (compare-and-set! started false true))
                    (reset! answered (js/performance.now))
-                   (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code source :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])))
+                   (.postMessage (.-contentWindow frame) #js {:type "simmis:scene" :code source :assets (clj->js assets)
+                                                              :me #js {:id viewer :name me}} "*" #js [(.-port2 channel)])))
         ;; Each try to connect has a number, so that nothing late from an earlier one counts.
         tries (atom 0) heard (atom 0) now (atom nil) beat (atom nil)
         ;; The slider follows the pointer, not the answers to it.
@@ -196,20 +201,23 @@
                                (when-let [{:keys [close!]} @link] (reset! link nil) (close!))
                                (open!))
                             15000)
-             (-> (js/fetch "/world" #js {:method "POST" :body (pr-str {:file file :viewer viewer})
+             (-> (js/fetch "/world" #js {:method "POST" :body (pr-str {:file file :viewer viewer :preview preview})
                                          :headers #js {"Content-Type" "application/edn" "Authorization" (str "Bearer " token)}})
                  (.then (fn [^js r]
                           (if (.-ok r)
                             (.then (.text r)
                                    (fn [text]
-                                     (let [{:keys [ticket address code]} (edn/read-string text) ^js before @now]
+                                     (let [{:keys [ticket address assets problem] source :code} (edn/read-string text) ^js before @now]
                                        (when (current?)
-                                         (start! code)
-                                         (reset! link (connect! address ticket #(when (current?) (receive! %))
+                                         (when-not problem (start! (or source code) assets))
+                                         (if-not ticket
+                                           (do (reset! heard this)
+                                               (problem! (or problem "The scene runs without a world.")))
+                                           (reset! link (connect! address ticket #(when (current?) (receive! %))
                                                                 #(when (current?)
                                                                    (problem! @fault)
                                                                    (when-let [branch (if before (.-branch before) copy)] (act! "show" branch)))
-                                                                #(when (current?) (reset! link nil) (again!))))))))
+                                                                #(when (current?) (reset! link nil) (again!)))))))))
                             (when (current?)
                               (reset! heard this)
                               (problem! (if (= 404 (.-status r))
@@ -265,5 +273,5 @@
                         (screen-controls frame bar) own numbers issue)
       (reset! beat (js/setInterval pulse! 2000))
       ;; A playtest waits for the server to return the scene from its pinned version.
-      (when-not (:playtest target) (start! code))
+      (when-not (or preview (:playtest target)) (start! code nil))
       (open!))))

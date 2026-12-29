@@ -19,6 +19,7 @@
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
@@ -352,7 +353,20 @@
         (if (and tx (= tx (:tx prior)))
           (:pair prior)
           (let [[rules code] (mapv files/decode (branches/playtest-files branches memory pin [path scene]))
-                pair {:text rules :code code}]
+                ;; Only a renderer needs media. Recheck access around the
+                ;; complete read, including when the pair came from the cache.
+                pair (cond-> {:text rules :code code}
+                       (and code (str/includes? code "// @asset"))
+                       (assoc :load-assets
+                              (fn []
+                                (check!)
+                                (let [before (:max-tx @live)
+                                      base (str/replace path #"\.model\.clj$" "")
+                                      result (assets/bundle base code
+                                                            #(first (branches/playtest-files branches memory pin [%])))]
+                                  (check!)
+                                  (require! (= before (:max-tx @live)) :stale)
+                                  result))))]
             (check!)
             (require! (and rules code) :missing)
             (require! (= tx (:max-tx @live)) :stale)

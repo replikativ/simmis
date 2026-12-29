@@ -1,0 +1,46 @@
+(ns is.simm.desktop.scene-assets
+  "A scene can read only the media it names under NAME.assets/. Resolve
+   once before startup, so loading a frame never needs a network capability."
+  (:require [clojure.string :as str]
+            [is.simm.desktop.large :as large])
+  (:import [java.util Base64]))
+
+(def ^:private formats
+  {"glb" "model/gltf-binary" "webp" "image/webp" "jpg" "image/jpeg" "jpeg" "image/jpeg"
+   "png" "image/png" "ktx2" "image/ktx2" "ogg" "audio/ogg" "wav" "audio/wav" "mp3" "audio/mpeg"})
+
+(def max-size (* 4 1024 1024))
+(def max-total (* 8 1024 1024))
+
+(defn- problem! [message]
+  (throw (ex-info message {::problem true})))
+
+(defn- media-type [path]
+  (when (and (<= 1 (count path) 160)
+             (every? #(re-matches #"[a-zA-Z0-9][a-zA-Z0-9._-]*" %) (str/split path #"/" -1)))
+    (get formats (some-> (second (re-find #"\.([^.]+)$" path)) str/lower-case))))
+
+(defn bundle
+  "read! is restricted to the source of code. Return no partial set on failure."
+  [base code read!]
+  (try
+    (let [names (->> (str/split-lines code)
+                     (keep #(second (re-matches #"[ \t]*// @asset[ \t]+(.*)" %)))
+                     (map str/trim) distinct (take 33) vec)]
+      (when (> (count names) 32) (problem! "A scene can declare up to 32 assets."))
+      (when (seq names)
+        (let [left (volatile! max-total)]
+          {:items
+           (mapv (fn [name]
+                   (let [mime (media-type name)
+                         _ (when-not mime (problem! (str "Invalid scene asset name or format: " (subs name 0 (min 160 (count name))))))
+                         path (str base ".assets/" name)
+                         ^bytes raw (read! path)]
+                     (when (or (nil? raw) (large/pointer raw))
+                       (problem! (str "Scene asset unavailable: " path)))
+                     (when (or (> (alength raw) max-size) (neg? (vswap! left - (alength raw))))
+                       (problem! (str "Scene asset exceeds 4 MiB per file or 8 MiB in total: " path)))
+                     [name mime (.encodeToString (Base64/getEncoder) raw)]))
+                 names)})))
+    (catch clojure.lang.ExceptionInfo e
+      (if (::problem (ex-data e)) {:problem (ex-message e)} (throw e)))))

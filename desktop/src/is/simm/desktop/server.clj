@@ -25,6 +25,7 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.room-client :as client]
             [is.simm.desktop.trusted-review :as review]
+            [is.simm.desktop.telegram-connection :as telegram]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -35,6 +36,7 @@
             [is.simm.desktop.screens :as screens]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.models :as models]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as organization]
@@ -319,9 +321,9 @@
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
                    (ops/actions host actor))
       shared (assoc :room-mail shared)
-      external (assoc :external (-> external
-                                    (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))
-                                    (dissoc :expires)))
+      external (assoc :external (cond-> (dissoc external :expires)
+                                  (:expires external)
+                                  (assoc :remaining-ms (max 0 (- (:expires external) ((get-in host [:external :now])))))))
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -513,6 +515,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (and (= uri "/conversation-source") (#{:pair :cancel} (:action data)))
+      (respond (telegram/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
       (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/google/verify")
@@ -586,20 +590,44 @@
         (catch clojure.lang.ExceptionInfo e
           (when-not (:reason (ex-data e)) (throw e)))))))
 
-(defn- world! [{:keys [live] :as host} ^HttpExchange exchange]
+(defn- preview-assets
+  "An unsaved scene can name media at the revision open in the editor.
+   The published world still follows the live rules."
+  [host actor file {:keys [revision declarations]}]
+  (when (and (string? revision) (string? declarations)
+             (string? (:path file)) (str/ends-with? (:path file) ".model.clj"))
+    (let [target (assoc (select-keys file [:room :memory :generation]) :revision revision :download true)]
+      (assets/bundle
+       (str/replace (:path file) #"\.model\.clj$" "") declarations
+       (fn [path]
+         (when-let [encoded (get-in (ops/invoke! host actor :files (assoc target :path path)) [:document :base64])]
+           (.decode (java.util.Base64/getDecoder) ^String encoded)))))))
+
+(defn- world! [{:keys [live fence] :as host} ^HttpExchange exchange]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
-        {:keys [file viewer]} (payload exchange false)
+        {:keys [file viewer preview]} (payload exchange false)
         actor (:actor (active host token))]
     (cond
       (not actor) (reply! exchange 401 {:error :signed-out})
       (not (and (map? file) (string? viewer) (<= 8 (count viewer) 64))) (reply! exchange 400 {:error :invalid})
       :else
-      (let [source (world-source host token actor file)]
-        (if-let [{:keys [key code]} (source)]
-          (if-let [ticket (live/ticket! @live key {:viewer viewer :actor actor :source source})]
-            (reply! exchange 200 (cond-> ticket code (assoc :code code)))
-            (reply! exchange 409 {}))
-          (reply! exchange 404 {}))))))
+      (let [source (world-source host token actor file)
+            {:keys [key code load-assets]} (source)
+            media (if (contains? file :playtest)
+                    (when load-assets
+                      (try (load-assets)
+                           (catch clojure.lang.ExceptionInfo e
+                             (if (:reason (ex-data e)) ::unavailable (throw e)))))
+                    (when preview (locking fence (preview-assets host actor file preview))))]
+        (cond
+          (not= actor (locking fence (:actor (active host token)))) (reply! exchange 401 {:error :signed-out})
+          (= ::unavailable media) (reply! exchange 404 {})
+          (:problem media) (reply! exchange 200 {:problem (:problem media)})
+          key (if-let [ticket (live/ticket! @live key {:viewer viewer :actor actor :source source})]
+                (reply! exchange 200 (cond-> ticket code (assoc :code code) media (assoc :assets (:items media))))
+                (reply! exchange 409 {}))
+          media (reply! exchange 200 {:assets (:items media)})
+          :else (reply! exchange 404 {}))))))
 
 (defn- local-narrator []
   ;; The Dvergr speech chain tries hosted services first. Do not offer
@@ -746,6 +774,7 @@
                                       (inc (.getPort (.getAddress server))))
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
+          host (telegram/start! host executor)
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host))))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))
@@ -887,6 +916,7 @@
                                                     (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
+                                  :external (telegram/configuration reviewers (setting "SIMMIS_TELEGRAM" map? "one dedicated group bot"))
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login

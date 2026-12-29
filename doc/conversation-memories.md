@@ -1,8 +1,8 @@
 # Mail and room conversations
 
-[E7–E9 and E11 in the specification](spec.md#conversation) cover room threads,
-controlled mail access and the [Telegram rehearsal](#try-a-simulated-group).
-This design proposes how to implement it. [Open questions](spec.md#open) remain
+[E7–E9 and E11–E12 in the specification](spec.md#conversation) cover room threads,
+controlled mail access, the [Telegram rehearsal](#try-a-simulated-group)
+and [live group reading](#read-a-live-telegram-group). [Open questions](spec.md#open) remain
 about consent, retention, agents and delivery. The native view grants no new access.
 
 ## One conversation, two audiences
@@ -607,29 +607,103 @@ DVERGR_HOME="$(mktemp -d)" clojure -M:server:test -e \
 Each demo runs one in-memory group with a 30-minute access limit. It accepts up to
 100 messages including simulated sends and 500 incoming updates including
 edits. It has partial history, no recovery after restart and no durable
-external drafts. Changing views can discard unsent group text. The ordinary
-desktop has no Telegram receiver or delivery credentials.
+external drafts. Changing views can discard unsent group text. Live access is disabled by default.
 
-### Telegram group first, Slack channel second
+### Read a live Telegram group
 
-For a live founders' group, plan to connect the bot once under **Connections**. Pair the
-exact group using a single-use challenge confirmed by an authorized group admin
-and the signed-in owner in Simmis. Show participants what the bot can read and
-where it will appear. Bind the bot and numeric chat ID, then approve the selection
-and Founders roster under E8. A topic can narrow the selection. Preserve message
-ID, topic and direct reply independently. Sam's Telegram identity grants no
-Simmis membership. Joining Founders grants no access to other bot chats.
+This optional Linux desktop pilot gives one owner a **temporary read-only
+view** in one existing room. The operator provisions a dedicated bot. The
+owner starts it from that room. No bot starts on its own. The application
+does not send messages, register commands, transcribe voice, give the group
+to an agent or add Telegram senders to the room.
 
-Start with directed messages. [Privacy mode](https://core.telegram.org/bots/features#privacy-mode)
-limits which events the bot receives. Receiving ordinary discussion requires
-deliberate bot configuration and group approval. Mark coverage partial, including
-after outages. Do not promise old history or complete deletion notices. Stop on
-lost access or a changed group identity until reauthorized. Agent access, voice
-transcription and retention need separate approval and provider policy review.
+#### Configure the host
 
-Use one update receiver for the bot. Deduplicate updates across restarts and
-route a group to exactly one ingestion path. The
-[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.458/src/dvergr/adapters/core.clj#L145)
+1. Set up the owner's [independent terminal reviewer](mcp.md#pair-a-local-reviewer)
+   with `SIMMIS_REVIEW_SOCKET`. The configured person must manage the room.
+   Keep the host identity, token file and reviewer separate from agents.
+2. Use a dedicated bot from [BotFather](https://t.me/BotFather) with
+   [Group Privacy](https://core.telegram.org/bots/features#privacy-mode)
+   enabled. Add it as an ordinary member. Leave webhooks off. Stop any
+   daemon using this bot. Polling consumes updates across **all** chats of
+   that bot, including ignored messages. Never share it with another service.
+3. Give the host the token in an absolute, host-owned regular file with mode
+   0600 or 0400 in a private directory outside Memories, the web root and
+   the repository. Keep the token out of environment settings and chat.
+   The numeric prefix before the colon identifies the bot.
+4. In Founders, **Copy link** on a room message. The first UUID after
+   `simmis:message/` identifies the room. Replace all four example values
+   below and restart the desktop. Unset this variable to disable the feature.
+
+```sh
+export SIMMIS_TELEGRAM='{:room "5253e211-a4b4-4788-a428-52d078c0a4a5" :bot 123456789 :handle "@FoundersBot" :token-file "/run/simmis/founders.token"}'
+```
+
+#### Pair and share
+
+1. In Founders choose **Pair Telegram**. Confirm that Simmis may consume
+   the bot's updates for up to 30 minutes. The host verifies the bot identity,
+   privacy setting and absence of a webhook.
+2. A group administrator posts the displayed `/pair@FoundersBot …` command
+   in the intended group within two minutes, as themselves. Simmis checks
+   the bot's membership and the sender's numeric ID against Telegram's
+   [administrator list](https://core.telegram.org/bots/api#getchatadministrators).
+3. Within three minutes of the match, run the reviewer in a separate terminal
+   on the host. Choose **Separate**, **Interleaved** or **Mirror** and press
+   **Attach group**. Check the group and bot IDs, room, readers and expiry
+   on the terminal before typing `READ`. Cancel if anything looks wrong.
+
+```sh
+python3 scripts/review.py "$XDG_RUNTIME_DIR/simmis-review/review.sock"
+```
+
+4. Open **How to share**. Before sharing the prefix, tell participants the
+   purpose, exact readers, expiry and withdrawal command. For example, if
+   the reviewed readers are Ada and Kim, the owner could post this notice
+   themselves, replacing the example prefix and time.
+
+   > To show your own text and edits to Ada and Kim in Simmis Founders for
+   > meeting planning until 15:30, start the message with
+   > `/share@FoundersBot 3b70ae25 `. Ordinary chat stays out. To remove all
+   > your messages from this Simmis view, send `/forget@FoundersBot`. Deleting
+   > a Telegram message alone may leave it visible here. Readers can copy text.
+
+5. Sam sends `/share@FoundersBot 3b70ae25 Wednesday works` with the current
+   prefix. Only **Wednesday works** and attribution appear in the room.
+   Replies refer only to other visible messages. An edit that removes the
+   prefix withdraws the message if Telegram delivers the edit. The forget
+   command affects only its author. It does not delete anything on Telegram.
+
+#### Limits and withdrawal
+
+The access window starts at pairing initiation. This is a live view in
+memory. Acknowledging an update consumes it, with no durable import, restart
+recovery or backfill. Only explicit shares using this attachment's new code
+are eligible. Ordinary chat, forwarded posts and media are ignored. The view
+holds at most 100 messages at once. At 500 accepted messages and edits the
+session closes. [Telegram can drop pending updates after 24 hours](https://core.telegram.org/bots/api#getting-updates)
+and does not report every deletion. Always treat history as partial.
+
+**Detach** ends sharing. A change in the reviewed room audience or ownership,
+signing out of the initiating session, expiry, a reported bot membership change,
+group migration or a stopped receiver ends the view. The host discards the
+messages. An opaque organizational reference can survive a crash but cannot
+reopen a group. Pair again for a fresh review. If the host reports Telegram
+unavailable, check the token file, group privacy, webhook and other pollers.
+
+Before enabling a group, review [Telegram's bot terms](https://telegram.org/tos/bot-developers)
+and [content licensing terms](https://telegram.org/tos/content-licensing).
+Group administration alone does not establish consent for reuse. Keep
+ordinary discussion, third-party material and AI processing out of this pilot.
+
+### Further integration
+
+The [Dvergr receiver](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/channels/telegram.clj)
+delivers updates in order. The host consumes a selected event after applying
+it to the temporary view. A future retained import needs an encrypted store,
+deletion and restart recovery, with durable publication before acknowledgement.
+The
+[pinned Dvergr adapter](https://github.com/replikativ/dvergr/blob/v0.2.460/src/dvergr/adapters/core.clj#L145)
 relays the whole room via `mirror-room!`. Its `inbound!` posts as a user to
 the routed agent. Keep both out of attached sources. Before enabling any
 delivery, test that a bot echo, edit or replay changes one item at most and
@@ -660,12 +734,12 @@ is required.
 | 4. Discuss in a room | Attach one approved selection to Sales. Show Conversations first, then optional Chat interleaving. Add local discussion bindings and neutral roots. | Two simultaneous comments and a crash leave one root and both comments. A second room has its own discussion. A hidden reply changes nothing visible. Approving it updates the first thread. Test a forged mention and an active wiki with zero Runs or spend. Detachment leaves local posts only. |
 | 5. Draft and simulate | Private text review and simulated outbox are available. Durable drafts, attachments and independently authorized agent assistance remain planned. | A changed recipient, newer relevant reply, removed attachment or expired permission invalidates approval. Forked and retried commands perform zero provider writes. |
 | 5a. Group rehearsal | Attach one simulated Telegram group (E11). | Switch all three displays on one attachment. Revoke during a read. Confirm no room post, agent request or provider write from incoming text. |
+| 5b. Read a live group | Offer a dedicated bot to one owner and room (E12). | Simulate Bot API calls. Verify group and administrator checks, directed text, edits, withdrawal and logout. |
 | 6. Deliver | Enable Gmail first, then SMTP per adapter once the delivery contract is proven. Keep chat bridges deferred. | Race revocation against dispatch, duplicate acknowledgement, restart after claim and partial acceptance. Record each result once. An uncertain attempt never sends twice. |
 
 When implementing each step, use E7 for native ordering, E8 for controlled reads
 and E9 for discussion and delivery. E9 covers local discussion in the controlled
-test and private reply simulation in mail Memories. E11 exercises Chat interleaving with a simulated group. Live sharing and
-external delivery remain planned.
+test and private reply simulation in mail Memories. E11 exercises Chat interleaving with a simulated group. E12 adds a temporary read-only group. Retained sharing and external delivery remain planned.
 
 **Questions before wider use.** Should one shared selection serve multiple rooms
 with identical audiences? Should prior internal notes ever be carried to a

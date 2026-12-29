@@ -59,7 +59,7 @@
   "The part of the desktop that a scene talks to."
   "<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%}</style>
 <script type=application/json id=job>JOB</script><iframe sandbox=allow-scripts></iframe><script>
-const {code, frames, look} = JSON.parse(document.getElementById('job').textContent);
+const {code, frames, look, assets} = JSON.parse(document.getElementById('job').textContent);
 const frame = document.querySelector('iframe'), {port1: port, port2} = new MessageChannel(), wait = ms => new Promise(r => setTimeout(r, ms));
 let began, answered;
 const begin = new Promise(r => began = r);
@@ -70,7 +70,7 @@ port.onmessage = ({data}) => {
 };
 const settle = (readText = false) => new Promise(r => { answered = r; port.postMessage({type: 'ping', readText}); });
 frame.onload = async () => {
-  frame.contentWindow.postMessage({type: 'simmis:scene', code, me: {id: 'agent', name: 'Agent'}}, '*', [port2]);
+  frame.contentWindow.postMessage({type: 'simmis:scene', code, assets, me: {id: 'agent', name: 'Agent'}}, '*', [port2]);
   await begin;
   for (const f of frames) { port.postMessage({type: 'frame', frame: f}); await wait(100); await settle(); }
   port.postMessage({type: 'look', ...look});
@@ -81,8 +81,8 @@ frame.onload = async () => {
 frame.src = '/scene.html';
 </script>")
 
-(defn- job-page ^bytes [{:keys [code frames from at]}]
-  (let [job (json/write-value-as-string {:code code :frames "FRAMES" :look {:from from :at at}})
+(defn- job-page ^bytes [{:keys [code frames from at assets]}]
+  (let [job (json/write-value-as-string {:code code :frames "FRAMES" :look {:from from :at at} :assets (:items assets)})
         ;; The frames are JSON already.
         job (str/replace-first job "\"FRAMES\"" (str "[" (str/join "," frames) "]"))]
     (.getBytes (str/replace-first stage "JOB" (str/replace job "<" "\\u003c")) "UTF-8")))

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 profile=$(mktemp -d)
 export XDG_STATE_HOME="$profile"
-unset SIMMIS_GMAIL_OAUTH_FILE SIMMIS_REVIEW_SOCKET SIMMIS_MAIL_SOURCES SIMMIS_ROOM_CALENDARS SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
+unset SIMMIS_TELEGRAM SIMMIS_GMAIL_OAUTH_FILE SIMMIS_REVIEW_SOCKET SIMMIS_MAIL_SOURCES SIMMIS_ROOM_CALENDARS SIMMIS_CREDENTIAL_KEY_FILE SIMMIS_GIT_REMOTES SIMMIS_DEV_AUTOLOGIN SIMMIS_LUNA SIMMIS_MODELS SIMMIS_AGENT_MODELS
 unset SIMMIS_START_CREDIT SIMMIS_START_ALLOWANCE SIMMIS_URL SIMMIS_ADMIN_EMAIL SIMMIS_ADMIN_NAME
 # Recorded studies and site templates belong to the launching demo profile.
 unset SIMMIS_ROOM_TEMPLATE SIMMIS_STUDIO_COMPARISON "${!SIMMIS_SHOP_@}"
@@ -68,7 +68,7 @@ if [[ -z ${2:-} || ${2:-} == --units ]]; then
   # importer has a different classpath and must load its own dependencies.
   (cd desktop && CLJ_CONFIG="$profile/mail" clojure -M:mail:test -m is.simm.desktop.mail-import-test)
   (cd desktop && DVERGR_HOME="$profile/server-test" clojure -J-Dsimmis.test.room-mail=true -M:server:test -m is.simm.desktop.server-test)
-  (cd desktop && node test/word.cjs)
+  (cd desktop && node test/word.cjs && node test/scene-motion.cjs)
 fi
 if [[ ${2:-} == --units ]]; then exit; fi
 if [[ ${2:-} == --wiki ]]; then
@@ -76,7 +76,7 @@ if [[ ${2:-} == --wiki ]]; then
   # The Memory of the Team room in desktop/test/company.cjs. Its id follows from the room's.
   echo '{"3454dc9e-ab69-5e28-b78c-8d212d4d3d83" {:url "https://example.invalid/notes.git" :branch "notes"}}' >"$SIMMIS_GIT_REMOTES"
 fi
-if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit ]]; then
+if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit || ${2:-} == --scene ]]; then
   start
   node desktop/test/browser.cjs "$2"
   stop

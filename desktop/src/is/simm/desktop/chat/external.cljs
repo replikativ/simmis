@@ -24,10 +24,33 @@
             [[:separate "Separate"] [:interleaved "Interleaved"] [:mirror "Mirror"]]))))
 
 (defn controls [{:keys [external editor pane] :as state} dispatch!]
-  (let [{:keys [provider mode version title owner? memory room]} external
+  (let [{:keys [provider mode version title owner? memory room live? phase handle reason share-command]} external
         {:keys [pending error]} (:source-status editor)
         open? (showing? state)]
-    (if (:offer? external)
+    (cond
+      (and live? (= :ready phase))
+      (el/div {:class "external-controls"}
+        (el/button {:class "thread-action" :disabled (boolean pending)
+                    :on-click #(when (js/confirm (str "Read and consume updates for the dedicated bot " handle
+                                                     " for up to 30 minutes? Unrelated updates will be discarded. "
+                                                     "Sharing needs a separate review."))
+                                 (request! state dispatch! {:action :pair}))}
+          "Pair Telegram")
+        (when (or error (= reason :failed))
+          (el/span {:role "alert"} "Telegram unavailable. Check the bot, privacy mode and polling access."))
+        (when (= reason :ended) (el/span {:role "status"} "Telegram access ended.")))
+
+      (and live? (#{:starting :waiting} phase))
+      (el/div {:class "external-controls"}
+        (if-let [command (:pair-command external)]
+          (el/div {}
+            (el/span {} "Ask a group admin to post this within two minutes ")
+            (el/element :code {:class "telegram-command"} command))
+          (el/span {:role "status"} "Checking the Telegram bot…"))
+        (el/button {:class "thread-action" :disabled (boolean pending)
+                    :on-click #(request! state dispatch! {:action :cancel})} "Cancel pairing"))
+
+      (:offer? external)
       (el/form {:class "external-controls"
                 :on-submit (fn [e]
                              (.preventDefault e)
@@ -35,10 +58,17 @@
                                        {:action :attach
                                         :mode (keyword (.get (js/FormData. (.-currentTarget e)) "mode"))}))}
         (el/span {} (str provider " · " title " via " (:handle external)
-                         " · Simulation for " (str/join ", " (:readers external))))
+                         (if live? " · Read only for " " · Simulation for ") (str/join ", " (:readers external))))
         (mode-select :separate (boolean pending) nil)
         (el/button {:type "submit" :class "thread-action" :disabled (boolean pending)} "Attach group")
+        (when live?
+          (el/span {} "Start the terminal reviewer before attaching. Only new /share text and edits appear."))
+        (when live?
+          (el/button {:class "thread-action" :type "button" :disabled (boolean pending)
+                      :on-click #(request! state dispatch! {:action :cancel})} "Cancel pairing"))
         (when error (el/span {:role "alert"} "Group attachment cancelled.")))
+
+      :else
       (el/div {:class "external-controls"}
         (el/button {:class "thread-action"
                     :on-click #(do (dispatch! [:window pane {}])
@@ -48,6 +78,14 @@
           (mode-select mode (boolean pending)
                        #(request! state dispatch! {:action :display :mode (keyword (.. % -target -value))}))
           (el/span {} (case mode :separate "Separate" :interleaved "Interleaved" :mirror "Mirror")))
+        (when share-command
+          (el/element :details {}
+            (el/element :summary {} "How to share")
+            (el/p {} (str "Readers until " (.toLocaleTimeString (js/Date. (:share-until external)))
+                          " · " (str/join ", " (:readers external))))
+            (el/p {} "Tell the group who can read messages and edits, why and until when. Then share this prefix.")
+            (el/element :code {:class "telegram-command"} share-command)
+            (el/p {} (str "Add a space and your text. To remove your messages, post /forget" handle "."))))
         (when owner?
           (el/button {:class "thread-action"
                       :on-click #(when (js/confirm (str "Remove " title " from this room for everyone?"))
@@ -85,8 +123,8 @@
 (defn inline [source row] (message source row nil))
 
 (defn view [{:keys [external pane editor] :as state} dispatch!]
-  (let [{:keys [provider title handle mode messages version full?]} external
-        mirror? (= mode :mirror)
+  (let [{:keys [provider title handle mode messages version full? live?]} external
+        mirror? (and (not live?) (= mode :mirror))
         {:keys [pending simulated]} (:source-status editor)
         target (some #(when (= (:source-reply editor) [version (:id %)]) %) messages)
         reply! #(dispatch! [:editor pane (assoc editor :source-reply (when % [version %]))])]
@@ -94,7 +132,7 @@
       (el/div {:class "conversation-heading"}
         (el/div {}
           (el/h2 {} (str provider " · " title))
-          (el/span {} (str "Simulation · Partial history · " handle)))
+          (el/span {} (str (if live? "Read only" "Simulation") " · Partial history · " handle)))
         (controls state dispatch!))
       (el/div {:class "conversation-scroll" :aria-label "Group messages" :role "log"
                :ref timeline/follow! :data-cursor "live"}
@@ -103,6 +141,8 @@
             (mapv #(message external % (when mirror? reply!)) messages)
             (el/p {} "No messages in this selection."))))
       (cond
+        live? (el/p {:class "room-notice"} (if full? "Message limit reached. New messages are hidden."
+                                             "Read only · Only explicitly shared text appears here."))
         full? (el/p {:role "status"} "This simulation is full.")
         (not mirror?) (el/p {:class "room-notice"} "Read only · Use Room chat for local posts.")
         :else

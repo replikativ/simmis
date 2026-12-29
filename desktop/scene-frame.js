@@ -35,7 +35,20 @@
       if (data.type === 'frame') { last = data.frame; listeners.forEach(f => f(last)); }
       if (data.type === 'look') dispatchEvent(new CustomEvent('simmis:look', {detail: data}));
     };
+    // Only the files declared for this instance cross the frame boundary.
+    const assets = new Map((event.data.assets || []).map(([name, type, data]) => [name, {type, data}]));
     const world = {
+      async file(name) {
+        const entry = assets.get(name);
+        if (!entry) throw Error('Undeclared scene asset: ' + name);
+        if (!entry.blob) {
+          const binary = atob(entry.data), bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+          entry.blob = new Blob([bytes], {type: entry.type});
+          delete entry.data;
+        }
+        return entry.blob;
+      },
       me: event.data.me,
       get frame() { return last; },
       onFrame(f) { listeners.add(f); if (last) f(last); return () => listeners.delete(f); },

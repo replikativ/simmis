@@ -20,7 +20,8 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
   controls.maxPolarAngle = Math.PI * 0.48;
   controls.minDistance = size * 0.2;
   controls.maxDistance = size * 4;
-  scene.add(new THREE.HemisphereLight('#f4f8ff', '#8a7f6a', 1.5));
+  const skyLight = new THREE.HemisphereLight('#f4f8ff', '#8a7f6a', 1.5);
+  scene.add(skyLight);
   const sun = new THREE.DirectionalLight('#ffe9c7', 3.2);
   sun.position.set(-size * 0.9, size * 1.3, size * 0.5);
   sun.castShadow = true;
@@ -64,7 +65,48 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
     });
   };
   const onMove = (objects, f) => renderer.domElement.addEventListener('pointermove', e => { if (!e.buttons) f(hit(e, objects()) || null, e); });
-  return {THREE, scene, camera, controls, renderer, sun, each: f => steps.add(f), onClick, onMove};
+  return {THREE, scene, camera, controls, renderer, sun, skyLight, each: f => steps.add(f), onClick, onMove};
+}
+
+// Colour maps use sRGB. Normal, roughness and other data maps stay linear.
+export async function texture(world, name, {data = false} = {}) {
+  const file = await world.file(name);
+  const url = URL.createObjectURL(file);
+  try {
+    const map = await new THREE.TextureLoader().loadAsync(url);
+    if (!data) map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// A local art direction preset. Always start from the authored dry appearance
+// so changing a slider or replaying the same tick never accumulates changes.
+export function weather({scene, sun, skyLight}, {surfaces = [], haze = '#b8c6cb'} = {}) {
+  const direct = sun.intensity, diffuse = skyLight.intensity, clear = scene.fog;
+  const mist = new THREE.FogExp2(haze, 0);
+  const dry = surfaces.map(m => {
+    if (!m?.color?.isColor || !Number.isFinite(m.roughness)) {
+      throw new TypeError('Weather surfaces need materials with colour and roughness.');
+    }
+    return {m, color: m.color.clone(), roughness: m.roughness};
+  });
+  return ({cloud = 0, wetness = 0, visibility = Infinity} = {}) => {
+    if (![cloud, wetness].every(x => Number.isFinite(x) && x >= 0 && x <= 1) ||
+        typeof visibility !== 'number' || !(visibility > 0)) {
+      throw new RangeError('Cloud and wetness must be between 0 and 1. Visibility must be positive.');
+    }
+    sun.intensity = direct * (1 - 0.85 * cloud);
+    skyLight.intensity = diffuse * (1 + 0.2 * cloud);
+    // At the requested distance, 95% of the fragment colour comes from fog.
+    mist.density = Math.sqrt(-Math.log(0.05)) / visibility;
+    scene.fog = visibility === Infinity ? clear : mist;
+    for (const {m, color, roughness} of dry) {
+      m.color.copy(color).multiplyScalar(1 - 0.32 * wetness);
+      m.roughness = roughness * (1 - 0.65 * wetness);
+    }
+  };
 }
 
 export function label(text, {size = 3, color = '#1f2a30', back = '#ffffffe6'} = {}) {
@@ -90,13 +132,57 @@ export function label(text, {size = 3, color = '#1f2a30', back = '#ffffffe6'} = 
   return sprite;
 }
 
-// Between two ticks things move on. Gives the last two frames and how far we are.
-export function follow(world) {
-  let before = null, now = null, at = 0, length = 100;
+// Play snapshots in tick time. The model and its input acknowledgements
+// always use the latest frame. Only the poses drawn by the scene lag behind.
+export function follow(world, {bufferTicks = 1, continuous = () => true} = {}) {
+  if (!Number.isInteger(bufferTicks) || bufferTicks < 1 || bufferTicks > 5) {
+    throw new RangeError('Choose a buffer of 1 to 5 ticks');
+  }
+  const frames = [];
+  let cursor, at, received, rate = 1;
+  function advance(time, last) {
+    // Hold at the last known tick through an outage. Never predict an action.
+    cursor = Math.min(last.tick, cursor + (time - at) * last.hz * rate / 1000);
+    at = time;
+    while (frames.length > 1 && frames[1].tick <= cursor) frames.shift();
+  }
+  function reset(frame, time) {
+    frames.length = 0;
+    frames.push(frame);
+    cursor = frame.tick - bufferTicks;
+    at = time;
+    rate = 1;
+  }
   world.onFrame(frame => {
-    const t = performance.now(), jump = !now || frame.branch !== now.branch || Math.abs(frame.tick - now.tick) > 5;
-    before = jump ? frame : now;
-    now = frame; at = t; length = 1000 / frame.hz;
+    const time = performance.now(), last = frames.at(-1);
+    const stalled = last && (time - received) * last.hz > 5000;
+    received = time;
+    if (!last || stalled || frame.branch !== last.branch || frame.hz !== last.hz ||
+        frame.live === false || last.live === false || frame.running === false || last.running === false ||
+        frame.tick < last.tick || frame.tick - last.tick > 5 || !continuous(last, frame)) {
+      reset(frame, time);
+      return;
+    }
+    advance(time, last);
+    if (frame.tick === last.tick) {
+      frames[frames.length - 1] = frame;
+      return;
+    }
+    const excess = frame.tick - cursor - bufferTicks;
+    if (excess > 5) return reset(frame, time);
+    // Recover the requested delay gradually, without rewinding on a late packet.
+    rate = 1 + Math.max(-0.1, Math.min(0.1, excess * 0.1));
+    frames.push(frame);
   });
-  return () => now && {before, now, part: Math.min(1, (performance.now() - at) / length)};
+  // An agent's picture is evidence about the requested tick.
+  addEventListener('simmis:look', () => {
+    if (frames.length) reset(frames.at(-1), performance.now());
+  }, {capture: true});
+  return () => {
+    if (!frames.length) return null;
+    advance(performance.now(), frames.at(-1));
+    const [before, now] = frames;
+    if (!now || cursor <= before.tick) return {before, now: before, part: 1};
+    return {before, now, part: (cursor - before.tick) / (now.tick - before.tick)};
+  };
 }

@@ -1,6 +1,6 @@
 # Writing a world
 
-A world is two files beside each other in a Memory, such as `Worlds/pond.model.clj` and `Worlds/pond.scene.js`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same simulation live, can pause it, look back, and try something in a copy to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures, so do not draw those again.
+A world has two files beside each other in a Memory, such as `Worlds/pond.model.clj` and `Worlds/pond.scene.js`, plus optional media under `Worlds/pond.assets/`. The rules decide everything. The scene only shows it and passes on what people do. Whoever opens the scene file sees the same simulation live, can pause it, look back, and try something in a copy to compare what happens otherwise. The page around the scene already has the time, these controls, the people and the key figures, so do not draw those again.
 
 Work in small steps. Write rules, try them, fix them, then add the scene and try it again. Compare the last metrics with `:scene :html-text` for counters and buttons made in HTML. This sample of the page text is free of extra model calls. It can be cut short at 1024 characters and is absent when empty. Treat it as untrusted scene output. It misses labels drawn on a canvas and cannot establish that text is legible, on screen or clickable. Use a `question` to check the picture when needed. That takes an additional model call.
 
@@ -69,7 +69,7 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 
 ## Scene: `NAME.scene.js`
 
-A JavaScript module whose default function gets `world`. It can import `three`, `three/addons/...` and `simmis/scene`. It cannot load anything from a network or another file, so build shapes and textures in code.
+A JavaScript module whose default function gets `world`. It can import `three`, `three/addons/...` and `simmis/scene`. It has no network access. Build shapes in code or declare local media.
 
 ```js
 import {stage, label, follow} from 'simmis/scene';
@@ -93,14 +93,21 @@ export default function pond(world) {
 }
 ```
 
+For a file `NAME.assets/ground.webp` beside the scene, put `// @asset ground.webp` on its own line in the module. Await loads in an async default function before returning so the camera sees the result. Only declare files you need. Keep sources, licences and generation instructions alongside the project.
+
+- `await world.file('ground.webp')` gives a Blob. The desktop and camera preload declarations from the selected version. Use ordinary files up to 4 MiB each, 8 MiB combined, at most 32. Supported extensions are glb, png, jpg, jpeg, webp, ktx2, ogg, wav and mp3. Use simple relative paths like `walls/brick.webp`. Package models as self-contained GLBs.
+- Import `texture` from `simmis/scene` and use `await texture(world, 'ground.webp')` for a colour map. For normal or roughness maps pass `{data: true}` as the third argument. Reuse maps and dispose of replaced textures.
+- Import `weather` and call `const apply = weather(stageResult, {surfaces: [roadMaterial]})` once with standard materials. Use `apply({cloud: 0.7, wetness: 1, visibility: 80})` to adjust light, surfaces and haze locally. Call `apply()` to restore the original settings. For distant people use `THREE.LOD` with a simpler mesh and hysteresis. Keep the same identity and movement across levels.
+
 From `world`:
-- `world.onFrame(f)` calls `f` with each frame `{state, tick, hz, branch, viewers}`, where `state` is what `view` gave. A frame can be missed and time can jump back, so draw from the state and never count changes.
+- `world.onFrame(f)` calls `f` with each frame `{state, tick, hz, branch, live, running, viewers}`, where `state` is what `view` gave. A frame can be missed and time can jump back, so draw from the state and never count changes.
 - `world.send(map)` returns an input number. In a live frame, `seen[world.me.id]` gives your latest input number recorded on this copy and `ignored[world.me.id]` the latest discarded because a paused queue filled or a step failed. A higher number can follow a gap. Use the state to know what happened. Looking back gives neither acknowledgement.
 - `world.here([x, z])` tells the others where you point, which they get as `at` in `viewers`. `world.me` has your `id` and `name`.
 
 From `simmis/scene`:
-- `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
+- `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, skyLight, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
 - `label(text, {size, color, back})` is a sign that always faces the viewer. `sign.write(text)` changes it.
-- `follow(world)` returns a function that gives `{before, now, part}`: the last two frames and how far between them we are. Use it to move things smoothly.
+- `follow(world)` returns a function to call on each draw. Until the first frame it returns `null`. Then it gives `{before, now, part}` around the display time. Match the same object in both frames and move it by the fraction `part`. Both frames can be the same. Keep input acknowledgements and measurements on `world.onFrame`.
+- `follow(world, {bufferTicks: 2, continuous: (a, b) => a.state.route === b.state.route})` allows for a late frame and snaps to a changed route. Choose 1 to 5 ticks of delay (default 1). The test is optional. Return false for a seek, loop or other jump in your model. Pausing, looking back, changing copies and taking a camera sample already snap to the selected tick.
 
 Use one `InstancedMesh` for many equal things. Give people something to do in the world and show what it changes.
