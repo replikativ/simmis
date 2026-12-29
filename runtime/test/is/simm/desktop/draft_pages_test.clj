@@ -1,8 +1,10 @@
 (ns is.simm.desktop.draft-pages-test
   "The pages, forms, workbooks and files of a Memory, in a draft."
   (:require [clojure.test :refer [deftest is testing]]
+            [is.simm.desktop.branches :as branches]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.git-server :as git]
             [is.simm.desktop.operations :as ops]
             [jsonista.core :as json]))
 
@@ -15,8 +17,16 @@
        (fn [host]
          (let [scope {:room c/room :memory c/memory :generation 1}
                conn ((:file-conn host) c/memory)
-               look (fn [actor proposal & [more]] (ops/invoke! host actor :files (merge scope (when proposal {:proposal proposal}) more)))]
-           (f {:host host :owner owner :ben ben :conn conn :look look
+               read-once (fn [actor proposal more]
+                           (ops/invoke! host actor :files (merge scope (when proposal {:proposal proposal}) more)))
+               look (fn [actor proposal & [more]]
+                      ;; A slow merge can take longer than an interactive read.
+                      (loop [left 2]
+                        (let [reply (read-once actor proposal more)]
+                          (if (and (pos? left) (= :preparing (:error reply)))
+                            (recur (dec left))
+                            reply))))]
+           (f {:host host :owner owner :ben ben :conn conn :look look :read-once read-once
                :head #(files/head conn)
                :main #(files/source conn % (files/head conn))
                :paths (fn [actor proposal] (into #{} (map :path) (:files (look actor proposal))))
@@ -83,7 +93,7 @@
 
 (deftest a-draft-shows-the-memory-as-it-is-now
   (with-draft
-    (fn [{:keys [host owner look text write! row decide!]}]
+    (fn [{:keys [host owner look read-once text write! row decide!]}]
       (is (:receipt (write! owner nil :save-file {:path "Hours.md" :text "# Hours\n\nMonday 9 to 5\n\nTuesday 9 to 5"})))
       (let [command (c/id)
             save #(write! owner "new" :save-file {:command command :basis % :path "Hours.md" :text "# Hours\n\nMonday 8 to 5\n\nTuesday 9 to 5"})
@@ -99,11 +109,18 @@
             (is (= "# Staff" (text owner draft "Staff.md")))
             (is (= 1 (:version (row owner draft))) "reading makes no version")
             (is (= :stale (:error (write! owner draft :save-file {:basis revision :path "Hours.md" :text "Late"}))))))
-        (testing "what the Memory hides is hidden there"
-          (is (:receipt (write! owner nil :save-file {:path "Secret.md" :text "# Secret"})))
-          (is (= "# Secret" (text owner draft "Secret.md")))
-          (is (:receipt (write! owner nil :arrange-files {:kind "hide" :files [{:path "Secret.md"}]})))
-          (is (nil? (text owner draft "Secret.md"))))
+        (testing "a slow refresh cannot show the previous view before or after hiding a page"
+          ;; Hold the repository so the worker cannot finish before this read.
+          (let [pending #(branches/call (:branches host) c/memory {:space :review}
+                           (fn [_]
+                             (with-redefs [git/longest-look-ms 0]
+                               (read-once owner draft {:path "Secret.md"}))))]
+            (is (:receipt (write! owner nil :save-file {:path "Secret.md" :text "# Secret"})))
+            (is (= {:error :preparing} (pending)))
+            (is (= "# Secret" (text owner draft "Secret.md")))
+            (is (:receipt (write! owner nil :arrange-files {:kind "hide" :files [{:path "Secret.md"}]})))
+            (is (= {:error :preparing} (pending)))
+            (is (= :missing (:error (look owner draft {:path "Secret.md"}))))))
         (testing "where both changed the same lines, it has those of the draft and says so"
           (is (:receipt (write! owner nil :save-file {:path "Hours.md" :text "# Hours\n\nMonday 10 to 5\n\nTuesday 9 to 5"})))
           (is (= ["Hours.md"] (:conflicts (look owner draft {:path "Hours.md"}))))

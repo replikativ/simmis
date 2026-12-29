@@ -602,7 +602,7 @@
    proposals of this Memory. Then those who watch are told once it is there."
   [{:keys [branches fence notify!] :as host} actor memory proposal]
   (locking fence (readable-row! host actor memory proposal))
-  (when-not (branches/view-current? branches memory proposal)
+  (when-not (branches/view branches memory proposal)
     (let [there (promise)]
       (.start (Thread/ofVirtual)
               #(try (branches/view! branches memory proposal)

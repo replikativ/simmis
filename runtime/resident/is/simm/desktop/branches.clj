@@ -686,16 +686,14 @@
         (get (swap! views #(assoc (if (or (% id) (< (count %) max-views)) % {}) id (assoc made :key k))) id)))))
 
 (defn view
-  "The last `viewed!` of a proposal, or nil. Never waits."
+  "Return a prepared view only while the proposal and Memory still match it.
+   Never wait for the repository lock. An older view can still help viewed!
+   prepare the next one, but cannot be shown."
   [service memory id]
   (when-let [repository (some->> (space-of service memory id) (opened service memory))]
-    (get @(:views repository) (parse-uuid id))))
-
-(defn view-current?
-  "Whether `view` has the last version of the proposal and of the Memory. Never waits."
-  [service memory id]
-  (when-let [repository (some->> (space-of service memory id) (opened service memory))]
-    (= (view-key repository (find! repository id)) (:key (view service memory id)))))
+    (let [cached (get @(:views repository) (parse-uuid id))]
+      (when (and cached (= (:key cached) (view-key repository (find! repository id))))
+        cached))))
 
 (defn view!
   "Bring `view` up to date."
