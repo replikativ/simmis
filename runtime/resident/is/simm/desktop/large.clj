@@ -18,6 +18,21 @@
 
 (def ^:private spare-bytes "What an upload leaves free on the disk." 2147483648)
 
+(def least-spare
+  "With less than this on the disk nothing new begins. A database that cannot write takes nothing any more until the
+   server is started again, so what has begun needs room to end."
+  (* 256 1024 1024))
+
+(defn left
+  "Bytes that are left where the database of `conn` is, nil for one in memory."
+  [conn]
+  (some-> (get-in @conn [:config :store :path]) io/file .getUsableSpace))
+
+(defn full?
+  "Whether the disk has no room for anything new. All stores are on one disk."
+  [conn]
+  (boolean (some-> (left conn) (< least-spare))))
+
 (defonce ^{:private true :doc "Bytes that the uploads of this moment were promised. All stores are on one disk."} reserved (atom 0))
 
 (defonce ^{:private true :doc "The open stores, by the store of their Memory."} stores (atom {}))

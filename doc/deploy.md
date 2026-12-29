@@ -141,6 +141,11 @@ no settings. Their limits of memory should fit into the computer together.
 | `/health/ready` | `ready` when every open database can be read and takes changes, and at least 256 MB of the disk are free. Otherwise status 503, and the log of the server says why. |
 | `/prometheus` | Measurements in the format of [Prometheus](https://prometheus.io), for who has the token. |
 
+**When the disk gets full**, rooms stop in steps. With less than 2 GB free no program starts and no large file is taken. With less
+than 256 MB nobody can post, save or start an agent. People can still read, and all goes on by itself once there is
+room. If something else fills the disk completely, databases may stop taking changes. The log then says
+`is.simm.desktop.health/closed`. Make room and start the server again.
+
 Docker starts a server again that ended, but not one that hangs. So let another computer ask for `/health/ready` every
 minute, and tell you when it fails. This one cannot report that it is gone.
 
