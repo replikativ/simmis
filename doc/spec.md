@@ -387,6 +387,13 @@ the others follow. An organization is such a room together with the rooms that f
   acknowledgement of the current request and revision. A correction supersedes both. The host
   supplies the events. This example grants no right to publish.
   `review_test/a-review-follows-the-current-assignment-across-runs`
+  In a measured exercise the program records one assignment before the host asks
+  an agent. Reopening it can inspect the Run and check its next draft version.
+  A missing receipt cannot start another Run. A correction before or during the
+  check invalidates the measurement. A score never counts as a reviewer's verdict.
+  `review_host_test/the-room-scores-one-revision-after-reopening`,
+  `review_host_test/a-missing-receipt-cannot-trigger-a-second-ask`,
+  `review_host_test/a-correction-during-the-check-discards-the-measurement`
 * **A8** Only the person the Run works for may steer it. A command enters the journal once.
   In the request thread, the asker can explicitly add guidance while the Run is active.
   Posting to the thread remains a separate action.

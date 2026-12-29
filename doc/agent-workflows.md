@@ -273,6 +273,59 @@ A provider's successful HTTP response proves neither acknowledgement nor approva
 The example models one review per workflow. It does not adjudicate competing
 reviewers, process access revocation or automatically retire an active Run.
 
+### Measure one agent revision
+
+The [evaluation adapter](../runtime/resident/is/simm/rooms/review_host.clj)
+runs the same review program with a private journal and two read-only
+operations. Use it from a trusted Simmis host. Give each exercise a fresh
+workflow UUID. Keep that ID and the Datahike store across restarts.
+
+The host approves a draft, the exact context preview and a checker. The
+checker takes the requested file as bytes and returns the number of cases
+that passed. Use the same checker for scripted and real agents. Keep the
+reference inputs outside the agent's reach. Treat the file as untrusted
+data. For a model, use the simulation interpreter. Never load an agent's
+source into the host REPL.
+
+```clojure
+(require '[is.simm.rooms.review-host :as review])
+(def exercise
+  (review/open!
+    {:host host :room room :actor owner
+     :storage {:conn private-conn :workflow workflow-id}
+     :evaluation {:checker checker-id :inputs inputs-id :seed seed}
+     :cases 12 :check count-passing-cases}))
+
+;; Once, after comparing the preview with the draft you chose.
+(review/start! exercise
+  {:memory memory :proposal (:id draft) :path "Plan.md"
+   :agent agent :route route :text instruction :context context})
+```
+
+Only the explicit start can spend credit. The program first commits a
+command ID and the approved basis. If the response disappears, reopen
+with the same options and call `review/advance!`. It checks the asker's
+receipt and the admitted Run. Inspect an unknown outcome before doing
+anything else. A pending journal delivery requires Dvergr reconciliation.
+The host must supply the same trusted checker when reopening. Identify
+its implementation, reference data and settings in `:evaluation`.
+
+Run `(review/follow! exercise await-change!)` on a separate worker. Supply
+a function that takes a buffered notification from the instance's
+`:wake!` callback and returns false on timeout or shutdown. Subscribe
+before starting the worker so a completion during inspection stays queued.
+Keep the callback itself nonblocking. A timeout pauses observation. Use
+the ordinary stop operation to stop a Run. Call `review/close!` after the
+worker returns. Closing the observer leaves the assignment in its journal.
+
+A completed, published and settled Run must have produced the immediate
+next version of this draft. The host reads the pinned file and checks the
+version again after scoring. A change yields `:stale`. A valid count yields
+`:matched` or `:mismatch`. An invalid count or checker failure is reported
+separately. The recorded result describes only that revision and those
+cases. The program cannot promote a draft or accept a proposal. Keep its
+private state behind the same access checks as the Run.
+
 ## Two execution modes, independent of how calls are paid for
 
 **Dvergr owns the loop.** This is the first path to ship. Dvergr chooses
