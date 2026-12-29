@@ -6,7 +6,9 @@
   (case issue
     :file-exists "File already exists. Attach the saved revision or choose another name."
     :invalid-file "Check the file name and contents."
-    :file-limit "Files can be up to 16 MiB, Word and Excel 4 MiB, and text you edit here 256 KiB."
+    :file-limit "Files can be up to 2 GiB, Word and Excel 4 MiB, and text you edit here 256 KiB."
+    :space "The disk of the server is nearly full. An admin has to make room first."
+    :erased "This file was erased for good, so it cannot be saved again."
     :attachment-limit "File saved. Shorten the message before attaching it."
     :last-admin "There has to be at least one admin."
     :joined "This person has already joined. Only they can change their password."

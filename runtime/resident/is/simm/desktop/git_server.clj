@@ -17,10 +17,12 @@
             [is.simm.desktop.comparison :as comparison]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.draft :as draft]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.organization :as organization]
@@ -221,14 +223,21 @@
             serve (fn [request options]
                     ((server/handler (merge {:prefix prefix :realm "Simmis" :max-pack-bytes exchange/max-pack
                                              :principal (constantly actor) :may? (comp may? :op)
+                                             :lfs (fn [_ create?] (large/store ((:file-conn host) memory) create?))
+                                             :origin origin :max-file-bytes contract/max-large-bytes
                                              :open (fn [_] (branches/serve branches memory space))}
                                             options))
                      request))]
         (when (may? :read) (organization/serve-git! organization (access/id memory)))
         (cond
           (and (may? :read) (hidden/some? ((:file-conn host) memory))
-               (or (str/ends-with? uri "/git-upload-pack") (str/includes? (or (:query-string request) "") "git-upload-pack")))
+               (or (str/ends-with? uri "/git-upload-pack")
+                   (and (str/includes? uri "/info/lfs/objects/") (#{:get :head} (:request-method request)))
+                   (str/includes? (or (:query-string request) "") "git-upload-pack")))
           (plain 403 "This Memory has hidden files, which a clone would contain. Until they are erased or shown again, it can only be pushed to.")
+          (and (= :put (:request-method request)) (may? :write)
+               (not (large/room? ((:file-conn host) memory) (some-> (get-in request [:headers "content-length"]) parse-long))))
+          (plain 507 "The disk of the server is nearly full.")
           (not (and (str/ends-with? uri "/git-receive-pack") (may? :write)))
           (serve request nil)
           :else
@@ -244,23 +253,33 @@
                           :body (fn [body] (with-open [^java.io.InputStream in body]
                                              (ByteArrayInputStream. (.readAllBytes in))))))))))))))
 
+(defn ring-request
+  "An HTTP request as a Ring map."
+  [^HttpExchange exchange]
+  (let [uri (.getRequestURI exchange)]
+    {:request-method (keyword (str/lower-case (.getRequestMethod exchange)))
+     :uri (.getPath uri) :query-string (.getRawQuery uri)
+     :headers (into {} (map (fn [[k v]] [(str/lower-case k) (str/join "," v)])) (.getRequestHeaders exchange))
+     :body (.getRequestBody exchange)}))
+
+(defn answer!
+  "Send a Ring response."
+  [^HttpExchange exchange {:keys [status headers body]}]
+  (doseq [[k v] headers] (.set (.getResponseHeaders exchange) k (str v)))
+  (if body
+    (with-open [^java.io.InputStream in body]
+      (let [length (some-> (get headers "Content-Length") str parse-long)]
+        ;; Zero is as long as it takes.
+        (.sendResponseHeaders exchange status (cond (nil? length) 0 (zero? length) -1 :else length))
+        (when-not (= 0 length) (with-open [out (.getResponseBody exchange)] (io/copy in out)))))
+    (.sendResponseHeaders exchange status -1)))
+
 (defn exchange!
   "Answer one HTTP request with `handler`. `origin` is the address that people
    know this server by."
   [handler ^HttpExchange exchange origin]
   (with-open [exchange exchange]
-    (let [uri (.getRequestURI exchange)
-          {:keys [status headers body]}
-          (handler {:request-method (keyword (str/lower-case (.getRequestMethod exchange)))
-                    :uri (.getPath uri) :query-string (.getRawQuery uri) :origin origin
-                    :headers (into {} (map (fn [[k v]] [(str/lower-case k) (str/join "," v)])) (.getRequestHeaders exchange))
-                    :body (.getRequestBody exchange)})]
-      (doseq [[k v] headers] (.set (.getResponseHeaders exchange) k (str v)))
-      (if body
-        (with-open [^java.io.InputStream in body]
-          (.sendResponseHeaders exchange status 0) ; as long as it takes
-          (with-open [out (.getResponseBody exchange)] (io/copy in out)))
-        (.sendResponseHeaders exchange status -1)))))
+    (answer! exchange (handler (assoc (ring-request exchange) :origin origin)))))
 
 (defn propose!
   "Make the changes of an agent or of an edit in Simmis a proposal, see
@@ -447,7 +466,7 @@
       side
       (let [bytes (branches/file branches memory proposal request)]
         (locking fence (may!))
-        {:document {:path path :side side :base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes bytes)}})
+        {:document (merge {:path path :side side} (files/contents (file-conn memory) bytes))})
 
       :else
       (let [found (branches/detail (with-checker host memory) memory proposal request)

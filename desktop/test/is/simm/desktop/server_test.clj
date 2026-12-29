@@ -172,6 +172,53 @@
         (is (= 404 (first (fetch (str (random-uuid))))))
         (is (= 401 (second (ticket! nil file))))
         (is (= 404 (first (fetch (first (ticket! token (assoc file :memory (str (random-uuid)))))))) "it grants nothing the person lacks")
+        (testing "what is too large for the history goes beside it, and is played in parts"
+          (let [video (byte-array (* 17 1024 1024)) _ (.nextBytes (java.util.Random. 1) video)
+                size (alength video)
+                head #(:revision (post "/command" token (merge scope {:op :files :folder "/"})))
+                cmd (fn [path] (merge scope {:op :save-file :command (str (random-uuid)) :path path :basis (head) :create-only true}))
+                ask (fn [token cmd size] (let [t (str (random-uuid))] [t (post "/ticket" token {:ticket t :upload cmd :size size})]))
+                send! (fn [ticket ^bytes body]
+                        (let [reply (.send ^HttpClient @client
+                                           (.build (.POST (.header (.header (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port "/upload/" ticket)))
+                                                                            "Origin" (str "http://127.0.0.1:" port))
+                                                                   "Content-Type" "application/octet-stream")
+                                                          (HttpRequest$BodyPublishers/ofByteArray body)))
+                                           (HttpResponse$BodyHandlers/ofString))]
+                          [(.statusCode reply) (edn/read-string (.body reply))]))
+                get! (fn [path & [part]]
+                       (let [reply (.send ^HttpClient @client
+                                          (.build (cond-> (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port path))) part (.header "Range" (str "bytes=" part))))
+                                          (HttpResponse$BodyHandlers/ofByteArray))]
+                         {:status (.statusCode reply) :body (.body reply) :header #(.orElse (.firstValue (.headers reply) %) nil)}))
+                watch (assoc scope :path "Calls/Team.webm")
+                play! (fn [token] (let [t (str (random-uuid))] (post "/ticket" token {:ticket t :file watch :play true}) (str "/play/" t)))]
+            (is (= :limit (:error (second (ask token (cmd "Huge.webm") (* 3 1024 1024 1024))))) "refused before it is sent")
+            (is (= :stale (:error (second (ask token (assoc (dissoc (cmd "Old.webm") :create-only) :basis (str (random-uuid))) 5)))))
+            (is (= 401 (:status (second (ask nil (cmd "Calls/Team.webm") size)))))
+            (is (:error (second (ask token (assoc (cmd "Calls/Team.webm") :memory (str (random-uuid))) size))))
+            (let [[t] (ask token (cmd "Calls/Team.webm") size)]
+              (is (= 400 (first (send! t (byte-array 5)))) "of the size that was asked for"))
+            (let [command (cmd "Calls/Team.webm") [t] (ask token command size)
+                  _ (is (:receipt (save! token "Meanwhile.pdf" (byte-array 9))))
+                  [status reply] (send! t video)]
+              (is (= [200 "Calls/Team.webm"] [status (get-in reply [:receipt :path])]) (str "onto what was saved meanwhile " (:error reply)))
+              (is (= (get-in reply [:receipt :revision]) (get-in (second (ask token command size)) [:receipt :revision])) "asked again, it is there")
+              (is (= 404 (first (send! t (byte-array 5))))))
+            (is (= [{:path "Calls/Team.webm" :size size}] (:files (post "/command" token (merge scope {:op :files :folder "Calls"})))))
+            (is (= {:binary true :size size} (select-keys (:document (post "/command" token (assoc watch :op :files))) [:binary :size :state])))
+            (let [address (play! token)]
+              (let [{:keys [status body header]} (get! address "10-19")]
+                (is (= [206 "video/webm" (str "bytes 10-19/" size)] [status (header "content-type") (header "content-range")]))
+                (is (java.util.Arrays/equals (java.util.Arrays/copyOfRange video 10 20) ^bytes body)))
+              (is (java.util.Arrays/equals video ^bytes (:body (get! address))) "as often as the player asks")
+              (is (= 404 (:status (get! (str/replace address "/play/" "/file/")))))
+              (let [[t] (ticket! token watch) {:keys [status body header]} (get! (str "/file/" t))]
+                (is (= [200 "attachment"] [status (header "content-disposition")]))
+                (is (java.util.Arrays/equals video ^bytes body))
+                (is (= 404 (:status (get! (str "/file/" t))))))
+              (is (:receipt (post "/command" token (merge scope {:op :arrange-files :kind "hide" :command (str (random-uuid)) :basis (head) :files [{:path "Calls/Team.webm"}]}))))
+              (is (= 404 (:status (get! address))) "hidden while it plays"))))
         (let [[t] (ticket! token file)]
           (post "/logout" token {})
           (is (= 404 (first (fetch t))) "it ends with the session"))))))

@@ -101,5 +101,5 @@
                                  (when-let [text (files/source snapshot (:path args) revision)]
                                    {:path (:path args) :revision revision :text text}))
                                denied)
-              :else (files/listing (files/tree snapshot) (merge {:folder "/"} args))))))
+              :else (files/listing snapshot (files/tree snapshot) (merge {:folder "/"} args))))))
       (catch Exception _ denied))))

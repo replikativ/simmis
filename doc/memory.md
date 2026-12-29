@@ -127,7 +127,7 @@ Check vault attachments and plugin files against these limits before import.
 Use **All files → Upload file** to save a revision in a writable Memory.
 Open a file and choose **Download file** to get that exact revision.
 A Memory accepts any kind of file, including source code. A file can be up to
-16 MiB, Office documents up to 4 MiB. Text of up to 256 KiB in UTF-8 can be
+2 GiB, Office documents up to 4 MiB. Text of up to 256 KiB in UTF-8 can be
 shown, edited, compared and searched. Text in UTF-16 or Windows-1252, as
 older Windows programs write it, is only shown. Everything else is kept as it is, to
 download. PDFs, pictures, video and sound open in the browser, as
@@ -135,6 +135,8 @@ far as it knows their format. A note shows a picture of its Memory with
 `![caption](picture.png)` or `![[picture.png]]`. Pictures from the web are not
 loaded. File names cannot contain
 `\` or `:`.
+
+Files over 16 MiB are [kept beside the history](#large-files).
 
 **New file** starts a note, text or code file, a Word document or an Excel
 workbook. An Office file is saved at once under a plain name that you can change.
@@ -194,6 +196,25 @@ requires access to the Memory.
 
 Through MCP use `simmis_save-file` with `base64` instead of `text`, and
 `simmis_files` with `download: true` for the bytes.
+
+### Large files
+
+A file that is uploaded with more than 16 MiB is kept beside the history. The
+Memory has a pointer to it in the form of [Git LFS](https://git-lfs.com), and
+`.gitattributes` says so to Git. Such a file is listed, opened, moved, copied,
+hidden and restored like any other. The browser sends it from the disk piece by
+piece, and shows how far it is. If others save something else in the meantime, a
+new file goes on top of that. The server keeps 2 GiB of its disk free.
+
+Video and sound play from the server in parts, so that one can start at once and
+jump ahead. Every part is checked: whoever can no longer read the Memory gets no
+more of it. Programs and agents see the size and get no content, and a large file
+is not searched, compared or turned into text.
+
+The files are in `memory-<id>-lfs`, next to the store of the Memory. A backup needs
+both. Removing a file from the Memory leaves it there for the earlier versions. A
+clone gets it only with Git LFS installed. [Synchronization with another
+repository](#git-synchronization) carries only the pointers.
 
 ## Edit workbooks
 

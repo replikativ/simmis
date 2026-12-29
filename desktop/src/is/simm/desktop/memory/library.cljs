@@ -615,9 +615,14 @@
             (office/preview document (session/file-request directory pane) pane dispatch!
                             (when-not readonly? write!) locked? (boolean (or waiting (:refreshing? files))) editor select!)
 
+            (get-in document [:large :state])
+            (el/p {:role "status"}
+              (if (= :erased (get-in document [:large :state]))
+                (str "This file was erased for good on " (.toLocaleDateString (js/Date. (get-in document [:large :at]))) ".")
+                "Only a pointer to this file is here. Whoever pushed it with Git did not upload the file itself with Git LFS."))
             (and (:binary document) (media/kind path))
             (media/view (merge (session/file-request directory pane) (select-keys document [:path :revision])) dispatch!
-                        (when (and (not readonly?) (not locked?) (some :narration? directory))
+                        (when (and (not readonly?) (not locked?) (not (:large document)) (some :narration? directory))
                           #(dispatch! [:write-down pane (assoc (session/file-request directory pane) :path path)])))
             (:legacy document)
             (el/div {:class "file-editor"}

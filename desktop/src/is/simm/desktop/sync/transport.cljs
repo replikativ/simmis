@@ -58,6 +58,17 @@
                                               (= (:request old) (:request entry)))
                                        old entry)]))))))
 
+(defn- send-file!
+  "Send a file as it is on the disk, without reading it into the page."
+  [address ^js file progress! reply!]
+  (let [request (js/XMLHttpRequest.) unknown! #(reply! {:error :unavailable})]
+    (.open request "POST" address)
+    (.setRequestHeader request "Content-Type" "application/octet-stream")
+    (set! (.-onprogress (.-upload request)) #(when (.-lengthComputable %) (progress! (/ (.-loaded %) (.-total %)))))
+    (set! (.-onerror request) unknown!)
+    (set! (.-onload request) #(if (= 200 (.-status request)) (reply! (edn/read-string (.-responseText request))) (unknown!)))
+    (.send request file)))
+
 (defn open! [on-expired!]
   (let [requests (atom {})
         timer (atom nil)
@@ -68,7 +79,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/mail-review"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/mail-review" "/ticket"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -114,6 +125,13 @@
        :password! (fn [token data reply!] (request! token "/password" data reply!))
        :logout! (fn [token] (clear!) (post! token "/logout" {} (js/AbortController.)))
        :subscribe! (fn [token interest apply!] (observe! token interest {} apply! nil))
-       :ticket! (fn [token data] (request! token "/ticket" data identity))
+       :ticket! (fn [token data & [reply!]] (request! token "/ticket" data (or reply! identity)))
+       :upload! (fn [token command ^js file progress! reply!]
+                  (let [ticket (str (random-uuid))]
+                    (request! token "/ticket" {:ticket ticket :upload command :size (.-size file)}
+                              (fn [{:keys [error receipt] :as reply}]
+                                (if (or error receipt)
+                                  (reply! reply)
+                                  (send-file! (str "/upload/" ticket) file progress! reply!))))))
        :write-down! (fn [token file reply!] (request! token "/transcribe" file reply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

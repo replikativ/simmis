@@ -10,6 +10,7 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.operations :as ops]
             [is.simm.schema.managed :as managed]
@@ -568,6 +569,46 @@
                    (is (:receipt (arrange owner "show")))
                    (git! laptops "Bob" "clone" "-q" bob-url "bob")
                    (is (str/includes? (git! laptops "Bob" "-C" "bob" "log" "-p") "zebra"))))))))))))
+
+;; `exchange!` names https://simmis.example to clients, so this one says where it is.
+(deftest large-files-with-git-lfs
+  (if-not (zero? (:exit (try (shell/sh "git" "lfs" "version") (catch java.io.IOException _ {:exit 1}))))
+    (println "Skipped, as Git LFS is not installed here: large-files-with-git-lfs")
+    (c/with-rooms {:owner-name "Ada"}
+      (fn [{owner :owner :keys [open root]}]
+        (let [memory c/memory laptops (io/file root "laptops") a (io/file laptops "ada")
+              video (apply str (repeat 300000 "large "))]
+          (.mkdirs laptops)
+          (open
+           (fn [host]
+             (save! host owner memory "Plan.md" "# Plan\n")
+             (let [conn ((:file-conn host) memory) token (token! host owner) port* (atom nil) handler (git-server/handler host)]
+               (with-http (fn [request] (handler (assoc request :origin (str "http://127.0.0.1:" @port*))))
+                 (fn [port]
+                   (reset! port* port)
+                   (let [address (url port host owner memory token)
+                         file (large/put! conn (java.io.ByteArrayInputStream. (.getBytes video)) (count video))]
+                     (files/save! conn owner (with-meta {:command (c/id) :basis (files/head conn) :path "Calls/One [a].webm"} {::files/large file}))
+                     (git! laptops "Ada" "lfs" "install" "--skip-repo")
+                     (git! laptops "Ada" "clone" "-q" address "ada")
+                     (is (= video (slurp (io/file a "Calls/One [a].webm"))) "a clone has the file itself")
+                     (git! a "Ada" "config" "include.path" (str (io/file laptops ".gitconfig")))
+                     (git! a "Ada" "checkout" "-q" "-b" "second")
+                     (git! a "Ada" "lfs" "track" "Two.webm")
+                     (commit! a "Ada" "A second call" {"Two.webm" (str video "2")})
+                     (git! a "Ada" "push" "-q" "origin" "second")
+                     (let [{:keys [memory id tip]} (first (proposals host owner))
+                           read! #(:document (ops/invoke! host owner :read-proposal {:memory memory :proposal id :path "Two.webm" :side "after"}))]
+                       (is (= {:size (inc (count video))} (select-keys (:large (read!)) [:size :state])))
+                       (is (nil? (:base64 (read!))))
+                       (is (:receipt (decide host owner {:memory memory :id id :tip tip} "accepted"))))
+                     (is (= (inc (count video)) (:size (files/document conn {:path "Two.webm"}))))
+                     (testing "a hidden one is not given out"
+                       (is (:receipt (ops/invoke! host owner :arrange-files
+                                       {:room c/room :memory memory :generation 1 :kind "hide" :command (c/id)
+                                        :basis (files/head conn) :files [{:path "Two.webm"}]})))
+                       (is (= 403 (:status (handler {:request-method :get :uri (str (git-server/address {:id memory :title "x"}) "/info/lfs/objects/" (:oid file))
+                                                     :headers {"authorization" (str "Basic " (.encodeToString (java.util.Base64/getEncoder) (.getBytes (str "me:" token))))}}))))))))))))))))
 
 (deftest a-playtest-pins-the-pair-until-the-proposal-is-decided
   (c/with-rooms {:peers ["Ben"]}

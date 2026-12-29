@@ -141,7 +141,7 @@ the proposal says why:
 * a record or a page with a type that does not fit its type, and a record
   (`Entities/`) that both sides changed
 * removing a page that a record still refers to
-* files larger than 16 MiB, or more than 5,000 changed files
+* files in the history larger than 16 MiB, or more than 5,000 changed files
 
 The default limit is **512 MiB per incoming pack**. A Memory can grow larger.
 You can push successive commits to the same proposal. Acceptance has no
@@ -163,8 +163,13 @@ upload gets HTTP 503 and can be retried. Large files, indexing, object
 metadata and checks still need memory. A pack limit alone cannot bound those
 costs. [Configured outbound sync](memory.md#git-synchronization) has a separate limit.
 
-Tags are refused, and there is no SSH or Git
-LFS. A repository with symbolic links, records or files over the limit cannot
+[Git LFS](https://git-lfs.com) works at the same address, for files of up to
+2 GiB. Install it before cloning, or files that a Memory [keeps beside its
+history](memory.md#large-files) come as pointers, for which `git lfs pull` gets the
+files later. There are no locks. While a Memory has hidden files, none is given
+out.
+
+Tags are refused, and there is no SSH. A repository with symbolic links, records or files over the limit cannot
 become a Memory as it is.
 
 ## People and access
@@ -181,3 +186,17 @@ through Git at once, but not to copies that were cloned before.
 Behind a proxy, `SIMMIS_URL` decides the address that Git prints. The proxy has
 to pass on `/git/`, allow the incoming pack limit plus 1 MiB for request
 framing (513 MiB by default) and keep the `Authorization` header out of its logs.
+[Large files](memory.md#large-files) come through `/git/` with Git LFS and through
+`/upload/` from the browser. For them it has to allow 2 GiB, and pass on what it
+gets at once instead of storing it first. In nginx, that is
+
+```nginx
+location ~ ^/(git|upload)/ {
+    client_max_body_size 2g;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    # and proxy_pass with the headers, as for the rest
+}
+```
+
+The proxy of `deploy/https.yaml` needs no setting.

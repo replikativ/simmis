@@ -18,6 +18,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.search-index :as finder]
             [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.legacy :as legacy]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.notebook :as notebook]
@@ -121,7 +122,7 @@
           (finally
             (let [all (locking stores (vals (first (reset-vals! stores nil))))
                   _ (swap! names #(apply dissoc % (map store-id all)))
-                  failures (doall (keep #(try (hidden/close! %) (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
+                  failures (doall (keep #(try (hidden/close! %) (large/close! %) (books/unguard! %) (d/release %) nil (catch Throwable e e)) all))]
               (when (seq failures) (throw (first failures)))))))))
 
 (defn with-store [root id f]
@@ -149,11 +150,12 @@
    (let [snapshot (atom @conn)
          r (revision! snapshot revision)
          entries (when-not (= r "empty") (hidden/tree-at snapshot (parse-uuid r)))]
-     {:revision r :files (mapv (fn [[path entry]] {:path path :size (:size entry)}) entries)})))
+     {:revision r :files (mapv (fn [[path entry]] (with-meta {:path path :size (:size entry)} entry)) entries)})))
 
 (defn listing
-  "Project one directory or path search from a published tree, without blobs."
-  [{:keys [files revision]} {:keys [folder search after-path]}]
+  "Project one directory or path search from a published tree. Reads no blobs but
+   those that may stand for a large file."
+  [snapshot {:keys [files revision]} {:keys [folder search after-path]}]
   (let [prefix (if (= folder "/") "" (str folder "/"))
         needle (some-> search str/trim str/lower-case)
         _ (check (and (not (and folder search)) (or folder (seq needle))) :invalid)
@@ -168,7 +170,8 @@
                      distinct (sort-by :path)
                      (drop-while #(and after-path (not (pos? (compare (:path %) after-path)))))
                      (take 101) vec)]
-    {:revision revision :files (vec (take 100 entries))
+    {:revision revision
+     :files (mapv #(if-let [entry (meta %)] (assoc % :size (large/size snapshot entry)) %) (take 100 entries))
      :next (when (> (count entries) 100) (:path (nth entries 99)))}))
 
 (defn- commit-rows [db commits]
@@ -259,11 +262,12 @@
 
 (defn decode
   "The text that a file's bytes are, or nil: they are no UTF-8, have a NUL
-   like most binary formats, or are too long to handle as text."
+   like most binary formats, are too long to handle as text, or stand for a large
+   file."
   [^bytes raw]
   (when (and raw (<= (alength raw) (long max-text-bytes)))
     (try (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (java.nio.ByteBuffer/wrap raw)))]
-           (when (neg? (.indexOf text 0)) text))
+           (when (and (neg? (.indexOf text 0)) (not (large/pointer raw))) text))
          (catch java.nio.charset.CharacterCodingException _ nil))))
 
 (defn check-path! [path]
@@ -406,11 +410,19 @@
     (check raw :missing)
     raw))
 
+(defn contents
+  "What is sent of a file: its bytes, or what is known of a large one, which is
+   fetched by itself."
+  [conn raw]
+  (if-let [pointer (large/pointer raw)]
+    {:large (large/about conn pointer)}
+    {:base64 (.encodeToString (java.util.Base64/getEncoder) ^bytes raw)}))
+
 (defn download [snapshot {:keys [path revision]}]
   (check-path! path)
   (let [r (revision! snapshot revision)
         raw (file-bytes snapshot path r)]
-    {:path path :revision r :base64 (.encodeToString (java.util.Base64/getEncoder) raw)}))
+    (merge {:path path :revision r} (contents snapshot raw))))
 
 (defn grid [snapshot {:keys [path revision]}]
   (check-path! path)
@@ -422,9 +434,11 @@
   "A file that is not shown as text."
   [snapshot path revision]
   (let [raw (file-bytes snapshot path revision)]
-    (cond-> {:path path :revision revision :binary true :size (alength ^bytes raw)}
-      (office/office? path) (assoc :office (office/preview path raw))
-      (and (not (binary? path)) (<= (alength ^bytes raw) (long max-text-bytes))) (merge (some->> (legacy/text raw) (hash-map :legacy))))))
+    (if-let [pointer (large/pointer raw)]
+      {:path path :revision revision :binary true :size (:size pointer) :large (large/about snapshot pointer)}
+      (cond-> {:path path :revision revision :binary true :size (alength ^bytes raw)}
+        (office/office? path) (assoc :office (office/preview path raw))
+        (and (not (binary? path)) (<= (alength ^bytes raw) (long max-text-bytes))) (merge (some->> (legacy/text raw) (hash-map :legacy)))))))
 
 (defn compact-document
   "One published file, without directory, backlinks, history or form expansion."
@@ -472,7 +486,7 @@
       {:unchanged? true}
       (let [tree (tree snapshot revision)
             result (cond
-                     (or folder search) (listing tree cmd)
+                     (or folder search) (listing snapshot tree cmd)
                      path (let [doc (enrich snapshot (document snapshot cmd))
                                 targets (into (link-targets (:links doc)) (keep :path (vals (:destinations doc))))]
                             (cond-> (assoc (merge (history snapshot) tree)
@@ -485,6 +499,17 @@
 (defn receipt [conn actor command]
   (boolean (and actor (uuid-text? command)
                 (= actor (:file-save/actor (d/entity @conn [:file-save/id (parse-uuid command)]))))))
+
+(defn recorded-revision "What a command made, which `receipt` found." [conn command]
+  (some-> (d/entity @conn [:file-save/id (parse-uuid command)]) :file-save/revision str))
+
+(defn- with-attributes
+  "The files to write, with what tells Git clients which of them stand for large ones."
+  [snapshot revision sources]
+  (let [paths (for [[path value] sources :when (and (bytes? value) (large/pointer value))] path)
+        text (when (seq paths) (or (get sources large/attributes-path) (source snapshot large/attributes-path revision)))
+        next-text (when (seq paths) (large/attributes text paths))]
+    (cond-> sources (not= text next-text) (assoc large/attributes-path next-text))))
 
 (defn- publish [db plan row facts]
   (into (conj (repo/prepared-commit-tx db plan) row) facts))
@@ -512,7 +537,9 @@
         digest (hasch/uuid (if (or (:correction cmd) (:edits cmd) (#{:edit-block :arrange-files :run-action} (:op cmd)))
                              [actor cmd]
                              [actor (:room cmd) (:memory cmd) (:generation cmd) basis path
-                              (if (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)] (:text cmd))]))]
+                              (cond (::large (meta cmd)) [:large (::large (meta cmd)) (:create-only cmd)]
+                                    (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)]
+                                    :else (:text cmd))]))]
     (locking conn
       (let [revision
             (if-let [prior (d/entity @conn [:file-save/id id])]
@@ -523,6 +550,7 @@
                     (check (or (= basis "empty") (nil? (get (repo/tree-at conn (parse-uuid basis)) path))) :conflict))
                   (let [snapshot (atom @conn)
                         [sources recorded] (plan! snapshot)
+                        sources (with-attributes snapshot basis sources)
                         writes (into {}
                                      (for [[p value] sources]
                                        [p (cond
@@ -576,9 +604,18 @@
   (try (.decode (java.util.Base64/getDecoder) ^String encoded)
        (catch IllegalArgumentException _ (check false :invalid))))
 
-(defn save! [conn actor {:keys [path basis] :as cmd}]
+(defn save!
+  "Save one file as a command says, or with `::large` in its metadata one that
+   `large/put!` has stored."
+  [conn actor {:keys [path basis] :as cmd}]
   (check-path! path)
   (check (not (managed/reserved? path)) :invalid)
+  (if-let [file (::large (meta cmd))]
+    (do (check (not-any? #(contains? cmd %) [:text :base64 :inline :correction :edits]) :invalid)
+        ;; Their contents are read, for which they would be too large.
+        (check (not (office/office? path)) :limit)
+        (check (nil? (:state (large/about conn file))) :missing)
+        (publish-batch! conn actor cmd (fn [_] [{path (large/pointer-bytes file)}])))
   (if-let [edits (:edits cmd)]
     (do (check (and (= :xlsx (office/format-of path))
                     (not-any? #(contains? cmd %) [:text :base64 :inline :correction])) :invalid)
@@ -604,4 +641,4 @@
          (fn [snapshot]
            (when (:inline cmd)
              (check (kg/markdown? path) :invalid)
-             (outline/check-inline! (source snapshot path basis) text))))))))))
+             (outline/check-inline! (source snapshot path basis) text)))))))))))

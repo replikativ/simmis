@@ -3,9 +3,12 @@
             [is.simm.desktop.ui.icons :as icons]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn read-file! [file save! fail!]
+(defn read-file!
+  "The command that saves a file. One that is too large to be sent with it goes along
+   in its metadata, for `upload!` of the transport."
+  [file save! fail!]
   (if (> (.-size file) 16777216)
-    (fail! :file-limit)
+    (save! (with-meta {:op :save-file :path (.-name file) :create-only true :size (.-size file)} {:file file}))
     (let [reader (js/FileReader.)]
       (set! (.-onerror reader) #(fail! :invalid-file))
       (set! (.-onload reader)
@@ -171,7 +174,7 @@
 (defn upload [label disabled? save!]
   (el/span {:class "file-upload"}
     (el/button {:class "thread-action" :disabled (boolean disabled?)
-                :title "Up to 16 MiB per file · Word and Excel 4 MiB"
+                :title "Up to 2 GiB per file · Word and Excel 4 MiB"
                 :on-click #(.click (.querySelector (.. % -currentTarget -parentElement) "input"))}
       (icons/icon :upload) label)
     (el/element :input {:type "file" :hidden true :multiple true :aria-label label
@@ -185,20 +188,24 @@
   (.-buffer (js/Uint8Array.from (js/atob base64) #(.charCodeAt % 0))))
 
 (defn copies!
-  "Read files of one Memory as [name file] pairs, ready to upload to another."
-  [{:keys [copies] :as ref} read! done!]
+  "Read files of one Memory as [name file] pairs, ready to upload to another. `blob!`
+   gets a large one."
+  [{:keys [copies] :as ref} read! blob! done!]
   (if (> (count copies) 200)
     (js/alert (str "These are " (count copies) " files. Copy at most 200 at once."))
     (let [source (source ref)]
       ((fn step [i files]
          (if-let [[label path] (get copies i)]
-           (read! (assoc source :path path)
-                  #(when % (step (inc i) (conj files [label (js/File. #js [(buffer %)] label)]))))
+           (let [target (assoc source :path path)
+                 add! #(step (inc i) (conj files [label (js/File. #js [%] label)]))]
+             (read! target #(cond (:large %) (blob! target add!) % (add! (buffer %)))))
            (done! files)))
        0 []))))
 
-(defn download! [{:keys [path base64]}]
+(defn download!
+  "Have the browser save a file, or what is at `address`."
+  [{:keys [path base64]} & [address]]
   (let [a (.createElement js/document "a")]
     (set! (.-download a) (last (str/split path #"/")))
-    (set! (.-href a) (str "data:application/octet-stream;base64," base64))
+    (set! (.-href a) (or address (str "data:application/octet-stream;base64," base64)))
     (.click a)))

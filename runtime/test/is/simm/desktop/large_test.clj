@@ -1,0 +1,82 @@
+(ns is.simm.desktop.large-test
+  "Files that a Memory keeps beside its history."
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [geschichte.lfs.store :as store]
+            [is.simm.desktop.arrange :as arrange]
+            [is.simm.desktop.branches :as branches]
+            [is.simm.desktop.files :as files]
+            [is.simm.desktop.large :as large])
+  (:import [java.io ByteArrayInputStream]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(def memory "7c1b7c06-6b8f-4f3e-9d55-0d4b1b1f0a02")
+(defn- id [] (str (random-uuid)))
+(defn- why [f] (try (f) (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
+
+(deftest a-large-file-is-beside-the-history
+  (let [root (.toFile (Files/createTempDirectory "simmis-large-" (make-array FileAttribute 0)))
+        video (byte-array 3000000 (byte 9))
+        put! (fn [conn path raw & [cmd]]
+               (let [file (large/put! conn (ByteArrayInputStream. raw) (alength ^bytes raw))]
+                 (files/save! conn "owner" (with-meta (merge {:command (id) :basis (files/head conn) :path path} cmd) {::files/large file}))
+                 file))
+        arrange! (fn [conn kind more] (why #(:receipt (arrange/write! conn "owner" (merge {:op :arrange-files :kind kind :command (id) :basis (files/head conn)} more)))))
+        read-all (fn [conn oid] (some-> (large/store conn false) (store/open-stream oid) .readAllBytes alength))]
+    (try
+      (files/with-stores root {}
+        (fn [lookup]
+          (let [conn (lookup memory)]
+            (is (nil? (large/store conn false)) "without large files there is no second store")
+            (files/save! conn "owner" {:command (id) :basis "empty" :path "Notes.md" :text "See [the call](Calls/Team%20a.webm)"})
+            (let [{:keys [oid size]} (put! conn "Calls/Team a.webm" video)
+                  uploaded (files/head conn)
+                  shown #(files/document conn {:path %})]
+              (is (= [3000000 3000000] [size (read-all conn oid)]))
+              (testing "readers see its size, and get no bytes with the text"
+                (is (= {:path "Calls/Team a.webm" :revision uploaded :binary true :size 3000000 :large {:oid oid :size 3000000}}
+                       (shown "Calls/Team a.webm")))
+                (is (= {:path "Calls/Team a.webm" :revision uploaded :large {:oid oid :size 3000000}}
+                       (files/download (atom @conn) {:path "Calls/Team a.webm"})))
+                (is (= [["Calls/Team a.webm" 3000000]]
+                       (map (juxt :path :size) (:files (files/listing conn (files/tree conn) {:folder "Calls"}))))))
+              (testing "Git clients are told"
+                (is (= "/Calls/Team[[:space:]]a.webm filter=lfs diff=lfs merge=lfs -text\n" (:text (shown ".gitattributes")))))
+              (testing "a second one, after which the first can still be undone"
+                (put! conn "Data.csv" (.getBytes "a,b\n1,2\n"))
+                (is (= 8 (:size (shown "Data.csv"))) "also one that would be text")
+                (is (nil? (:text (shown "Data.csv"))))
+                (is (= 2 (count (str/split-lines (:text (shown ".gitattributes"))))))
+                (is (map? (arrange! conn "undo" {:revision uploaded})))
+                (is (= :missing (why #(shown "Calls/Team a.webm"))))
+                (is (map? (arrange! conn "restore" {:revision uploaded :path "Calls/Team a.webm"}))))
+              (testing "moved, with the links to it"
+                (is (map? (arrange! conn "move" {:files [{:path "Calls" :destination "Meetings"}]})))
+                (is (= oid (get-in (shown "Meetings/Team a.webm") [:large :oid])))
+                (is (str/includes? (:text (shown "Notes.md")) "Meetings/Team%20a.webm"))
+                (is (str/includes? (:text (shown ".gitattributes")) "/Meetings/Team[[:space:]]a.webm ")))
+              (testing "what cannot be saved"
+                (is (= :limit (why #(put! conn "Budget.xlsx" video))) "Office files are read")
+                (is (= :invalid (why #(large/put! conn (ByteArrayInputStream. (byte-array 5)) 6))))
+                (is (= :limit (why #(large/room! conn (* 3 1024 1024 1024)))))
+                (is (= :missing (why #(files/save! conn "owner" (with-meta {:command (id) :basis (files/head conn) :path "No.webm"}
+                                                                  {::files/large {:oid (apply str (repeat 64 "0")) :size 5}}))))))
+              (testing "a proposal reads the same store"
+                (branches/with-service lookup []
+                  (fn [service]
+                    (let [proposal (branches/propose! service memory "owner"
+                                                      {:id (random-uuid) :branch "x" :title "Another" :message "Another" :author "o"
+                                                       :files {"Copy.webm" (large/pointer-bytes {:oid oid :size size})} :from {:revision (files/head conn)}})]
+                      (is (= {:large {:oid oid :size size}}
+                             (files/contents conn (branches/file service memory (:id proposal) {:path "Copy.webm" :side "after"}))))))))
+              (testing "erased, and not taken again"
+                (store/erase! (large/store conn false) oid)
+                (is (= :erased (get-in (shown "Meetings/Team a.webm") [:large :state])))
+                (is (= :erased (why #(put! conn "Again.webm" video)))))))))
+      (files/with-stores root {}
+        (fn [lookup]
+          (is (= 8 (get-in (files/document (lookup memory) {:path "Data.csv"}) [:large :size])))
+          (is (nil? (get-in (files/document (lookup memory) {:path "Data.csv"}) [:large :state])) "after a restart")))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
