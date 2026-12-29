@@ -368,7 +368,16 @@ file would be exported from, so every part of the tree has a place in the text:
   separate from the messages. Changing the copy, losing the connection or dropping the
   cache ends the simulation. No mail leaves Simmis and no permission to send is created.
   `server_test/private-replies-are-only-simulated`
-  **Planned** Live discussion and external replies. An attachment never forwards posts.
+  On a host-enabled private copy, a separate action offers real Gmail
+  or implicit TLS SMTP submission to one explicit recipient. The paired
+  sender confirms the precise reviewed version. Recheck the original at
+  the source and revalidate the session, draft and copy before claiming.
+  Persist uncertainty before dispatch. Never retry that version. Block
+  further sends from this sender after an uncertain result, even across
+  restart, until the sender independently acknowledges it. Provider
+  acceptance does not confirm delivery.
+  `server_test/reviewed-private-mail-delivery`, `mail_import_test/reply-target-and-envelope`
+  **Planned** Live room discussion and shared replies. An attachment never forwards posts.
   Sending outside requires a separate decision for the reviewed sender, audience and
   content (C4, C5, D8).
 * **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
@@ -778,7 +787,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. The host offers a temporary Telegram reader (E12) or a standing group (E13). Controlled Gmail reads also require `controlled_mail/review-gmail!` (E8). | |
-| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. All Telegram displays use `conversation_source/admitted` (E11–E13). `mail_delivery/change!` controls private email submission (E9). Only `telegram_delivery/change!` can send a reviewed Telegram message (E13). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

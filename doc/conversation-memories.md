@@ -543,7 +543,11 @@ bounded copy clears all entries, even when the old bytes later return.
 Disconnect, cache eviction and host restart also clear them. This private
 workflow takes no room or shared selection as input.
 
-**Planned external action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
+**Private delivery (E9).** The [opt-in delivery pilot](mail.md#send-a-reviewed-reply)
+uses the private review and a separate terminal decision to submit one
+Gmail or SMTP reply. It grants no room or agent rights.
+
+**Planned room action.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
 for the whole lifecycle. A human edits a local versioned draft. The sender reviews the sending identity, all recipients,
 content, reply target, attachment versions and destination. Only the sender may
 see Bcc and the full delivery envelope.

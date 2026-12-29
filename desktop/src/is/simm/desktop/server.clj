@@ -35,6 +35,7 @@
             [is.simm.desktop.room-calendar :as room-calendar]
             [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mail-sync :as mail-sync]
+            [is.simm.desktop.mail-delivery :as mail-delivery]
             [is.simm.desktop.sharing :as sharing]
             [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
@@ -527,6 +528,8 @@
       (respond (delivery/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (and (= uri "/conversation-source") (= :attach (:action data)))
       (respond (source/attach! host signed-in data #(= signed-in (:actor (active host token)))))
+      (= uri "/mail-send")
+      (respond (mail-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/mail-sync")
       (respond (mail-sync/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/refresh")
@@ -788,6 +791,7 @@
                                   (:worlds host)))
           host (telegram/start! host executor)
           host (mail-sync/start! host executor)
+          host (assoc host :delivery (mail-delivery/service host))
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host))))]
       (when (camera/available?) (reset! world-tools/camera (partial camera/picture scene-file)))

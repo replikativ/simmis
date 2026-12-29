@@ -1,0 +1,99 @@
+(ns is.simm.desktop.mail-delivery
+  "One explicit recipient and one independently reviewed attempt. A claim
+   survives losing the provider acknowledgement or the entire process."
+  (:require [hasch.core :as hasch]
+            [is.simm.desktop.mail :as mail]
+            [is.simm.desktop.mail-format :refer [check]]
+            [is.simm.desktop.private-store :as private]
+            [is.simm.desktop.trusted-review :as review]))
+
+(defn- account [host actor address]
+  (try
+    (let [{:keys [read! write!]} (private/mail-store host "delivery" (hasch/uuid [actor address]))]
+      {:state (atom (or (read!) {})) :write! write! :busy (atom false)})
+    (catch Exception _ {:state (atom {:outcome :locked})})))
+
+(defn service [{:keys [mail reviewers] :as host}]
+  (let [open (memoize #(account host %1 %2))]
+    (into {}
+          (for [[actor offers] (:sources mail)
+                {:keys [id sync provider address delivery] :as offer} offers
+                :let [{:keys [via credential-file]} delivery]
+                :when (and delivery (contains? reviewers actor) sync
+                           (get-in host [:mail-sync :tasks [actor (str id)] :prepare])
+                           (mail/reply-fields? address "ok")
+                           (string? credential-file)
+                           (or (and (= via :gmail) (= provider "gmail")
+                                    (not= credential-file (:credential-file sync))
+                                    (= #{:via :credential-file} (set (keys delivery))))
+                               (and (= via :smtp) (= #{:via :credential-file :host :port} (set (keys delivery))))))]
+            [[actor (str id)] (assoc (open actor address) :via via :offer offer)]))))
+
+(defn- save! [host actor {:keys [state write!]} result]
+  (try
+    (write! result)
+    (reset! state result)
+    ((:wake! (:mail host)) actor)
+    (catch Exception e
+      (reset! state {:outcome :locked})
+      ((:wake! (:mail host)) actor)
+      (throw e))))
+
+(defn- plan [host actor active? {:keys [request message basis] :as data}
+             {:keys [state busy via offer]}]
+  (when (and busy (not @busy) (active?) (not (#{:unknown :locked} (:outcome @state)))
+             (= #{:request :message :action :basis} (set (keys data)))
+             (= #{:memory :generation :thread :revision :conversations?} (set (keys request))))
+    (let [{:keys [messages replies reply-from observed]} (mail/observe host actor request nil)
+          target (some #(when (= message (:id %)) %) messages)
+          reply (get replies message)]
+      (when (and target (= :review (:state reply)) (= basis (:version reply)))
+        {:version basis :target target :prior @state
+         :display (merge (select-keys reply [:to :text])
+                         {:action "mail-send-v1" :via via :from reply-from :subject (:subject target)
+                          :target (select-keys target [:from :date :text]) :observed observed
+                          :destination (if (= :gmail via) "Gmail" (select-keys (:delivery offer) [:host :port]))})}))))
+
+(defn- send! [{:keys [fence] :as host} actor active? data {:keys [offer busy] :as account}]
+  (let [prepare #(plan host actor active? data account)
+        reviewed (review/decide! host actor prepare identity)]
+    (if (:error reviewed)
+      reviewed
+      (let [until (+ (System/nanoTime) 120000000000)
+            allowed? #(locking fence (and (< (System/nanoTime) until) (= reviewed (prepare))))
+            adapter (or (:prepare-send! host) (requiring-resolve 'is.simm.desktop.mail-send/prepare!))
+            dispatch! (adapter offer (:target reviewed) (:display reviewed) allowed?)
+            claim {:outcome :unknown :attempt (:version reviewed) :at (System/currentTimeMillis)
+                   :transport (get-in reviewed [:display :via])}]
+        (locking fence
+          (check (and (fn? dispatch!) (allowed?)))
+          (check (:changed (mail/rehearse-reply! host actor (assoc data :action :discard))))
+          (save! host actor account claim)
+          (reset! busy true))
+        (let [accepted? (try (true? (dispatch!)) (catch Exception _ false))]
+          (locking fence
+            (reset! busy false)
+            (if accepted?
+              (do (save! host actor account (assoc claim :outcome :accepted))
+                  {:accepted true})
+              {:error :unknown})))))))
+
+(defn change! [{:keys [delivery] :as host} actor active? {:keys [request action attempt] :as data}]
+  (try
+    (if-let [{:keys [state busy offer] :as account}
+             (get delivery [actor (if (= :resolve action) (:selection data) (:memory request))])]
+      (case action
+        :send (send! host actor active? data account)
+        :resolve
+        (review/decide! host actor
+          #(when (and (active?) busy (not @busy) (= :unknown (:outcome @state))
+                      (= attempt (:attempt @state))
+                      (some (fn [item] (and (= (:selection data) (:selection item)) (:connected? item)))
+                            (mail/settings host actor)))
+             {:display {:action "mail-resolve-v1" :from (:address offer) :claim @state}})
+          (fn [_]
+            (save! host actor account (assoc @state :outcome :acknowledged))
+            {:changed true}))
+        {:error :denied})
+      {:error :denied})
+    (catch Exception _ {:error :unavailable})))

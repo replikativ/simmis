@@ -11,6 +11,7 @@
                              (+ (cond (= path "/transcribe") 3600000
                                    (#{"/mail-review" "/conversation-source" "/mail-sync"} path) 135000
                                    (= path "/google/verify") 195000
+                                   (= path "/mail-send") 335000
                                    (= path "/google/refresh") 255000
                                    (or (:proposal data) (#{:save-draft :decide-proposal} (:op data))) 300000
                                    :else 30000)
@@ -83,7 +84,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/mail-sync" "/google/verify" "/google/refresh" "/ticket"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/refresh" "/ticket"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -124,6 +125,7 @@
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
        :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
        :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
+       :mail-send! (fn [token data reply!] (request! token "/mail-send" data reply!))
        :mail-sync! (fn [token data reply!] (request! token "/mail-sync" data reply!))
        :refresh-gmail! (fn [token data reply!] (request! token "/google/refresh" data reply!))
        :verify-gmail! (fn [token data reply!] (request! token "/google/verify" data reply!))

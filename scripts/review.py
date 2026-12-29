@@ -54,6 +54,16 @@ def show(tty, review):
         print("Keep up to 100 messages in memory only. Coverage and deletion notices can be incomplete.", file=tty)
         print("Tell participants who can read their text, how long, and how to withdraw before sharing.", file=tty)
         return "Type READ to attach this group", "READ"
+    if review["action"] == "mail-send-v1":
+        print("Send one real plain text reply. The host rechecks the original first.", file=tty)
+        for name in ("via", "destination", "from", "to", "subject", "target", "observed", "text"):
+            field(name, review[name])
+        return "Type SEND to submit this exact reply once", "SEND"
+    if review["action"] == "mail-resolve-v1":
+        field("From", review["from"])
+        field("Uncertain attempt", review["claim"])
+        print("Check the provider first. This permits new replies and never resends the old one.", file=tty)
+        return "Type CHECKED to acknowledge", "CHECKED"
     if review["action"] == "mail-sync-v1":
         if (review["storage"] != "private-plaintext-file" or review["limit"] != 50
                 or review["minutes"] != 15 or review["days"] != 7):

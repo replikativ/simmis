@@ -21,9 +21,9 @@
         initial (fn [value] (fn [^js node] (when node (set! (.-defaultValue node) (or value ""))) nil))]
     (el/div {:class "mail-reply"}
       (if (or (nil? state) (= :empty state))
-        (button "Try a private reply" :edit)
+        (button (if (:send-via result) "Draft a private reply" "Try a private reply") :edit)
         (el/div {:class "mail-audience"}
-          (el/strong {} (case state :editing "Private reply · Simulation"
+          (el/strong {} (case state :editing (if (:send-via result) "Private reply" "Private reply · Simulation")
                                     :review "Review this reply"
                                     :simulated "Simulated outbox · Nothing was sent"))
           (when (= :simulated state)
@@ -31,7 +31,9 @@
           (el/p {} (str "From " (:reply-from result)))
           (el/p {} (str "Subject · " (title subject)))
           (el/p {:class "team-note"}
-            "Only you can see this. Nothing is sent or shared. No attachments. Changes to the copy or cache expiry clear this reply.")
+            (if (:send-via result)
+              "Sending requires a separate terminal confirmation. One recipient, no attachments. A changed copy clears the draft."
+              "Only you can see this. Nothing is sent or shared. No attachments. Changes to the copy or cache expiry clear this reply."))
           (if (= :editing state)
             (el/form {:key version :autocomplete "off"
                       :on-submit (fn [e]
@@ -55,14 +57,20 @@
                 (when (= :review state)
                   (el/button {:class "desk-action" :disabled busy?
                               :on-click #(change! :simulate nil)} "Simulate reply"))
+                (when (and (= :review state) (:send-via result))
+                  (button (if (= :gmail (:send-via result)) "Confirm Gmail send in terminal" "Confirm SMTP send in terminal") :send))
                 (when (= :review state) (button "Edit reply" :edit))
                 (button (if (= :simulated state) "Clear simulation" "Discard reply") :discard))))))
+      (when (and (= id (:message reply-status)) (:accepted reply-status))
+        (el/p {:role "status"} "Accepted by the mail provider. Delivery is unconfirmed."))
       (when error
         (el/p {:role "alert"}
           (case error
             :invalid "Enter one email address and a nonempty reply."
             :stale "This reply has changed. Check the latest version."
-            "Cannot confirm the simulation. Reopen this conversation to check. Nothing was sent."))))))
+            (if (:send-via result)
+              "Send unconfirmed. Check Settings → Connections and your sent mail before trying again."
+              "Cannot confirm the simulation. Reopen this conversation to check. Nothing was sent.")))))))
 
 (defn- letter [{:keys [id subject from to date text attachments partial?]} preview! & [reply]]
   (el/element :article {:class "mail-letter" :key id}

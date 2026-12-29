@@ -697,6 +697,20 @@
                     (when connected?
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
                         "Open Memory"))
+                    (when-let [{:keys [outcome attempt transport at]} (:delivery source)]
+                      (when outcome
+                        (el/div {}
+                          (el/p {:role "status"}
+                            (str (when at (str (.toLocaleString (js/Date. at)) " · " (name transport) " · "))
+                                 (case outcome
+                                   :accepted "Last reply accepted by provider. Delivery unconfirmed."
+                                   :unknown "Last send uncertain. Check the provider before enabling another send."
+                                   :acknowledged "Uncertain send acknowledged."
+                                   "Sending locked. Check the host key and delivery record.")))
+                          (when (= outcome :unknown)
+                            (el/button {:class "thread-action"
+                                        :on-click #(dispatch! [:resolve-mail {:action :resolve :selection selection :attempt attempt}])}
+                              "Acknowledge in terminal")))))
                     (when (:sync source)
                       (if (get-in source [:sync :locked?])
                         (el/p {:role "alert"} "Sync locked. Check the host key, reviewer and mail setup.")
