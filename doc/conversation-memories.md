@@ -675,14 +675,16 @@ the room, in `Telegram/<date>`, and your message in Simmis names them. For this 
 can read them like every file there. Of people without a link the room only shows that they sent a file.
 
 - **Voice messages** and round video messages are written down on the server, if it can turn [speech into text](desktop.md#speech-recognition).
-  The words stand above the recording, and answering an assistant by voice asks it.
+  The words stand above the recording. A voice message that begins with the name of an assistant, as in “Vár, …”, asks it, and so does
+  answering it by voice.
 - **Longer recordings and videos** get a page with what is said beside the file, named in the message when it is done.
-- **Files you attach in the main chat** go to the group after the message. What an assistant names does not.
+- **Files you attach in the main chat** go to the group after the message, and are deleted there when you take them out of it. What an assistant names does not.
 - **Limits:** a bot gets files of up to [20 MB](https://core.telegram.org/bots/api#getfile) and sends up to
   [50 MB](https://core.telegram.org/bots/api#sending-files). The message says when a file is too large. Attach it in Simmis instead.
 - **`/forget`** erases your pictures, sound, videos and PDFs for good, in all versions. Word, Excel and text files and the pages with what was
   said are deleted and hidden in all versions, because they are part of the history. While a Memory has hidden files, it
-  [cannot be cloned](memory.md). The bot does not find a file again that somebody moved or copied.
+  [cannot be cloned](memory.md). The bot does not find a file again that somebody moved or copied. A file that somebody else sent, too, stays theirs, and so does
+  what has the same name by now. If the Memory cannot be changed at the moment, the bot tries again every hour at the latest.
 
 #### Host and recovery
 

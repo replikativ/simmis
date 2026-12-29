@@ -475,10 +475,10 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/a-room-and-its-telegram-group-are-one`
 * **E17** A file that a linked person sends to the group is saved with their rights in the Memory
   that attachments of the room come from, and named in their message, which waits for it. What is said in a voice message
-  stands in the message. A longer recording gets a page beside it. Files of
+  stands in the message, which asks an assistant if it begins with its name. A longer recording gets a page beside it. Files of
   others are only mentioned. Pictures, sound, video and other files that nobody edits here lie beside the history, however small.
   After /forget they are erased for good. Documents, texts and pages of what is said are ordinary files, so /forget
-  deletes and hides them. A file that a person names in a message of the main chat is sent after it, as far as
+  deletes and hides them. What others brought or saved later under the same name stays. A file that a person names in a message of the main chat is sent after it, as far as
   Telegram takes it. What an assistant names is not. `server_test/a-room-and-its-telegram-group-are-one`
 
 ## Decisions

@@ -2470,7 +2470,7 @@
         token "3377:fixture_only_123456"
         queue (java.util.concurrent.LinkedBlockingQueue.)
         external (atom nil) organization (atom nil) sent (atom []) changed (atom []) trouble (atom nil) ids (atom 0)
-        carried (atom []) heard (atom {}) hosted (atom nil) forgotten (atom nil) sound (byte-array (range 90))
+        carried (atom []) heard (atom {}) hosted (atom nil) forgotten (atom nil) away? (atom true) sound (byte-array (range 90))
         ;; What Telegram has under the ID of a file
         contents {"voice" [sound ".oga"] "photo" [(byte-array (range -9 60)) ".jpg"] "doc" [(.getBytes "# Plan\n\nBuy screws.") ".md"]
                   "song" [(byte-array (range 40 100)) ".mp3"] "other" [(byte-array (range 1 50)) ".pdf"]}
@@ -2605,7 +2605,7 @@
                   (let [file (fn [k id & [more]] (message "Ada" nil (merge {k (if (= :photo k) [{:file_id "small" :file_size 1} {:file_id id :file_size 60}] {:file_id id :file_size 60})} more)))
                         posted (fn [text] (some #(when (str/includes? (:text %) text) %) (chat ada)))
                         kept (fn [ending] (some #(when (str/ends-with? (:path %) ending) %) (:kept (state))))]
-                    (reset! heard {(seq sound) "Vár, please book the room"})
+                    (reset! heard {(seq sound) "Vár, please book the room" (seq (first (contents "song"))) "Welcome to the talk"})
                     (say! (file :photo "photo" {:caption "The new door"})
                           (file :document "doc" {:document {:file_id "doc" :file_size 21 :file_name "../Our: plan.md"}})
                           (file :document "other" {:document {:file_id "other" :file_size 30000000 :file_name "Big.pdf"}})
@@ -2615,11 +2615,11 @@
                     (let [[door plan big voice talk] (map posted ["The new door" "Our%20%20plan.md" "Big.pdf" "please book" "Talk.mp3"])]
                       (is (re-matches #"(?s)The new door\nsimmis:memory/.*/Telegram%2F[0-9-]{10}%2F[0-9.]{5}%20Picture%20Ada.jpg" (:text door)))
                       (is (str/includes? (:text big) "up to 20 MB only"))
-                      (is (re-matches #"(?s)Vár, please book the room\nsimmis:.*Voice%20message%20Ada.oga" (:text voice)))
-                      (is (apply < (map #(.indexOf ^java.util.List (mapv :id (chat ada)) (:id %)) [door plan big voice talk]))))
-                    (is (= [true true true false] (map (comp some? :oid kept) ["Picture Ada.jpg" "Voice message Ada.oga" "Talk.mp3" "plan.md"])))
+                      (is (re-matches #"(?s)@var, please book the room\nsimmis:.*Voice%20message%20Ada.oga" (:text voice)) "a voice message that calls an assistant asks it")
+                      (wait #(boolean (some (fn [text] (str/includes? text "Local rehearsal")) (texts))))
+                      (is (apply < (map #(.indexOf ^java.util.List (mapv :id (chat ada)) (:id %)) [door plan big talk]))))
+                    (is (= [true true true nil] (map (comp :new? kept) ["Picture Ada.jpg" "Voice message Ada.oga" "Talk.mp3" "plan.md"])))
                     (testing "and what is said in a longer one is written on a page, named under it"
-                      (swap! heard assoc (seq (first (contents "song"))) "Welcome to the talk")
                       (wait #(str/includes? (:text (posted "Talk.mp3")) "Talk%20transcript.md")))
                     (testing "a corrected caption leaves the file where it is"
                       (say! {:update_id (swap! ids inc)
@@ -2636,7 +2636,14 @@
                       (is (= (+ 1001 (.indexOf ^java.util.List (texts) "Kim: Look at this\n📎 Our  plan.md")) (get-in params [:reply_parameters :message_id]))))
                     (is (:receipt (command kim {:op :change-message :room room :message written :delete true})))
                     (wait #(= #{"deleteMessage"} (set (map first (take-last 2 @changed)))))
-                    (is (some #{5001} (map second @changed)))))
+                    (is (some #{5001} (map second @changed)))
+                    (testing "and one that the message does not name any more is taken back"
+                      (let [n (count @carried) other (write! kim (str "And this\n" link "\nsimmis:memory/a/1/" (random-uuid) "/%"))]
+                        (wait #(= (inc n) (count @carried)))
+                        (wait #(empty? (:parcels (state))))
+                        (is (:receipt (command kim {:op :change-message :room room :message other :text "And not this"})))
+                        (wait #(boolean (some #{(+ 5001 n)} (map second @changed))))
+                        (wait #(boolean (some #{"Kim: And not this"} (map peek @changed))))))))
                 (testing "a question from the group is answered in both places"
                   (let [question (message "Ada" "@foundersbot, what is due?" {:message_thread_id 7 :is_topic_message true})]
                     (say! question)
@@ -2680,7 +2687,7 @@
                     (is (empty? (:uncertain (look ada))))))
                 (testing "a crash while sending counts as uncertain"
                   (let [s (atom (-> (state) (dissoc :online?) (assoc :sending {:id "x" :post "x"} :inbox [] :asked [])))]
-                    (telegram-bridge/drive! {:external (assoc @external :state s :write! identity) :fence (Object.)
+                    (telegram-bridge/drive! {:external (assoc @external :state s :write! identity :busy (atom #{}) :tries (atom {})) :fence (Object.)
                                              :organization @organization :notify! (fn []) :connections (atom {})})
                     (is (nil? (:sending @s)))
                     (is (= ["x"] (map :post (:uncertain @s))))))
@@ -2690,6 +2697,12 @@
                     (went "Ada: From the browser")))
                 (testing "who sends /forget is gone from the room and left out, and can come back"
                   (reset! forgotten (:kept (state)))
+                  (let [{:keys [memory path]} (some #(when (str/ends-with? (:path %) "plan.md") %) @forgotten)
+                        conn ((:file-conn @hosted) memory)
+                        generation (parse-long (second (re-find #"simmis:memory/[^/]+/([0-9]+)/" (str/join (map :text (chat ada))))))
+                        file! #(is (:receipt (command ada (merge {:room room :memory memory :generation generation :basis (files/head conn)} %))))]
+                    (file! {:op :arrange-files :kind "delete" :files [{:path path}]})
+                    (file! {:op :save-file :path path :text "Something else"}))
                   (is (:changed (act ada {:action :unlink})) "also what they said before they unlinked themselves")
                   (say! (message "Ada" "/forget@FoundersBot") (message "Lee" "/forget@FoundersBot")
                         (message "Lee" "Not shown") (message "Ada" "Not shown") (message "Lee" "/join@FoundersBot") (message "Lee" "Back again"))
@@ -2699,8 +2712,10 @@
                   (is (= [] (:kept (state))))
                   (let [conn ((:file-conn @hosted) (:memory (first @forgotten)))]
                     (is (= 4 (count @forgotten)))
-                    (is (empty? (filter #(str/starts-with? (:path %) "Telegram/") (:files (files/tree conn)))))
-                    (doseq [{:keys [oid]} @forgotten :when oid]
+                    (let [left (filter #(str/starts-with? % "Telegram/") (map :path (:files (files/tree conn))))]
+                      (is (= 1 (count left)) "a later file of the same name is not theirs")
+                      (is (str/ends-with? (first left) "Our  plan 2.md")))
+                    (doseq [{oid :digest} @forgotten :when oid]
                       (is (= :erased (:state (large/about conn {:oid oid}))))))
                   (is (not-any? #(= "Not shown" (:text %)) (chat ada)))
                   (is (some #(= "A little later" (:text %)) (chat ada)) "what was written in the room stays"))
@@ -2731,7 +2746,10 @@
                                      (let [bytes (.readAllBytes ^java.io.InputStream in)]
                                        (is (= size (alength bytes)))
                                        {:message_id (+ 5000 (count (swap! carried conj [params name (String. bytes "UTF-8")]))) :chat {:id (:chat_id params)}}))}
-           :transcribe-file (fn [bytes] {:chunks (when-let [text (@heard (seq bytes))] [{:start-seconds 0.0 :text text}])})
+           :transcribe-file (fn [bytes]
+                              (when (and (= (seq sound) (seq bytes)) (first (reset-vals! away? false)))
+                                (throw (ex-info "The speech program was started again" {:reason :unavailable})))
+                              {:chunks (when-let [text (@heard (seq bytes))] [{:start-seconds 0.0 :text text}])})
            :stores-setup (fn [conn]
                            (reset! organization conn)
                            (update (telegram-store/stores root key (organization/id @conn)) :create

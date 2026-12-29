@@ -31,14 +31,33 @@
 (defn- tell [s chat text & [more]]
   (update s :notices (fnil conj []) (merge {:id (str (random-uuid)) :chat chat :text text} more)))
 
+(defn- forget
+  "These files are to be taken away. One that somebody else sent, too, is theirs from then on."
+  [s rows]
+  (reduce (fn [{:keys [kept] :as s} {:keys [digest new?] :as row}]
+            (let [other (when new? (first (keep-indexed #(when (= digest (:digest %2)) %1) kept)))]
+              (-> (cond-> s other (assoc-in [:kept other :new?] true))
+                  (update :forget (fnil conj []) (assoc row :id (str (random-uuid)) :new? (and new? (nil? other)))))))
+          s rows))
+
+(defn- dropped
+  "These messages are not said. What was saved of their files already goes, too."
+  [s gone?]
+  (let [entries (filter gone? (:inbox s)) ids (set (map :id entries))
+        lost? #(and (contains? ids (:entry %)) (nil? (:post %)))
+        saved (filterv lost? (:kept s)) saving (keep #(when (:file %) (:saving %)) entries)]
+    (-> s (update :inbox (partial filterv (complement gone?)))
+        (update :kept (partial filterv (complement lost?)))
+        (forget (into saved saving)))))
+
 (defn unlinked
   "Nothing that is still on its way for a sender arrives, and what they said by the bot is withdrawn,
    also what they said before they unlinked their account themselves."
   [{:keys [posts kept] :as s} sender]
   (-> s (update :links dissoc sender)
-      (update :forget (fnil into []) (filter #(= sender (:by %))) kept)
+      (dropped #(= sender (:sender %)))
       (update :kept (partial filterv #(not= sender (:by %))))
-      (update :inbox (partial filterv #(not= sender (:sender %))))
+      (forget (filter #(= sender (:by %)) kept))
       (update :withdraw (fnil into []) (for [{:keys [post by person]} posts :when (= sender by)] {:post post :person person}))
       (update :posts (partial filterv #(not= sender (:by %))))))
 
@@ -102,7 +121,7 @@
               {:error :denied})
       :unlink (write! (-> s (update :codes dissoc person)
                           (update :links #(into {} (remove (fn [[_ link]] (= person (:person link)))) %))
-                          (update :inbox (partial filterv #(not= person (get-in % [:link :person]))))))
+                          (dropped #(= person (get-in % [:link :person])))))
       ;; Only what the person saw. Another one can have been added since.
       :checked (if (sequential? seen)
                  (write! (update s :uncertain (partial filterv (fn [{:keys [post]}] (not-any? #{post} seen)))))
@@ -161,13 +180,18 @@
 
 (defn- without-id [k id] (fn [s] (update s k (partial filterv #(not= id (:id %))))))
 
+(defn- uncertain [s post] (update s :uncertain (fnil #(if (some #{%2} %1) %1 (conj %1 %2)) []) {:post post}))
+
 (defn- send!
   "Send one message at most once, after `claim` took it from what waits. `:keep` is what to
-   remember of it, to correct it or to answer it later. A `:file` is one that a post brought along."
+   remember of it, to correct it or to answer it later. A `:file` is one that a post brought along,
+   which goes beside the messages. No claim means that there is nothing to send any more."
   [{:keys [external] :as host} {:keys [id chat text message thread keep file parcels] :as row} claim]
   (when-let [{:keys [token] group :chat}
              (locking (:fence host)
-               (when (going? host) (act host #(assoc (claim %) :sending {:id id :post (or (:post keep) (:post row))}))))]
+               (when (going? host)
+                 (when-let [claimed (claim @(:state external))]
+                   (act host (constantly (assoc claimed (if file :delivering :sending) {:id id :post (or (:post keep) (:post row))}))))))]
     (let [to (or chat group)
           params (cond-> {:chat_id to}
                    thread (assoc :message_thread_id thread)
@@ -180,20 +204,20 @@
           sent (when (= to (get-in result [:chat :id])) (:message_id result))]
       (change-state! host
         (fn [s]
-          (let [s (dissoc s :sending)]
+          (let [s (dissoc s (if file :delivering :sending))]
             (cond
               ;; The numbers of a group that has moved meanwhile mean nothing any more.
               sent (cond-> s
                      keep (remember (cond-> keep (= group (:chat s)) (assoc :remote sent)))
                      (seq parcels) (update :parcels (fnil into []) (map #(assoc % :message sent :thread thread)) parcels)
-                     (and file (= group (:chat s))) (update :posts (partial mapv #(cond-> % (= (:post row) (:post %)) (update :files (fnil conj []) sent)))))
+                     (and file (= group (:chat s))) (update :posts (partial mapv #(cond-> % (= (:post row) (:post %)) (update :files (fnil conj []) {:remote sent :link (:link row)})))))
               ;; It was not sent, so it is said again as it is then.
               wait (cond-> (assoc s :wait-until (+ ((:now external)) wait))
                      keep (update :passed disj id)
                      file (update :parcels #(into [(dissoc row :file)] %))
                      (not (or keep file)) (update :notices (fnil conj []) row))
               (and file refused?) (tell s group (str (:name file) " could not be sent. It is in Simmis.") {:message message :thread thread})
-              (or keep file) (update s :uncertain (fnil #(if (some #{%2} %1) %1 (conj %1 %2)) []) {:post (or (:post keep) (:post row))})
+              (or keep file) (uncertain s (or (:post keep) (:post row)))
               :else s)))))))
 
 (def ^:private refusals
@@ -201,11 +225,16 @@
    :room-spent "The room has spent its limit for this month, so nobody could answer."
    :denied "You cannot ask this assistant. The owner of the room decides who may, in Room settings."})
 
+(defn- plainly [s] (-> (java.text.Normalizer/normalize s java.text.Normalizer$Form/NFD) (str/replace #"\p{M}+" "") str/lower-case))
+
 (defn- addressed
   "The assistant that a message is for, and what it is asked."
-  [host {:keys [posts] :as s} {:keys [text to link]}]
+  [host {:keys [posts] :as s} {:keys [text to link spoken?]}]
   (let [room (str (get-in s [:audience :room]))
         known (ops/assistants host (str (:person link)) room)
+        [_ greeting called] (when spoken? (re-find #"(?iu)^((?:(?:hey|hi|hello|hallo|ok|okay)[\s,]+)?)([\p{L}\p{N}-]+)" text))
+        heard (when called (some #(when (= (plainly called) (plainly (subs (:handle %) 1))) %) known))
+        text (if heard (str greeting (:handle heard) (subs text (+ (count greeting) (count called)))) text)
         answered (some #(when (and to (= to (:remote %))) (:agent %)) posts)
         named (some (fn [{:keys [handle] :as a}]
                       (when (re-find (re-pattern (str "(?i)(^|[\\s(])" (java.util.regex.Pattern/quote handle) "(?![a-z0-9-])")) text) a)) known)
@@ -232,7 +261,7 @@
       (when (and (going? host) (some #(= id (:id %)) (:inbox s)))
         (cond
           ;; Who left the room since says nothing in it.
-          (not (valid? @organization s link)) (act host (without-id :inbox id))
+          (not (valid? @organization s link)) (act host dropped #(= id (:id %)))
           edit (do (ops/invoke! host person :change-message {:room room :command id :message edit :text text})
                    (act host (without-id :inbox id)))
           :else
@@ -278,6 +307,8 @@
       (when (not= position next-position)
         (change-state! host #(-> (assoc % :position next-position) (dissoc :passed)))))))
 
+(defn- names? [words link] (boolean (some #{link} (map first (re-seq file-link (or words ""))))))
+
 (defn- correct!
   "Bring what was sent up to what the room says now, after messages were corrected or deleted there.
    Doing this twice does no harm, so what fails is tried again. What Telegram refuses, because
@@ -286,15 +317,20 @@
   (let [{:keys [audience posts chat token]} @(:state external)
         sent (filter #(and (:text %) (:remote %)) posts)
         now (ops/words host (str (:owner audience)) (str (:room audience)) (map :post sent))
+        delete! #(api! token "deleteMessage" {:chat_id chat :message_id %})
         correct-one! (fn [{:keys [post remote author files]} words]
                        (let [{:keys [result refused? wait]}
-                             (if words
+                             ;; A file that the message does not name any more goes. What Telegram has deleted already
+                             ;; it refuses, so an interruption does no harm.
+                             (or (when (= post (:post (:delivering @(:state external)))) {})
+                                 (some #(let [came (when-not (names? words (:link %)) (delete! (:remote %)))]
+                                          (when-not (or (names? words (:link %)) (:result came) (:refused? came)) (or came {}))) files)
+                                 (if words
                                (api! token "editMessageText" {:chat_id chat :message_id remote :text (plain (str author ": " words)) :link_preview_options {:is_disabled true}})
-                               ;; What Telegram has deleted already it refuses, so an interruption does no harm.
-                               (or (some #(let [came (api! token "deleteMessage" {:chat_id chat :message_id %})] (when-not (or (:result came) (:refused? came)) (or came {}))) files)
-                                   (api! token "deleteMessage" {:chat_id chat :message_id remote})))]
+                                   (delete! remote)))]
                          (if (or result refused?)
-                           (change-state! host (fn [s] (update s :posts (partial into [] (keep #(cond (not= post (:post %)) % words (assoc % :text (hasch/uuid words))))))))
+                           (change-state! host (fn [s] (update s :posts (partial into [] (keep #(cond (not= post (:post %)) % words (-> (assoc % :text (hasch/uuid words))
+                                                                                                                                 (update :files (partial filterv (fn [{:keys [link]}] (names? words link)))))))))))
                            (do (change-state! host assoc :wait-until (+ ((:now external)) (or wait 10000))) nil))))
         stale (for [{:keys [post text] :as row} sent :let [words (get now post)]
                     :when (or (nil? words) (not= text (hasch/uuid words)))] [row words])]
@@ -319,55 +355,65 @@
       (str base (or ending extension)))))
 
 (defn- written-down
-  "What is said in these bytes, as stretches, or nil if nothing is or nobody could tell."
+  "What is said in these bytes, as stretches, or nil if nothing is."
   [{:keys [transcribe-file]} bytes]
   (try (let [{:keys [chunks error]} (transcribe-file bytes)]
          (if (= :busy error) (throw (ex-info "busy" {:reason :busy}))
            (not-empty (vec (remove (comp str/blank? :text) chunks)))))
        (catch InterruptedException e (throw e))
        (catch Exception e
-         (when (= :busy (:reason (ex-data e))) (throw e))
-         (when-not (= :sound (:reason (ex-data e)))
-           (log/warn ::not-written-down "A file from Telegram was not written down" {:error (class e) :reason (:reason (ex-data e))}))
-         nil)))
+         (case (:reason (ex-data e))
+           :busy (throw e)
+           :sound nil
+           (throw (ex-info "A file from Telegram was not written down" {:reason :speech} e))))))
 
-(defn- save-page! [host person room id path chunks]
-  (let [{:keys [link path error]} (ops/keep-file! host person {:room room :command (str (hasch/uuid [::page id])) :path (or (writing-down/page-path path) (str path " transcript.md"))
-                                                               :bytes (.getBytes ^String (writing-down/page path chunks) "UTF-8")})]
-    (when-not error {:page path :link link})))
+(defn- page-command [id] (str (hasch/uuid [::page id])))
+
+(defn- save-page! [host person room memory id path chunks]
+  (let [{:keys [link error]} (ops/keep-file! host person {:room room :memory memory :command (page-command id) :path (or (writing-down/page-path path) (str path " transcript.md"))
+                                                          :bytes (.getBytes ^String (writing-down/page path chunks) "UTF-8")})]
+    (when-not error link)))
+
+(defn- entry! [s id f] (update s :inbox (partial mapv #(if (= id (:id %)) (f %) %))))
 
 (def ^:private inline "How much of a voice message a post has room for." 2400)
 
 (defn- take-over!
   "The file of one waiting message, saved in the Memory of the room by its author. The message
    itself waits for that, and a voice message also for its words."
-  [{:keys [external transcribe-file] :as host} {:keys [id link file at author sender]}]
+  [{:keys [external transcribe-file] :as host} {:keys [id link file at author sender saving wordless?]}]
   (let [{:keys [audience token]} @(:state external) room (str (:room audience)) person (str (:person link))
         when-sent (.atZone (java.time.Instant/ofEpochMilli at) (java.time.ZoneId/systemDefault))
         ready! (fn [rest & [kept]]
                  (change-state! host
                    (fn [s]
-                     (if-let [n (first (keep-indexed #(when (= id (:id %2)) %1) (:inbox s)))]
-                       (cond-> (update-in s [:inbox n] #(-> % (dissoc :file) (assoc :rest rest)))
+                     (if (some #(= id (:id %)) (:inbox s))
+                       (cond-> (entry! s id #(-> % (dissoc :file :saving) (assoc :rest rest :spoken? (boolean (:spoken? file)))))
                          kept (update :kept (fnil conj []) kept))
                        ;; Its author asked to be forgotten meanwhile.
-                       (cond-> s kept (update :forget (fnil conj []) kept))))))
+                       (cond-> s kept (forget [kept]))))))
         failed! #(ready! (str "[" (or (:name file) (:label file)) " " % "]"))]
     (if (> (or (:size file) 0) media/max-fetched)
       (failed! (:too-large problems))
       (let [{:keys [bytes extension]} ((:fetch (:telegram-files host)) token (:id file))]
         (if-not bytes
           (failed! (:too-large problems))
-          (let [spoken (when (and (:spoken? file) transcribe-file) (written-down host bytes))
+          (let [spoken (when (and (:spoken? file) transcribe-file (not wordless?)) (written-down host bytes))
                 path (str "Telegram/" (.format when-sent (java.time.format.DateTimeFormatter/ISO_LOCAL_DATE)) "/" (file-name file extension author when-sent))
-                {:keys [error path memory oid] file-link :link} (ops/keep-file! host person {:room room :command (str (hasch/uuid [::file id])) :path path :bytes bytes})]
+                command (str (hasch/uuid [::file id]))
+                place (or saving (ops/place-file host person {:room room :path path :bytes bytes}))
+                ;; This is known before the file is there, so that /forget finds it after any interruption.
+                saving (merge place {:entry id :by sender :person person :command command :page (page-command id)})
+                _ (when-not (:error place) (change-state! host entry! id #(assoc % :saving saving)))
+                {:keys [error path] named :link} (if (:error place) place
+                                                   (ops/keep-file! host person (merge place {:room room :command command :path path :bytes bytes})))]
             (if error
               (failed! (get problems error "could not be taken over"))
               (let [words (str/join " " (map :text spoken))
                     long? (> (count words) inline)
-                    page (when long? (save-page! host person room id path spoken))]
-                (ready! (lines (when spoken (if long? (str (subs words 0 inline) "…") words)) file-link (:link page))
-                        (cond-> {:entry id :by sender :person person :memory memory :path path :oid oid :page (:page page)}
+                    page (when long? (save-page! host person room (:memory place) id path spoken))]
+                (ready! (lines (when spoken (if long? (str (subs words 0 inline) "…") words)) named page)
+                        (cond-> (assoc saving :path path)
                           (and (:sound? file) (not (:spoken? file)) transcribe-file) (assoc :unwritten true)))))))))))
 
 (defn- write-down!
@@ -376,66 +422,80 @@
   (let [room (str (get-in @(:state external) [:audience :room]))
         bytes (some-> (ops/kept-bytes host person {:room room :memory memory :path path}))
         spoken (when bytes (written-down host bytes))
-        page (when spoken (save-page! host person room entry path spoken))]
+        page (when spoken (save-page! host person room memory entry path spoken))]
     (change-state! host
       (fn [s]
         (if (some #(= entry (:entry %)) (:kept s))
-          (update s :kept (partial mapv #(cond-> % (= entry (:entry %)) (-> (dissoc :unwritten) (assoc :page (:page page))))))
-          (cond-> s page (update :forget (fnil conj []) (assoc row :page (:page page)))))))
+          (update s :kept (partial mapv #(cond-> % (= entry (:entry %)) (dissoc :unwritten))))
+          ;; Forgotten meanwhile, perhaps before the page was there.
+          (cond-> s page (forget [(select-keys row [:memory :person :page])])))))
     (when (and page post)
       (locking (:fence host)
         (when-let [now (get (ops/words host person room [post]) post)]
-          (when-not (:error (ops/invoke! host person :change-message {:room room :command (str (hasch/uuid [::written entry])) :message post :text (lines now (:link page))}))
-            (change-state! host update :posts (partial mapv #(cond-> % (= post (:post %)) (update :rest lines (:link page)))))))))))
+          (when-not (:error (ops/invoke! host person :change-message {:room room :command (str (hasch/uuid [::written entry])) :message post :text (lines now page)}))
+            (change-state! host update :posts (partial mapv #(cond-> % (= post (:post %)) (update :rest lines page))))))))))
 
-(defn- forget! [{:keys [external] :as host} {:keys [entry] :as row}]
+(defn- forget! [{:keys [external] :as host} {:keys [id] :as row}]
   (let [{:keys [audience]} @(:state external)
         {:keys [error]} (ops/forget-file! host (str (:owner audience)) (assoc row :room (str (:room audience))))]
     (when error (throw (ex-info "A file was not taken away" {:reason error})))
-    (change-state! host update :forget (partial filterv #(not= entry (:entry %))))))
+    (change-state! host (without-id :forget id))))
 
 (defn- work!
-  "Let `f` do one thing in the background, unless the worker of this kind is at it still. What fails
-   is tried again a few times, then `give-up!` is called, if there is one."
-  [{:keys [external ^java.util.concurrent.ExecutorService executor]} kind {:keys [entry id] :as row} f & [give-up!]]
-  (let [{:keys [busy tries]} external k [kind (or entry id)] now (:now external)
-        {:keys [n after] :or {n 0 after 0}} (get @tries k)]
-    (when (and row (<= after (now)) (not (contains? (first (swap-vals! busy conj kind)) kind)))
-      (.submit executor
-        ^Runnable (fn []
-                    (try (f row)
-                         (swap! tries dissoc k)
-                         (catch InterruptedException _ nil)
-                         (catch Exception e
-                           (let [{:keys [reason error_code]} (ex-data e)]
-                             (cond
-                               (= :busy reason) nil
-                               (and give-up! (or (<= 3 n) (= 400 error_code))) (do (swap! tries dissoc k) (give-up! row))
-                               :else (do (swap! tries assoc k {:n (inc n) :after (+ (now) (min 3600000 (* 5000 (bit-shift-left 1 (min n 12)))))})
-                                         (log/warn ::file "A file of a Telegram group has to wait" {:kind kind :reason reason :code error_code :error (class e)})))))
-                         (finally (swap! busy disj kind))))))))
+  "Let `f` do what `pick` finds in the state, one after the other in the background, unless the worker
+   of this kind is at it still. What fails is tried again up to `limit` times, then `give-up!` gets
+   it with the reason, if there is one."
+  [{:keys [external ^java.util.concurrent.ExecutorService executor] :as host} kind pick f & [give-up! limit]]
+  (let [{:keys [busy tries state now]} external
+        ;; Only who has the slot looks, so nobody begins again with what was just done.
+        next! (fn [] (when-let [{:keys [entry id] :as row} (pick @state)]
+                       (let [k [kind (or id entry)]] (when (<= (:after (get @tries k) 0) (now)) [k row]))))
+        run! (fn [[k row]]
+               (try (f row) (swap! tries dissoc k) true
+                    (catch InterruptedException _ nil)
+                    (catch Exception e
+                      (let [{:keys [reason error_code]} (ex-data e) n (:n (get @tries k) 0)]
+                        (cond
+                          (= :busy reason) nil
+                          (and give-up! (or (<= (or limit 3) n) (= 400 error_code))) (do (swap! tries dissoc k) (give-up! row reason) nil)
+                          :else (do (swap! tries assoc k {:n (inc n) :after (+ (now) (min 3600000 (* 5000 (bit-shift-left 1 (min n 12)))))})
+                                    (log/warn ::file "A file of a Telegram group has to wait" {:kind kind :reason reason :code error_code :error (class e)})
+                                    nil))))))]
+    (when-not (contains? (first (swap-vals! busy conj kind)) kind)
+      (if (next!)
+        (.submit executor ^Runnable (fn [] (try (loop [] (when-let [found (when (locking (:fence host) (or (= :forget kind) (going? host))) (next!))]
+                                                           (when (run! found) (recur))))
+                                                (finally (swap! busy disj kind)))))
+        (swap! busy disj kind)))))
 
 (defn- files! [{:keys [external] :as host}]
-  (let [{:keys [inbox kept forget]} @(:state external)]
-    (when (locking (:fence host) (going? host))
-      (work! host :take (first (filter :file inbox)) (partial take-over! host)
-             (fn [{:keys [id file]}]
-               (change-state! host update :inbox (partial mapv #(cond-> % (= id (:id %)) (-> (dissoc :file) (assoc :rest (str "[" (or (:name file) (:label file)) " could not be taken over]"))))))))
-      (work! host :write (first (filter #(and (:unwritten %) (:post %)) kept)) (partial write-down! host)
-             (fn [{:keys [entry]}] (change-state! host update :kept (partial mapv #(cond-> % (= entry (:entry %)) (dissoc :unwritten)))))))
-    (doseq [row (take 1 (sort-by #(get-in @(:tries external) [[:forget (:entry %)] :after] 0) forget))]
-      (work! host :forget row (partial forget! host)))))
+  (work! host :take #(first (filter :file (:inbox %))) (partial take-over! host)
+         (fn [{:keys [id file saving]} reason]
+           (change-state! host
+             (fn [s]
+               (if (= :speech reason)
+                 ;; Better without its words than not at all.
+                 (entry! s id #(assoc % :wordless? true))
+                 (cond-> (entry! s id #(-> (dissoc % :file :saving) (assoc :rest (str "[" (or (:name file) (:label file)) " could not be taken over]"))))
+                   saving (forget [saving])))))))
+  (work! host :write (fn [s] (first (filter #(and (:unwritten %) (:post %)) (:kept s)))) (partial write-down! host)
+         (fn [{:keys [entry]} _] (change-state! host update :kept (partial mapv #(cond-> % (= entry (:entry %)) (dissoc :unwritten)))))
+         ;; The speech program can be away for some hours.
+         12)
+  (work! host :forget (fn [s] (first (sort-by #(get-in @(:tries external) [[:forget (:id %)] :after] 0) (:forget s)))) (partial forget! host)))
 
 (defn- deliver!
   "A file that somebody attached in the room, after the message that names it."
   [{:keys [external] :as host} {:keys [id post person link message thread] :as parcel}]
   (let [room (str (get-in @(:state external) [:audience :room]))
         taken (without-id :parcels id)
-        {:keys [name size] :as file} (when (get (ops/words host person room [post]) post) (ops/linked-file host person room link))]
+        ;; The message can have been changed since.
+        named? #(names? (get (ops/words host person room [post]) post) link)
+        {:keys [name size] :as file} (when (named?) (ops/linked-file host person room link))]
     (cond
       (nil? file) (change-state! host taken)
       (> size media/max-sent) (change-state! host #(tell (taken %) (:chat %) (str name " is too large for Telegram. It is in Simmis.") {:message message :thread thread}))
-      :else (send! host (assoc parcel :file file) taken))))
+      :else (send! host (assoc parcel :file file) #(when (named?) (taken %))))))
 
 (defn- follow!
   "A request from the group: show that it is worked on, and say if nothing comes of it."
@@ -470,11 +530,12 @@
     (when (:path @(:state external))
       ;; After a pause, too. Nobody expects that what was said meanwhile goes out.
       (when (and (going? host) (nil? (:position @(:state external)))) (act host begun host))
-      (act host (fn [{:keys [sending] :as s}]
+      (act host (fn [{:keys [sending delivering] :as s}]
                   (let [now ((:now external))]
                     (cond-> (-> s (update :links #(into {} (filter (fn [[_ link]] (valid? @organization s link))) %))
                                 (update :codes #(into {} (filter (fn [[_ {:keys [until]}]] (< now until))) %)))
                       ;; Nobody wrote down what became of it, so it is not sent again.
+                      (and delivering (not (contains? @(:busy external) :send))) (-> (dissoc :delivering) (uncertain (:post delivering)))
                       sending (dissoc :sending)
                       (:post sending) (update :uncertain (fnil conj []) (select-keys sending [:post]))))))))
   (let [{:keys [inbox notices asked withdraw change audience]} @(:state external)
@@ -493,6 +554,8 @@
       (run! (partial follow! host) asked)
       (loop [left 20]
         (when (and (pos? left) (may-send?) (pass-on! host)) (recur (dec left))))
-      (doseq [row (:parcels @(:state external)) :when (may-send?)] (deliver! host row))
+      ;; A file can take minutes, and other rooms wait for this worker.
+      (when (may-send?)
+        (work! host :send #(when (>= ((:now external)) (or (:wait-until %) 0)) (first (:parcels %))) (partial deliver! host) (fn [{:keys [id]} _] (change-state! host (without-id :parcels id)))))
       (let [latest (:change (ops/said host (str (:owner audience)) (str (:room audience)) nil))]
         (when (and (not= change latest) (may-send?)) (correct! host latest))))))

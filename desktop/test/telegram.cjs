@@ -53,6 +53,7 @@ async function run() {
         await page.locator('[data-message] .external-origin').first().waitFor();
         await page.locator('[data-message]').filter({hasText:'please book the room'}).locator('audio').waitFor();
         await page.locator('[data-message]').filter({hasText:'The red door'}).locator('img').waitFor();
+        await page.locator('[data-message]').filter({hasText:'please book the room'}).scrollIntoViewIfNeeded();
         await shot('telegram-files');
         await local.fill('From the browser');
         await button('Post message').click();
