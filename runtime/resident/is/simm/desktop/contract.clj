@@ -21,6 +21,7 @@
 (def file-ops #{:git-status :git-sync :file-history :evaluate :files :wiki :knowledge :code :edit-block :arrange-files :save-file :file-receipt :save-entity :run-action :install-crm :install-evidence :extend-crm :save-collection
                 :book-report :create-book :post-entry :reverse-entry})
 (def max-bytes "Of an uploaded file." (* 16 1024 1024))
+(def max-large-bytes "Of a file that is kept beside the history." (* 2 1024 1024 1024))
 (def max-base64 (* 4 (quot (+ max-bytes 2) 3)))
 (def file-fields {:memory text-field :generation {:type "integer" :minimum 1}})
 (def file-selector (assoc file-fields :revision text-field :db-commit id-field
@@ -222,7 +223,7 @@
                                   :items (object {:path text-field :destination text-field} [:path])}
                           :path text-field :revision text-field :command id-field :basis text-field)
                    [:memory :generation :kind :command :basis]]
-   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement. For an XLSX supply edits instead, done in order. Each names a sheet and one change: cell (B2 or a range) with formula, number, text, logical or clear and optionally style; insert or delete rows (3:4) or columns (B:C); size with pixels; merge, unmerge, freeze, filter with column and values, sort with by; chart with data, title and at; add, rename, remove or position for sheets. With create-only the edits make a new workbook that begins with Sheet1." :admin
+   :save-file ["Supply text or base64 at the observed revision. Any file up to 16 MiB, Office documents up to 4 MiB. People can upload larger ones in the browser or with Git LFS. Text of more than 256 KiB is stored but not shown or searched. Use create-only to prevent replacement. For an XLSX supply edits instead, done in order. Each names a sheet and one change: cell (B2 or a range) with formula, number, text, logical or clear and optionally style; insert or delete rows (3:4) or columns (B:C); size with pixels; merge, unmerge, freeze, filter with column and values, sort with by; chart with data, title and at; add, rename, remove or position for sheets. With create-only the edits make a new workbook that begins with Sheet1." :admin
                (assoc file-fields :path text-field :inline {:type "boolean"} :text (assoc text-field :maxLength 262144 :minLength 0)
                        :correction (object {:part text-field :index {:type "integer" :minimum 0}
                                            :text (assoc text-field :maxLength 8192)

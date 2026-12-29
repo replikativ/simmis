@@ -57,6 +57,7 @@
             [is.simm.desktop.steps :as steps]
             [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
+            [is.simm.desktop.large :as large]
             [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
             [is.simm.rooms.journal :as journal]))
@@ -816,7 +817,7 @@
     :files (if path
              (do (require! (nil? (or folder search after_path)) :invalid)
                  (select-keys (files/document conn {:path path :revision revision}) [:path :revision :text :links]))
-             (files/listing (files/tree conn revision) {:folder folder :search search :after-path after_path}))
+             (files/listing conn (files/tree conn revision) {:folder folder :search search :after-path after_path}))
     :knowledge (do (require! (nil? (or folder search after_path)) :invalid)
                    (files/knowledge conn (select-keys input [:path :identity :alias :revision :query])))))
 
@@ -1327,6 +1328,52 @@
       (recover! host actor op args)
       {:error :invalid})
     :else (invoke-room! host actor op args)))
+
+(defn may-upload?
+  "`{}` if `actor` can save a file of this size with `cmd` now, or else the `:error`. Says
+   it before all of the file is sent. One that they already saved is sent again, as
+   only that shows whether it is the same."
+  [{:keys [fence file-conn] :as host} actor {:keys [memory basis path create-only] :as cmd} size]
+  (try
+    (let [{:keys [error recorded]} (locking fence (invoke! host actor :file-receipt (select-keys cmd [:room :memory :generation :command])))
+          conn (when-not error (file-conn memory))]
+      (cond
+        error {:error error}
+        ;; A new file replaces nothing that somebody else saved.
+        (not (or recorded create-only (= basis (files/head conn)))) {:error :stale}
+        :else (do (files/large-path! path) (large/room! conn size) {})))
+    (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
+
+(defn upload!
+  "Save a large file with the command `:save-file` without its contents, which are the
+   `size` bytes of `in`. They arrive outside the fence, so everything is checked again
+   once they are there, and that they are `still?` signed in. Then a new file goes onto what others saved in the meantime. What
+   is refused stays in the store until it is erased."
+  [{:keys [fence file-conn] :as host} actor {:keys [memory create-only] :as cmd} in size still?]
+  (let [{:keys [error]} (may-upload? host actor cmd size)]
+    (if error
+      {:error error}
+      (try
+        (let [conn (file-conn memory) file (large/put! conn in size)]
+          (locking fence
+            (if (still?)
+              (invoke! host actor :save-file
+                       (cond-> (vary-meta cmd assoc ::files/large file) create-only (assoc :basis (files/head conn))))
+              {:error :denied})))
+        (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))))
+
+(defn fetch
+  "A file as a browser gets it by itself: its `:path` with its `:base64` or, of a large
+   one, its `:oid` and the `:store` that has it. `target` is that of `:files` or, with a
+   `:proposal`, of `:read-proposal`. Nil if `actor` may not read it or it is not here."
+  [{:keys [fence file-conn] :as host} actor {:keys [proposal memory] :as target}]
+  (let [{:keys [document]} (if proposal
+                             (invoke! host actor :read-proposal target)
+                             (locking fence (invoke! host actor :files (assoc target :download true))))
+        {:keys [oid state]} (:large document)]
+    (cond (nil? document) nil
+          (nil? oid) document
+          (nil? state) {:path (:path document) :oid oid :store (large/store (file-conn memory) false)})))
 
 (defn drive-wiki!
   "Drive one bounded batch from the room clock. No model IO inside either

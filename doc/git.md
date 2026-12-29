@@ -150,14 +150,17 @@ does not serve Git LFS. A Memory with hidden files refuses Git LFS
 transfers until they are shown again or erased.
 
 Git stores a small pointer in the commit. The usual 16 MiB limit applies
-to the pointer. Each separate upload may be up to 512 MiB. Git LFS files
+to the pointer. Each separate Git LFS upload may be up to 2 GiB, independent
+of the incoming pack limit. Git LFS files
 stay beside the Memory, including files whose pointers were removed. To
 get history first and then only the files you need, use
 `GIT_LFS_SKIP_SMUDGE=1 git clone <address>` and, in the clone,
 `git lfs pull --include='demo.mp4'`.
 
-Simmis shows the pointer. Agents and required checks see it too. The
-server does not fetch these files from other remotes during Git import
+Simmis uses the same [large file store](memory.md#large-files) for Git
+and browser uploads. A clone without Git LFS gets the pointers. Install
+Git LFS and run `git lfs pull` to get the files later.
+The server does not fetch these files from other remotes during Git import
 or synchronization, or check their availability on acceptance. Keep a
 copy of the files and use the Git LFS client to transfer them. File
 locking is unavailable.
@@ -175,7 +178,7 @@ the proposal says why:
 * a record or a page with a type that does not fit its type, and a record
   (`Entities/`) that both sides changed
 * removing a page that a record still refers to
-* files larger than 16 MiB, or more than 5,000 changed files
+* files in the history larger than 16 MiB, or more than 5,000 changed files
 
 The default limit is **512 MiB per incoming pack**. A Memory can grow larger.
 You can push successive commits to the same proposal. Acceptance has no
@@ -197,8 +200,7 @@ upload gets HTTP 503 and can be retried. Large files, indexing, object
 metadata and checks still need memory. A pack limit alone cannot bound those
 costs. [Configured outbound sync](memory.md#git-synchronization) has a separate limit.
 
-Tags are refused, and there is no SSH or Git
-LFS. A repository with symbolic links, records or files over the limit cannot
+Tags are refused, and there is no SSH. A repository with symbolic links, records or files over the limit cannot
 become a Memory as it is.
 
 ## People and access
@@ -215,3 +217,17 @@ through Git at once, but not to copies that were cloned before.
 Behind a proxy, `SIMMIS_URL` decides the address that Git prints. The proxy has
 to pass on `/git/`, allow the incoming pack limit plus 1 MiB for request
 framing (513 MiB by default) and keep the `Authorization` header out of its logs.
+[Large files](memory.md#large-files) come through `/git/` with Git LFS and through
+`/upload/` from the browser. For them it has to allow 2 GiB, and pass on what it
+gets at once instead of storing it first. In nginx, that is
+
+```nginx
+location ~ ^/(git|upload)/ {
+    client_max_body_size 2g;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    # and proxy_pass with the headers, as for the rest
+}
+```
+
+The proxy of `deploy/https.yaml` needs no setting.

@@ -12,6 +12,7 @@
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
+            [is.simm.desktop.large :as large]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
             is.simm.desktop.room-calendar-test
@@ -172,6 +173,63 @@
         (is (= 404 (first (fetch (str (random-uuid))))))
         (is (= 401 (second (ticket! nil file))))
         (is (= 404 (first (fetch (first (ticket! token (assoc file :memory (str (random-uuid)))))))) "it grants nothing the person lacks")
+        (testing "what is too large for the history goes beside it, and is played in parts"
+          (let [video (byte-array (* 17 1024 1024)) _ (.nextBytes (java.util.Random. 1) video)
+                size (alength video)
+                head #(:revision (post "/command" token (merge scope {:op :files :folder "/"})))
+                cmd (fn [path] (merge scope {:op :save-file :command (str (random-uuid)) :path path :basis (head) :create-only true}))
+                ask (fn [token cmd size] (let [t (str (random-uuid))] [t (post "/ticket" token {:ticket t :upload cmd :size size})]))
+                send! (fn [ticket ^bytes body]
+                        (let [reply (.send ^HttpClient @client
+                                           (.build (.POST (.header (.header (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port "/upload/" ticket)))
+                                                                            "Origin" (str "http://127.0.0.1:" port))
+                                                                   "Content-Type" "application/octet-stream")
+                                                          (HttpRequest$BodyPublishers/ofByteArray body)))
+                                           (HttpResponse$BodyHandlers/ofString))]
+                          [(.statusCode reply) (edn/read-string (.body reply))]))
+                get! (fn [path & [part]]
+                       (let [reply (.send ^HttpClient @client
+                                          (.build (cond-> (HttpRequest/newBuilder (URI. (str "http://127.0.0.1:" port path))) part (.header "Range" (str "bytes=" part))))
+                                          (HttpResponse$BodyHandlers/ofByteArray))]
+                         {:status (.statusCode reply) :body (.body reply) :header #(.orElse (.firstValue (.headers reply) %) nil)}))
+                watch (assoc scope :path "Calls/Team.webm")
+                play! (fn [token] (let [t (str (random-uuid))] (post "/ticket" token {:ticket t :file watch :play true}) (str "/play/" t)))]
+            (is (= :limit (:error (second (ask token (cmd "Huge.webm") (* 3 1024 1024 1024))))) "refused before it is sent")
+            (is (= :stale (:error (second (ask token (assoc (dissoc (cmd "Old.webm") :create-only) :basis (str (random-uuid))) 5)))))
+            (is (= 401 (:status (second (ask nil (cmd "Calls/Team.webm") size)))))
+            (is (:error (second (ask token (assoc (cmd "Calls/Team.webm") :memory (str (random-uuid))) size))))
+            (let [[t] (ask token (cmd "Calls/Team.webm") size)]
+              (is (= 400 (first (send! t (byte-array 5)))) "of the size that was asked for"))
+            (let [command (cmd "Calls/Team.webm") [t] (ask token command size)
+                  _ (is (:receipt (save! token "Meanwhile.pdf" (byte-array 9))))
+                  [status reply] (send! t video)]
+              (is (= [200 "Calls/Team.webm"] [status (get-in reply [:receipt :path])]) (str "onto what was saved meanwhile " (:error reply)))
+              (let [again (fn [command raw] (second (send! (first (ask token command (alength ^bytes raw))) raw)))
+                    other (doto (aclone video) (aset 7 (byte (if (= 1 (aget video 7)) 2 1))))]
+                (is (= (:receipt reply) (:receipt (again command video))) "sent again, it is the first result")
+                (is (= :conflict (:error (again (assoc command :path "Other.webm") video))) "for this file only")
+                (is (= :conflict (:error (again command other))) "also of the same size"))
+            (is (= :limit (:error (second (ask token (cmd "Huge.xlsx") size)))) "Office files are read")
+            (testing "who signs out meanwhile saves nothing"
+              (let [other (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                    [t] (ask other (cmd "Late.webm") size) stored large/put!]
+                (with-redefs [large/put! (fn [& args] (post "/logout" other {}) (apply stored args))]
+                  (is (= :denied (:error (second (send! t video))))))))
+              (is (= 404 (first (send! t (byte-array 5))))))
+            (is (= [{:path "Calls/Team.webm" :size size}] (:files (post "/command" token (merge scope {:op :files :folder "Calls"})))))
+            (is (= {:binary true :size size} (select-keys (:document (post "/command" token (assoc watch :op :files))) [:binary :size :state])))
+            (let [address (play! token)]
+              (let [{:keys [status body header]} (get! address "10-19")]
+                (is (= [206 "video/webm" (str "bytes 10-19/" size)] [status (header "content-type") (header "content-range")]))
+                (is (java.util.Arrays/equals (java.util.Arrays/copyOfRange video 10 20) ^bytes body)))
+              (is (java.util.Arrays/equals video ^bytes (:body (get! address))) "as often as the player asks")
+              (is (= 404 (:status (get! (str/replace address "/play/" "/file/")))))
+              (let [[t] (ticket! token watch) {:keys [status body header]} (get! (str "/file/" t))]
+                (is (= [200 "attachment"] [status (header "content-disposition")]))
+                (is (java.util.Arrays/equals video ^bytes body))
+                (is (= 404 (:status (get! (str "/file/" t))))))
+              (is (:receipt (post "/command" token (merge scope {:op :arrange-files :kind "hide" :command (str (random-uuid)) :basis (head) :files [{:path "Calls/Team.webm"}]}))))
+              (is (= 404 (:status (get! address))) "hidden while it plays"))))
         (let [[t] (ticket! token file)]
           (post "/logout" token {})
           (is (= 404 (first (fetch t))) "it ends with the session"))))))

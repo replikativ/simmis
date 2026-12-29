@@ -96,7 +96,7 @@
   [{:keys [origin drafts] :as q} cmd {:keys [error problem said recorded receipt invitation token]} unknown?]
   (if (not= cmd (:waiting q))
     q
-    (cond-> (assoc q :issue (if (:base64 cmd)
+    (cond-> (assoc q :issue (if (or (:base64 cmd) (:size cmd))
                               (case error
                                 :conflict (if (:create-only cmd) :file-exists error)
                                 :invalid :invalid-file

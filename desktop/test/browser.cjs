@@ -1,6 +1,8 @@
 // Use only with the fictional desktop profile. Never print account data.
 const {chromium} = require('playwright-core');
 const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {origin, account, mcp, company} = require('./company.cjs');
@@ -1185,6 +1187,35 @@ async function pastedPicture(page) {
   console.log('Pasted pictures are saved, attached and shown');
 }
 
+// Too large for the history: sent and played in parts.
+async function large(page, call, ref) {
+  const rate = 44100, size = 18 * 1024 * 1024, wav = Buffer.alloc(size, 128);
+  wav.write('RIFF',0); wav.writeUInt32LE(size-8,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16);
+  wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(rate,24); wav.writeUInt32LE(rate,28);
+  wav.writeUInt16LE(1,32); wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(size-44,40);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(),'simmis-large-')),'Long.wav');
+  fs.writeFileSync(file, wav);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'),
+    page.getByRole('button',{name:'Upload file',exact:true}).click()]);
+  await chooser.setFiles(file);
+  const player = page.locator('.media-view > audio[src^="/play/"]');
+  await player.waitFor();
+  fs.rmSync(path.dirname(file),{recursive:true});
+  await page.waitForFunction(() => document.querySelector('.media-view > audio')?.duration > 400);
+  assert.ok(await player.evaluate(async audio => {
+    audio.currentTime = 300; await new Promise(done => audio.addEventListener('seeked',done,{once:true})); return audio.currentTime >= 300; }));
+  assert.equal(await page.getByRole('button',{name:'Write down what is said',exact:true}).count(),0);
+  assert.equal(call('files',{...ref,path:'Long.wav'}).document.size,size);
+  const [saved] = await Promise.all([page.waitForEvent('download'),
+    page.getByRole('button',{name:'Download file',exact:true}).first().click()]);
+  assert.equal(saved.suggestedFilename(),'Long.wav');
+  assert.ok(fs.readFileSync(await saved.path()).equals(wav));
+  assert.ok(call('arrange-files',{...ref,kind:'delete',command:require('node:crypto').randomUUID(),basis:call('files',ref).revision,
+    files:[{path:'Long.wav'},{path:'.gitattributes'}]}).receipt);
+  console.log('A large file passed');
+  await page.getByRole('button',{name:'All files',exact:true}).first().click();
+}
+
 // Pictures, video and sound open in the browser; a note shows pictures of its own Memory.
 async function media(page, call, ref) {
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -1340,6 +1371,7 @@ sys.stdout.buffer.write(out.getvalue())`]);
     const blob = await (await fetch(frame.src)).blob(); return [blob.type, await blob.text()]; }), ['application/pdf', pdf.toString()]);
   await page.getByRole('button',{name:'All files',exact:true}).first().click();
   await media(page, call, ref);
+  await large(page, call, ref);
   const batch = await page.evaluateHandle(() => {
     const data = new DataTransfer();
     for (const name of ['First.txt','Broken.docx','Second.txt']) data.items.add(new File(['Demo'],name));

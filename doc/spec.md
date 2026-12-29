@@ -107,6 +107,7 @@ added there.
 * **R8** A hidden file is hidden in every version, for everybody, and leaves on no way.
   Git LFS stops serving a Memory while it has hidden files.
   `hidden_test/hidden-everywhere-until-shown`,
+  `git_server_test/hidden-files-leave-by-no-clone`,
   `git_server_test/large-files-belong-to-one-shared-repository`
 * **R9** What agents keep and what a room records of them can quote every Memory that they used. The
   records are open to who may read all of those, and to the owner for the time that the room was theirs. When
@@ -237,6 +238,10 @@ file would be exported from, so every part of the tree has a place in the text:
   `organization_test/commands-are-retried-safely-and-audited`
 * **C10** Undo is a new change on top. History is never rewritten.
   `arrange_test/files-are-deleted-and-brought-back`
+* **C11** A file of more than 16 MiB is kept beside the history, which has a Git LFS pointer to it. It
+  is read by the rights to the pointer, checked again for every part of a video. Uploading replaces nothing
+  that was saved meanwhile. `large_test/a-large-file-is-beside-the-history`,
+  `server_test/large-files-and-tickets`, `git_server_test/large-files-with-git-lfs`
 
 ## Conversation
 
