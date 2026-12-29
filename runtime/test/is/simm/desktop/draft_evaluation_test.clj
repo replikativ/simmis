@@ -155,3 +155,31 @@
             (is (:receipt (call :ask-model request)))
             (join! host 120000)
             (is (re-find #"\[:completed \(0\.0 1\.0\)\]" (str @seen)) (str @seen)))))))))
+
+(deftest a-limited-revision-cannot-refill-between-calls
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host call]
+        (let [id (draft! host call "Plan.md")
+              req (assoc request :review id :max-microdollars 4096)
+              calls (atom 0)]
+          (with-model (fn [{:keys [system task]}]
+                        (swap! calls inc)
+                        (is (re-find #"Proposal ID " (str system task)))
+                        (when (> @calls 1) (throw (ex-info "Unexpected refill" {})))
+                        (tool-call "read_file" {:path "Plan.md"} 300))
+            (let [preview (dissoc req :command)
+                  digest (get-in (call :model-context preview) [:context :digest])]
+              (is digest)
+              (is (= :invalid (:error (call :ask-model (assoc req :repair 1)))))
+              (is (= :invalid (:error (call :ask-model (assoc req :helper-reserve 1)))))
+              (is (= :stale (:error (call :ask-model (assoc req :max-microdollars 9000 :context-digest digest)))))
+              (let [run (get-in (call :ask-model (assoc req :context-digest digest)) [:receipt :run])]
+                (is run)
+                (join! host)
+                (let [r (:run (call :model-run {:run run}))]
+                  (is (= 1 @calls))
+                  (is (= 4096 (:budget-at-start r)))
+                  (is (= 300 (:charged r)))
+                  (is (= 1 (get-in r [:accounting :refused])))))))))))))
