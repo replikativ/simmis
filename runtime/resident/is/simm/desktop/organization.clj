@@ -89,6 +89,18 @@
          [:simmis.membership/id :db.type/uuid :db.unique/identity]
          [:simmis.membership/person :db.type/ref]
          [:simmis.membership/epoch :db.type/long]
+         ;; Somebody asked that a large file of a Memory is erased for good. The row goes
+         ;; once that is done or withdrawn, and with it the name of the file.
+         [:simmis.erasure/id :db.type/uuid :db.unique/identity]
+         [:simmis.erasure/key :db.type/string :db.unique/identity] ; Memory and file
+         [:simmis.erasure/memory :db.type/ref]
+         [:simmis.erasure/oid :db.type/string]
+         [:simmis.erasure/path :db.type/string]
+         [:simmis.erasure/size :db.type/long]
+         [:simmis.erasure/by :db.type/ref]
+         [:simmis.erasure/at :db.type/instant]
+         [:simmis.erasure/status :db.type/keyword] ; :asked | :approved | :refused
+         [:simmis.erasure/decided-by :db.type/ref]
          [:simmis.memory/git? :db.type/boolean]      ; somebody has used Git with it
          ;; Grouping only. A parent never confers access.
          [:simmis.room/parent :db.type/ref]
@@ -690,10 +702,54 @@
                    (cons [:db/add (:db/id (:simmis.room/memory entity)) :system/owner [:party/id person]]
                          (map #(membership+ db id %) (distinct [owner person])))))}))
 
+(defmethod change :ask-erasure [db actor {:keys [command memory oid path size]}]
+  (check (can? db actor :hide [:memory memory]) :denied)
+  (check (and (string? oid) (string? path) (int? size)) :invalid)
+  (let [key (str memory "/" oid) prior (d/entity db [:simmis.erasure/key key])]
+    (check (contains? #{nil :refused} (:simmis.erasure/status prior)) :unchanged)
+    {:result command
+     :tx (cond->> [{:db/id "erasure" :simmis.erasure/id command :simmis.erasure/key key :simmis.erasure/memory [:system/id memory]
+                    :simmis.erasure/oid oid :simmis.erasure/path path :simmis.erasure/size size
+                    :simmis.erasure/by [:party/id actor] :simmis.erasure/at (java.util.Date.) :simmis.erasure/status :asked}]
+           prior (into [[:db/retractEntity (:db/id prior)]]))}))
+
+(defmethod change :decide-erasure [db actor {:keys [erasure decision]}]
+  (let [{:simmis.erasure/keys [memory status by] :as row} (when (uuid? erasure) (d/entity db [:simmis.erasure/id erasure]))]
+    (check row :missing)
+    (case decision
+      :withdrawn (do (check (can? db actor :hide [:memory (:system/id memory)]) :denied)
+                     (check (not= :approved status) :decided)
+                     {:result erasure :tx [[:db/retractEntity (:db/id row)]]})
+      (:approved :refused)
+      (do (check (can? db actor :manage-people :organization) :denied)
+          (check (or (= :asked status) (= decision status)) :decided)
+          ;; Only for somebody who may still ask for it.
+          (check (or (= :refused decision) (can? db (:party/id by) :hide [:memory (:system/id memory)])) :stale)
+          {:result erasure :tx [{:db/id (:db/id row) :simmis.erasure/status decision :simmis.erasure/decided-by [:party/id actor]}]})
+      (refuse! :invalid))))
+
+(defn- erasure [row]
+  (let [{:simmis.erasure/keys [id memory oid path size by at status decided-by]} row]
+    {:id id :memory (:system/id memory) :title (:system/name memory) :oid oid :path path :size size
+     :by (:party/display-name by) :at (inst-ms at) :status status :decided-by (:party/id decided-by)}))
+
+(defn erasures
+  "The requests to erase files for good, the oldest first: all of them for an admin or
+   without an `actor`, else those about Memories whose files they may hide."
+  ([db] (->> (d/q '[:find [?e ...] :where [?e :simmis.erasure/id]] db)
+             (map #(erasure (d/entity db %))) (sort-by (juxt :at :id)) vec))
+  ([db actor]
+   (cond->> (erasures db)
+     (not (admin? db actor)) (filterv #(can? db actor :hide [:memory (:memory %)])))))
+
+(defn erased! "The host did what was approved." [conn id]
+  (d/transact conn [[:db/retractEntity [:simmis.erasure/id id]]]))
+
 (defn- recorded
-  "What identifies a command, without anything that could be used to sign in."
+  "What identifies a command, without anything that could be used to sign in, and
+   without the name of a file that is to be erased."
   [request]
-  (pr-str (into (sorted-map) (dissoc request :password-hash :invite :secret-hash :until :sealed))))
+  (pr-str (into (sorted-map) (dissoc (cond-> request (= :ask-erasure (:op request)) (dissoc :path)) :password-hash :invite :secret-hash :until :sealed))))
 
 (defn- command [db actor {:keys [command] :as request}]
   (check (uuid? command) :invalid)

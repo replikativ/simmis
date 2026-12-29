@@ -393,6 +393,7 @@
   (let [db @organization id (access/id actor)
         people (mapv #(update % :id str) (organization/people db id))]
     (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+                              :erasures (mapv #(-> % (update :id str) (update :memory str) (dissoc :decided-by)) (organization/erasures db id))
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :programs {:offered (programs/offered) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
@@ -1132,6 +1133,26 @@
             now (organization/attached-level @organization (access/id destination) (access/id memory))]
         (boolean (and now (<= (order (directory/levels (or permission "read"))) (order now)))))))
 
+(defn finish-erasures!
+  "Erase what admins approved. An interrupted one is finished when the server starts
+   or somebody approves it again. Not in the fence, as this waits for uploads."
+  [{:keys [organization file-conn]}]
+  (doseq [{:keys [id memory oid decided-by status]} (organization/erasures @organization) :when (= :approved status)]
+    (large/erase! (file-conn (str memory)) oid (str decided-by))
+    (organization/erased! organization id)))
+
+(declare invoke!)
+
+(defn- large-file
+  "What `args` name in a Memory that `actor` can read, for a request to erase it."
+  [host actor args known?]
+  (let [{:keys [error document]} (invoke! host actor :files (assoc (select-keys args [:room :memory :generation :path :revision]) :download true))
+        {:keys [oid size state]} (:large document)]
+    (require! (nil? error) error)
+    (require! oid :invalid)
+    (require! (or known? (nil? state)) (or state :missing))
+    {:oid oid :size size}))
+
 (defn- organize!
   "Change people, rooms or Memories. The organization authorizes and records
    the command. Opening a room takes a while, so do that after leaving the
@@ -1148,8 +1169,9 @@
             ;; whether owners may choose any site is for the organization to say
             (require! (or (not= op :set-network) (= "any" (:reach args)) (some #{(:reach args)} (programs/networks @organization))) :invalid)
             (require! (or (not= op :transfer) (not= (some? (:room args)) (some? (:memory args)))) :invalid)
-            (let [cmd (assoc args :op op)
-                  known? (organization/receipt? @organization (access/id (:command args)))
+            (let [known? (organization/receipt? @organization (access/id (:command args)))
+                  cmd (cond-> (assoc args :op op)
+                        (= op :ask-erasure) (merge (large-file host actor args known?)))
                   token (when (and (#{:add-person :invite :create-token} op) (not known?)) (organization/secret))]
               ;; A Run keeps the mounts that it began with. Let it finish before
               ;; giving the room more to reach.
@@ -1168,6 +1190,7 @@
       (try
         (case op
           :create-room (open-room! host id)
+          :decide-erasure (finish-erasures! host)
           :add-person (open-room! host (organization/home @organization id))
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
@@ -1196,8 +1219,6 @@
         (notify!))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
-
-(declare invoke!)
 
 (defn- do-allowed!
   "Do what a Run asked for, as far as the owner allowed it before. What is
@@ -1270,11 +1291,11 @@
             reply))))))
 
 (defn slow?
-  "Whether a command reads or merges whole trees, or commits to a branch. Call it
+  "Whether a command reads or merges whole trees, commits to a branch or waits for uploads. Call it
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
   [op]
-  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)))
+  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file :decide-erasure} op)))
 
 (defn- suggest!
   "Make a person's edit a proposal. The room checks it, then it is committed to a

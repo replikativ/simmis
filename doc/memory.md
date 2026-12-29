@@ -217,6 +217,21 @@ both. Removing a file from the Memory leaves it there for the earlier versions. 
 clone gets it only with Git LFS installed. [Synchronization with another
 repository](#git-synchronization) carries only the pointers.
 
+### Erase a large file for good
+
+Whoever owns the Memory, or the room that it came with, can open a large file and
+choose **Erase for good**. An admin then sees the request under **People**, with who
+asks, the name and size of the file and the name of the Memory, and decides. The
+admin cannot open the file. Until then the request can be withdrawn.
+
+Approving removes the bytes from the server, for every version and for other files of
+the Memory with the same content. The history stays as it is: the file is still
+listed, and says when it was erased. The same file cannot be uploaded there again. If the
+server stops in the middle, it finishes when it starts again. Backups, clones, downloads and
+what people or assistants wrote about the file are not reached.
+
+Smaller files are part of the history and can only be [hidden](#share-files) for now.
+
 ## Edit workbooks
 
 Open an `.xlsx` file to see it as a grid, or choose **New file** and

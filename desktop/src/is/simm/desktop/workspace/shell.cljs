@@ -116,7 +116,7 @@
           (el/span {:class "nav-status-dot"})
           (el/span {:class "nav-status-text"} label))
         (when (management :organization)
-          (preview/control :organization "People" "Invite people and manage their accounts." #(dispatch! [:layout :open :organization])))
+          (preview/control :organization "People" "Invite people, manage their accounts and decide what is erased for good." #(dispatch! [:layout :open :organization])))
         (when (management :system)
           (preview/control :system "System settings" "Inspect what new rooms start with." #(dispatch! [:layout :open :system])))
         (el/button {:class "shell-theme" :aria-label "Change theme" :data-peek (preview/tip "Change theme" "Cycle between light, dark and system appearance.")
