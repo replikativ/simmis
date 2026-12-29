@@ -24,7 +24,7 @@
 (defn briefing [{:keys [briefing names proposals pane offset]} dispatch!]
   (let [feed? (= pane :feed)
         rows (if feed? (:rows briefing) (filter :direct? (:rows briefing)))
-        decided (when feed? (remove #(= :open (:status %)) proposals))
+        decided (when feed? (remove (comp #{:draft :open :discarded} :status) proposals))
         change-page #(dispatch! [:editor :feed {:offset %}])]
     (el/div {:class "activity-view"}
       (el/h2 {} (if feed? "Feed" "Inbox"))

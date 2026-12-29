@@ -44,7 +44,7 @@
   ;; After sign-out retain only a locator. Recovery must be explicitly requested.
   (cond
     ;; The next look at the job or the proposal says what became of these.
-    (#{:git-sync :decide-proposal :edit-proposal} op) nil
+    (#{:git-sync :decide-proposal :edit-proposal :save-draft} op) nil
     (nil? command) cmd
     (#{:repl :evaluate :execution} op) {:op :execution :command command :room room}
     (or (file-writes op) (book-writes op) (= :file-receipt op))
@@ -102,7 +102,7 @@
                                 :invalid :invalid-file
                                 :limit :file-limit
                                 error)
-                              (if (and (= :arrange-files (:op cmd)) (= :conflict error)) :name-taken error))
+                              (get {[:arrange-files :conflict] :name-taken [:save-draft :conflict] :drafted} [(:op cmd) error] error))
                    ;; The rules of an action say in words what is wrong.
                    :problem problem :working? false)
       ;; Shown once, to whoever will pass it on. It is not stored anywhere.
@@ -124,9 +124,9 @@
       (and (nil? error) origin (= :edit-proposal (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
       (update :editors dissoc origin)
-      (and (nil? error) origin (= :propose-file (:op cmd)) (:proposal receipt)
+      (and (nil? error) origin (= :save-draft (:op cmd)) (:proposal receipt)
            (= (:submitted-editor q) (get-in q [:editors origin])))
-      (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal])})
+      (assoc-in [:editors origin] {:submitted (select-keys receipt [:memory :proposal :title])})
       (and (nil? error) (= :run-action (:op cmd)) (:revision receipt))
       (assoc :undo {:label said
                     :command (assoc (select-keys cmd [:room :memory :generation]) :op :arrange-files
@@ -399,16 +399,21 @@
 (defn room-proposals [{:keys [proposals]} room]
   (filterv #(= room (:room %)) proposals))
 
+(defn pending?
+  "A draft or an open proposal can still change."
+  [{:keys [status]}]
+  (contains? #{:draft :open} status))
+
 (defn checkable?
-  "Whether there is code in an open proposal that the checks of the server can read."
-  [{:keys [status changes]}]
-  (boolean (and (= :open status) (some #(re-find #"\.clj[cs]?$" (:path %)) changes))))
+  "Whether there is code in a pending proposal that the checks of the server can read."
+  [{:keys [changes] :as proposal}]
+  (boolean (and (pending? proposal) (some #(re-find #"\.clj[cs]?$" (:path %)) changes))))
 
 (defn thread-proposal
-  "The proposal that people discuss in a thread, an open one if there is any."
+  "The proposal that people discuss in a thread, one that can still change if there is any."
   [{:keys [proposals]} room thread]
   (let [rows (filter #(and (= room (:room %)) (= thread (:thread %))) proposals)]
-    (when thread (or (some #(when (= :open (:status %)) %) rows) (first rows)))))
+    (when thread (or (some #(when (pending? %) %) rows) (first rows)))))
 
 (defn awaiting
   "Those that this person can decide now."

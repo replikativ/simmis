@@ -344,7 +344,7 @@
             summary (fn [call] (get-in (call :model-run {:run run}) [:run :changes]))
             decide (fn [host {:keys [memory] :as row}]
                      (decide! host row (if (= c/memory memory) "accepted" "rejected")))
-            stated (fn [row] (dissoc row :main :decide? :memory-title))
+            stated (fn [row] (dissoc row :main :decide? :mine? :memory-title))
             saved
             (open
               (fn [{:keys [file-conn] :as host} call]
@@ -572,6 +572,40 @@
                  (is (= :stale (:error (call :ask-model (request a)))))
                  (is (:receipt (decide! host c "accepted")))
                  (is (= "# Dependent" (path-main))))))))))
+
+(deftest an-agent-continues-a-draft-without-proposing-it
+  (fixture
+   (fn [open req]
+     (open
+      (fn [host _]
+        (let [call (c/as host (:owner host))
+              conn ((:file-conn host) c/memory)
+              path "Plan.md"
+              _ (doseq [p [path "Budget.md"]]
+                  (files/save! conn (:owner host) {:command (uuid) :basis (files/head conn) :path p :text "# Plan"}))
+              save (fn [request] (:receipt (call :save-draft (merge {:command (uuid) :memory c/memory :basis (files/head conn) :path path} request))))
+              {draft :proposal} (save {:text "# Plan\n\nFirst"})
+              read! #(c/proposal host (:owner host) %)
+              ask! (fn [text more meanwhile]
+                     (with-model
+                       (fn [{:keys [step]}]
+                         (case step
+                           0 (tool-call "read_file" {:path path} 0)
+                           1 (do (meanwhile) (tool-call "write_file" {:path path :content text} 0))
+                           "Ready"))
+                       (let [run (get-in (call :ask-model (merge req {:command (uuid) :review draft :text "Go on"} more)) [:receipt :run])]
+                         (is run)
+                         (join! host 60000)
+                         (proposed host run))))]
+          (is (= [draft :draft 2] ((juxt :id :status :version) (ask! "# Plan\n\nSecond" {} (constantly nil)))))
+          (testing "what it adds beside the draft is a draft too"
+            (is (= [:draft draft] ((juxt :status :parent) (ask! "# Plan\n\nOn top" {:stack true} (constantly nil)))))
+            (let [beside (ask! "# Plan\n\nToo late" {} #(is (save {:proposal draft :path "Budget.md" :text "# Budget"})))]
+              (is (not= draft (:id beside)))
+              (is (= [:draft :draft] (map :status [beside (read! draft)]))))
+            (let [beside (ask! "# Plan\n\nAfter all" {} #(is (:receipt (decide! host (read! draft) "discarded"))))]
+              (is (= [:draft :discarded] (map :status [beside (read! draft)])))))
+          (is (= "# Plan" (files/source conn path (files/head conn))))))))))
 
 (deftest a-failed-revision-keeps-the-last-proposal
   (fixture

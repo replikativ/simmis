@@ -40,7 +40,7 @@ To start with fictional data, [install a sample room](examples/) through MCP.
 
 1. Sign in with the account in `account.edn`. You are the first admin. Choose **+ Add room** and create one, such as *Orders*.
 2. Open **People** at the bottom of the sidebar and create an account for a colleague. Open the invitation link in a private window and choose a password.
-3. In the room, open **Room settings** and add your colleague. As the colleague, open the room's Memory and a note such as `AGENTS.md`. Choose **Propose edit** in its actions menu, change the text and choose **Submit for review**.
+3. In the room, open **Room settings** and add your colleague. As the colleague, open the room's Memory and a note such as `AGENTS.md`. Change the text, choose **Save in a draft**, open the draft and choose **Propose**.
 4. In your own window, open **Proposals**, compare the versions and choose **Accept**. Watch the colleague’s note update. Everyone in the room can propose, but only its owner decides what is accepted.
 
 The proposal links back to the room, where you can discuss it before deciding.

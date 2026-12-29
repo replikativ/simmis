@@ -38,12 +38,12 @@
   (let [data {:latest "head"
               :history [{:revision "head" :time 10} {:revision "a" :time 1} {:revision "z" :time 10}]
               :forks [{:id "new" :status :open} {:id "gone" :status :rejected}
-                      {:id "back" :status :withdrawn}]}
+                      {:id "back" :status :withdrawn} {:id "mine" :status :draft}]}
         {:keys [items selected position open declined]} (ancestry/timeline data nil)]
     (is (= ["a" "head" "z"] (mapv :revision items)))
     (is (= "head" (:revision selected)))
     (is (= 1 position))
-    (is (= ["new"] (mapv :id open)))
+    (is (= ["new" "mine"] (mapv :id open)))
     (is (= ["gone" "back"] (mapv :id declined)))
     (is (= "a" (get-in (ancestry/timeline data "a") [:selected :revision])))
     (is (nil? (:selected (ancestry/timeline data "unknown"))))

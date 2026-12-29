@@ -49,7 +49,7 @@
 
 (defn status [{:keys [status decide?]}]
   (case status
-    :accepted "Accepted" :rejected "Rejected" :withdrawn "Withdrawn"
+    :accepted "Accepted" :rejected "Rejected" :withdrawn "Withdrawn" :draft "Draft" :discarded "Discarded"
     (if decide? "Needs review" "Open")))
 
 (defn author [{:keys [agent author-name]}]
@@ -78,15 +78,37 @@
       (el/span {:class (str "proposal-status" (when (and open? (:decide? row)) " awaiting"))} (status row)))))
 
 (defn listing [rows dispatch! expanded? & [branch]]
-  (let [{open true decided false} (group-by #(= :open (:status %)) rows)]
+  (let [{:keys [open draft decided]} (group-by #(get #{:open :draft} (:status %) :decided) rows)]
     (el/div {:class "proposal-list"}
       (if (seq open)
         (mapv #(card dispatch! % branch) open)
         (el/span {:class "team-note"} "No open proposals"))
+      (when (seq draft)
+        (el/details {:open true}
+          (el/summary {} (str "Drafts · " (count draft)))
+          (mapv #(card dispatch! % branch) draft)))
       (when (seq decided)
         (el/details {:open expanded?}
           (el/summary {} (str "Recent decisions · " (count decided)))
           (mapv #(card dispatch! % branch) decided))))))
+
+(defn save-in-draft
+  "Offer to save something in a new draft or in one of `rows`. `save!` gets the
+   id of that one, or nil."
+  [rows waiting save!]
+  (let [button (fn [label id]
+                 (el/button {:key (or id "new") :type "button" :disabled (boolean waiting)
+                             :on-click (fn [e]
+                                         (some-> (.-currentTarget e) (.closest "details") (aset "open" false))
+                                         (save! id))} label))]
+    (if (empty? rows)
+      (button "Save in a draft" nil)
+      (el/details {:class "proposal-menu"}
+        (el/summary {} "Save in a draft")
+        (el/div {:class "proposal-popover"}
+          (button "New draft" nil)
+          (mapv (fn [{:keys [id title paths]}]
+                  (button (str title (when-let [n (seq paths)] (str " · " (files-text n)))) id)) rows))))))
 
 (defn perspective [{:keys [proposals] :as state} dispatch!]
   (el/div {:class "team-view tasks-view"}
@@ -140,6 +162,7 @@
                   (str "This builds on “" title "”, which was not accepted."))
         :agreement "This merges cleanly into the Memory as it is now."
         :commits "The Memory already has these commits."
+        :proposal "Nobody is asked to decide yet, and the Memory stays as it is."
         explanation))))
 
 (defn- wiki-impact [pages room dispatch!]
@@ -266,7 +289,7 @@
       (el/p {} (str "The last " (count commits) " are shown.")))))
 
 (defn- checkout [{:keys [git branch] :as proposal}]
-  (when (and git (= :open (:status proposal)))
+  (when (and git (session/pending? proposal))
     (let [address (str js/location.origin git)]
       (el/details {:class "review-source"}
         (el/summary {} "Continue it on your computer")
@@ -276,18 +299,24 @@
                         "git push " address " HEAD:" branch))
         (el/p {:class "team-note"} "In a clone of this Memory, or in an empty repository made with git init. Your push becomes the next version.")))))
 
-(defn- versions [{:keys [versions shown]} {:keys [pane editor]} dispatch!]
+(defn- versions [{:keys [versions shown drafted]} {:keys [pane editor]} dispatch!]
   (when (next versions)
-    (el/div {:class "patch-controls"}
-      (mapv (fn [{:keys [number by-name agent at oid]}]
-              (el/button {:key (str number) :type "button" :aria-pressed (str (= number (:number shown)))
-                          :title (str (author {:agent agent :author-name by-name}) " · " (time-text at) " · " (short-id oid))
-                          :on-click #(if-let [location (layout/resource pane)]
-                                       (dispatch! [:layout :open (layout/proposal-files pane number (:path location))])
-                                       (dispatch! [:editor pane (cond-> (select-keys editor [:feedback-sent])
-                                                                  (not= number (:number (peek versions))) (assoc :version number))]))}
-                (str "Version " number)))
-            versions))))
+    (let [button (fn [{:keys [number by-name agent at oid]}]
+                   (el/button {:key (str number) :type "button" :aria-pressed (str (= number (:number shown)))
+                               :title (str (author {:agent agent :author-name by-name}) " · " (time-text at) " · " (short-id oid))
+                               :on-click #(if-let [location (layout/resource pane)]
+                                            (dispatch! [:layout :open (layout/proposal-files pane number (:path location))])
+                                            (dispatch! [:editor pane (cond-> (select-keys editor [:feedback-sent])
+                                                                       (not= number (:number (peek versions))) (assoc :version number))]))}
+                     (str "Version " number)))
+          ;; Those who review it need only what was proposed, and what came later.
+          [steps proposed] (split-with #(< (:number %) (or drafted 1)) versions)]
+      (el/div {:class "patch-controls"}
+        (when (seq steps)
+          (el/details {:open (boolean (some #(= (:number shown) (:number %)) steps))}
+            (el/summary {} (str "Drafted in " drafted " steps"))
+            (mapv button steps)))
+        (mapv button proposed)))))
 
 (defn- check-result [{:keys [id runner required status tests assertions report ms exit]}]
   (el/div {:class "review-checks" :key (name id)}
@@ -398,7 +427,7 @@
           (el/div {:class "review-comments"}
             (mapv (fn [{:keys [id author text]}]
                     (el/p {:key id} (el/strong {} author) " " text)) discussion)))
-        (when (= :open (:status proposal))
+        (when (session/pending? proposal)
           (el/form {:class "review-feedback" :key (str id (:tip proposal) (get-in proposal [:merge :attempts]) (:feedback-sent editor))
                     :on-submit
                     (fn [e]
@@ -432,13 +461,33 @@
               (when can-run?
                 (el/button {:type "submit" :value "revise" :disabled (boolean waiting)
                             :title "Use the room budget for the next version of this proposal"} "Request changes"))
-              (when can-run?
+              (when (and can-run? (= :open (:status proposal)))
                 (el/button {:type "submit" :value "stack" :disabled (boolean waiting)
                             :title "Ask for a separate proposal on top of this one"} "Build on this"))
               ;; Others cannot ask an agent for changes.
               (when (and (some? funded?) (not can-run?))
                 (el/span {:class "team-note"}
                   (if funded? "Enable an agent model in room settings to request changes" "No credit left for agents"))))))))))
+
+(defn- draft-decisions [{:keys [pane waiting]} {:keys [memory id tip title decide? mine? propose? shown]} dispatch!]
+  (let [latest? (= tip (:oid shown))
+        decide! (fn [decision more]
+                  (dispatch! [:act (merge {:op :decide-proposal :memory memory :proposal id :tip tip :decision decision} more) pane]))]
+    (when (and propose? (or mine? decide?))
+      (el/form {:class "file-toolbar" :key (str id title)
+                :on-submit (fn [e]
+                             (.preventDefault e)
+                             (when-not waiting
+                               (let [named (str/trim (.get (js/FormData. (.-currentTarget e)) "title"))]
+                                 (decide! "proposed" (when-not (contains? #{"" title} named) {:title named})))))}
+        (when-not latest? (el/span {} "This is an earlier version. Open the last one to propose it."))
+        (el/input {:name "title" :aria-label "Title of the proposal" :maxlength 200 :disabled (boolean waiting)
+                   :ref (fn [^js node] (when node (set! (.-defaultValue node) title)))})
+        (el/button {:type "submit" :class "desk-action" :disabled (boolean (or waiting (not latest?)))} "Propose")
+        (el/button {:type "button" :class "desk-action" :disabled (boolean (or waiting (not latest?)))
+                    :on-click #(when (js/confirm "Discard this draft?\n\nIt can still be read, but not changed or proposed.")
+                                 (decide! "discarded" nil))}
+          "Discard")))))
 
 (defn- decisions [{:keys [pane waiting]} {:keys [memory id tip missing decide? mine? shown] :as proposal} dispatch!]
   (when (= :open (:status proposal))
@@ -464,13 +513,13 @@
   (assoc (select-keys mount [:room :memory :generation])
          :playtest {:proposal id :version (:number shown) :tip (:oid shown)}))
 
-(defn- playtests [{:keys [pane editor]} {:keys [id status changes shown]} mount dispatch!]
+(defn- playtests [{:keys [pane editor]} {:keys [id changes shown] :as proposal} mount dispatch!]
   (let [paths (into (sorted-set)
                     (comp (map :path) (filter scene/part?)
                           (map #(str/replace % #"\.model\.clj$" ".scene.js"))) changes)
         target (playtest-target mount id shown)
         playing (:playtest editor)]
-    (when (and (= :open status) (:room mount) (seq paths))
+    (when (and (session/pending? proposal) (:room mount) (seq paths))
       (el/div {:class "review-playtest"}
         (el/div {:class "file-toolbar"}
           (mapv (fn [path]
@@ -494,10 +543,11 @@
             (el/div {:key path :class "proposal-path"}
               (ui/jump dispatch! (layout/proposal-files pane version path) path))) tree)))
 
-(defn- proposal-editor [{:keys [pane waiting editor]} {:keys [id memory shown version mine? decide? propose? status]} dispatch!]
+(defn- proposal-editor [{:keys [pane waiting editor]} {:keys [id memory shown version mine? decide? propose? status] :as proposal} dispatch!]
   (let [{:keys [path]} (layout/resource pane)
         {:keys [text] :as draft} (:draft editor)
-        enabled? (and (not waiting) propose? (= :open status) (session/changed? draft))
+        enabled? (and (not waiting) propose? (session/pending? proposal) (session/changed? draft))
+        draft? (= :draft status)
         submit! (fn [mode]
                   (dispatch! [:act {:op :edit-proposal :memory memory :proposal id :version (:number shown)
                                     :tip (:oid shown) :path path :mode mode :text text} pane]))]
@@ -507,27 +557,29 @@
                     :on-input #(dispatch! [:editor pane (assoc-in editor [:draft :text] (.. % -target -value))])})
       (el/div {:class "file-toolbar"}
         (when (and (= version (:number shown)) (or mine? decide?))
-          (el/button {:disabled (not enabled?) :on-click #(submit! "version")} "Save new version"))
-        (el/button {:disabled (not enabled?) :on-click #(submit! "child")} "Build on this")
+          (el/button {:disabled (not enabled?) :on-click #(submit! "version")} (if draft? "Save in this draft" "Save new version")))
+        (when-not draft?
+          (el/button {:disabled (not enabled?) :on-click #(submit! "child")} "Build on this"))
         (el/button {:disabled (boolean waiting)
                     :on-click #(when (or (not (session/changed? draft)) (js/confirm "Discard your changes?"))
                                  (dispatch! [:editor pane {}]))} "Cancel"))
-      (el/p {:class "team-note"} "Build on this opens a separate proposal. The original keeps its version."))))
+      (when-not draft?
+        (el/p {:class "team-note"} "Build on this opens a separate proposal. The original keeps its version.")))))
 
 (defn- branch-files [{:keys [pane editor source] :as state}
-                     {:keys [title memory id changes status shown] :as proposal} mount dispatch!]
+                     {:keys [title memory id changes shown] :as proposal} mount dispatch!]
   (let [{:keys [path version]} (layout/resource pane)
         target {:memory memory :proposal id :version version :path path :side "after"}
         entry (some #(when (= path (:path %)) %) changes)
         removed? (= :removed (:change entry))
-        editable? (and (:propose? proposal) (= :open status) (string? source) (<= (count source) 262144))
-        playable? (and (not (:draft editor)) (scene/scene? path) (string? source) (:room mount) (= :open status))
+        editable? (and (:propose? proposal) (session/pending? proposal) (string? source) (<= (count source) 262144))
+        playable? (and (not (:draft editor)) (scene/scene? path) (string? source) (:room mount) (session/pending? proposal))
         playing? (and playable? (:playtest editor))]
     (el/div {:class "review-content branch-files" :key (layout/route pane)}
       (el/h2 {} title)
       (el/div {:class "file-toolbar"}
         (el/strong {} (str "Version " version (when-not editable? " · Read only")))
-        (ui/jump dispatch! (layout/base pane) "Review proposal")
+        (ui/jump dispatch! (layout/base pane) (if (= :draft (:status proposal)) "Open draft" "Review proposal"))
         (when mount (ui/jump dispatch! (:pane mount) "Open main")))
       (versions proposal state dispatch!)
       (file-index pane version changes (or (nil? entry) removed? (= :unavailable source)) dispatch!)
@@ -606,4 +658,4 @@
               (when (empty? changes) (el/p {} "No file differs."))
               (mapv #(file-view state p mount % dispatch!) changes)
               (discussion state p dispatch!)
-              (decisions state p dispatch!))))))))
+              (if (= :draft (:status p)) (draft-decisions state p dispatch!) (decisions state p dispatch!)))))))))

@@ -1762,6 +1762,7 @@ async function sharedMemory(page, restored) {
   await filter.press('Enter');
   await results.getByRole('link',{name:/AGENTS.md/}).first().waitFor();
   await click('Close Search');
+  await results.waitFor({state:'detached'});
   await link('Case files').click();
   await click('Document context');
   await page.locator('.context-body').getByRole('button',{name:'Case review',exact:true}).waitFor();
@@ -2252,15 +2253,32 @@ async function team(context, page, button, restored) {
     const agreed = () => mcp([['files',{room:TEAM,memory:TEAM_FILES,generation:GENERATION,path:'AGENTS.md'}]])[0].document;
     assert.ok(!agreed().text.includes(checklist));
     await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
-    await peer.getByLabel('Document actions').click();
-    await peer.getByRole('button',{name:'Propose edit'}).click();
-    const suggestion = peer.locator('.source-editor .cm-content');
-    await suggestion.click();
-    await suggestion.press('Control+End');
-    await peer.keyboard.insertText('\n\n'+checklist);
-    await peer.getByRole('button',{name:'Submit for review'}).click();
-    await peer.getByText(/Submitted for review/).waitFor();
+    // Nobody is asked before the member proposes the draft.
+    const draftPage = peer.locator('.workspace-comparison');
+    const typeAt = async (key, text) => {
+      await peer.getByRole('button',{name:'Markdown',exact:true}).click();
+      const source = peer.locator('.source-editor .cm-content');
+      await source.click();
+      await source.press(key);
+      await peer.keyboard.insertText(text);
+      assert.equal(await peer.getByRole('button',{name:'Save',exact:true}).count(),0);
+    };
+    const proposeDraft = async title => {
+      await peer.getByRole('button',{name:'Open draft',exact:true}).or(peer.getByRole('link',{name:'Open draft',exact:true})).click();
+      await draftPage.locator('.review-meta').getByText('Draft',{exact:true}).waitFor();
+      if (title) await draftPage.getByLabel('Title of the proposal',{exact:true}).fill(title);
+      await draftPage.getByRole('button',{name:'Propose',exact:true}).click();
+      await draftPage.locator('.review-meta').getByText('Open',{exact:true}).waitFor();
+    };
+    await typeAt('Control+End','\n\n'+checklist);
+    await peer.getByRole('button',{name:'Save in a draft',exact:true}).click();
+    await peer.getByText(/^Saved in the draft/).waitFor();
     await nav(page, 'Proposals');
+    await page.locator('.proposal-link:not(.pending-review)').filter({hasText:'AGENTS.md'}).getByText('Draft',{exact:true}).waitFor();
+    await proposeDraft('Checklist for new colleagues');
+    await page.locator('.proposal-link.pending-review').filter({hasText:'Checklist for new colleagues'}).waitFor();
+    await nav(peer, 'Team room · Memory');
+    await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
     await page.locator('.proposal-link').filter({hasText:'AGENTS.md'}).first().click();
     await page.locator('.review-versions').getByText(checklist).first().waitFor();
     // The colleague can see the commit even when the reviewer loses its reply.
@@ -2302,14 +2320,15 @@ async function team(context, page, button, restored) {
     await peer.getByRole('button',{name:'Close Research studio · Team room',exact:true}).waitFor({state:'detached'});
     await sharedLink.click();
     await peer.locator('.file-panes').getByRole('button',{name:'AGENTS.md',exact:true}).click();
-    await peer.getByLabel('Document actions').click();
-    await peer.getByRole('button',{name:'Propose edit'}).click();
-    const editor=peer.locator('.source-editor .cm-content');
-    await editor.click();
-    await editor.press('Control+End');
-    await peer.keyboard.insertText('\nA peer suggestion for review.');
-    await peer.getByRole('button',{name:'Submit for review'}).click();
-    await peer.getByText(/Submitted for review/).waitFor();
+    await typeAt('Control+End','\nA peer suggestion for review.');
+    await peer.getByRole('button',{name:'Save in a draft',exact:true}).click();
+    await peer.getByText(/^Saved in the draft/).waitFor();
+    // The page still shows the Memory. More from it joins the same draft.
+    await typeAt('Control+Home','Read this first.\n\n');
+    await peer.getByText('Save in a draft',{exact:true}).click();
+    await peer.locator('.code-bar .proposal-popover').getByRole('button',{name:/AGENTS\.md/}).click();
+    await peer.getByText(/^Saved in the draft/).waitFor();
+    await proposeDraft();
     await nav(page,'Proposals');
     await page.locator('.proposal-link.pending-review').filter({hasText:'AGENTS.md'}).click();
     await page.locator('.review-versions').getByText(/A peer suggestion/).waitFor();
@@ -2326,8 +2345,9 @@ async function team(context, page, button, restored) {
       if (mode==='Split' || mode==='Unified')
         await versions.locator('.patch-add code').filter({hasText:/A peer suggestion/}).waitFor();
     }
-    await reviewPane.getByText('1 commit',{exact:true}).click();
-    await reviewPane.locator('.schedule-result code').waitFor();
+    await reviewPane.getByText('Drafted in 2 steps',{exact:true}).waitFor();
+    await reviewPane.getByText(/^\d+ commits$/).click();
+    await reviewPane.locator('.schedule-result code').first().waitFor();
     await button('Reject').click();
     await reviewPane.locator('.review-meta').getByText('Rejected',{exact:true}).waitFor();
     await page.locator('.workspace-comparison').getByText('View ancestry',{exact:true}).click();

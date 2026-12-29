@@ -49,7 +49,7 @@ a simulation. These four principles keep the whole simple:
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
 | Proposal | A branch of a file Memory that waits for a decision. One accepts or rejects it. |
-| Draft | A proposal before it is proposed. Planned. Text that is not saved yet is called unsaved. |
+| Draft | A proposal before it is proposed. Nobody is asked to decide about it. Text that is not saved yet is called unsaved. |
 | Run | A limited piece of work of an agent |
 | Model | The rules of a simulation. What agents run on is always called a language model. |
 | Simulation | One running history of a model |
@@ -178,8 +178,13 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C5** A yes holds for what was shown. If the same action would now do something else, it
   shows that and asks again. `requests_test/an-agent-asks-and-a-person-decides`. **Planned:** the same for the
   actions of a plan that is accepted later.
-* **C6 Planned** A draft works the same for people and agents. In a draft that a person began, only a
-  person proposes.
+* **C6** A draft becomes a proposal only when a person proposes it. Until then the Memory stays as it
+  is, nobody is asked to decide, and the room hears nothing unless somebody writes in the draft's
+  thread. Those who could read the proposal can read it. An agent asked there makes its next version,
+  and what the agent adds beside it is a draft too.
+  `git_server_test/a-draft-is-quiet-until-a-person-proposes-it`,
+  `run_proposals_test/an-agent-continues-a-draft-without-proposing-it`.
+  **Planned:** forms, tables, new and moved files, and actions in a draft.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
   its own changes since that revision, even when the workspace has a different history.

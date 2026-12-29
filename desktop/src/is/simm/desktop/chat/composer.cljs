@@ -115,10 +115,9 @@
         draft (get drafts pane)
         text (or (:text draft) "")
         replying (session/reply-to pane draft)
-        ;; In the thread of an agent's open proposal, a request is for its next version.
+        ;; In the thread of a draft or an agent's open proposal, a request is for its next version.
         proposal (session/thread-proposal state (layout/room pane) (:thread workspace))
-        revising (when-let [{:keys [status space id]} proposal]
-                   (when (= [:open :review] [status space]) id))
+        revising (when (and (session/pending? proposal) (= :review (:space proposal))) (:id proposal))
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
         {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (chat-mode workspace draft replying proposal)
         routes (get-in workspace [:models :routes])

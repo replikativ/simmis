@@ -30,6 +30,9 @@
       (is (= [need :agreement] (needs subject)))
       (is (= reason (decision/refusal subject)))
       (is (= reason (decision/refusal (assoc subject :agrees? false))) "It would not help if somebody else agreed.")))
+  (testing "a draft has to be proposed before somebody can agree to it"
+    (is (= [:proposal :agreement] (needs (assoc ready :status :draft))))
+    (is (= :draft (decision/refusal (assoc ready :status :draft)))))
   (testing "a parent that was accepted is no obstacle"
     (is (nil? (decision/refusal (assoc ready :parent {:title "First" :status :accepted})))))
   (testing "everything is listed, in the order in which one can do it"
