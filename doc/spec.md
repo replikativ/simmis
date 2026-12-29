@@ -673,7 +673,8 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
-  another image ends what runs. `room_memory_test/the-owner-chooses-an-image`,
+  another image ends what runs. The selected image can name extra commands to tell agents about
+  when programs are enabled. These names give no additional rights. `room_memory_test/the-owner-chooses-an-image`,
   `room_memory_test/the-owner-chooses-what-programs-reach`, and with gVisor `machines_test`
 
 ## Money

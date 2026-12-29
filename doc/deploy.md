@@ -72,15 +72,21 @@ run with:
 
 ```sh
 deploy/add-image.sh development              # Python, Node.js, Clojure, Java and a C compiler, 1.1 GB
+deploy/add-image.sh studio                   # Blender, FFmpeg, ImageMagick and Python
 deploy/add-image.sh science my/image:latest  # any image of Docker that has Python 3
 docker compose restart simmis
 ```
 
 The owner of each room then [chooses one](room-agents.md#choose-an-image). The first command builds
-[`deploy/images/development`](../deploy/images/development/Dockerfile). For your own, make another directory there.
+[`deploy/images/development`](../deploy/images/development/Dockerfile). The second builds
+[Studio](../deploy/images/studio/Dockerfile) and checks a Blender export. For your own, make another directory there.
 
 - **What counts of an image** is its files, its variables (`ENV`), and the labels `org.opencontainers.image.title` and
   `description`, which people see. Its user, its command and its ports do not. Programs always run as `nobody`.
+- **Tell agents about tools** with an optional label such as `LABEL is.simm.commands="blender ffmpeg convert"`.
+  A Run with programs enabled sees up to 16 distinct command names from the selected image. Separate them by spaces.
+  Use up to 48 ASCII letters, digits or `._+-`, starting with a letter or digit. These are hints for `machine`.
+  They neither install programs nor change what a room may run.
 - **Rooms share its files** and cannot change them. What programs write is kept for their room, and counts for its limits.
 - **Update** an image with the same command. After the restart, programs that ran with the old files have to be started again.
 - **Take one away** with `docker compose run --rm simmis rm /data/images/science` and a restart.
