@@ -4,6 +4,7 @@
   (:require [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.slack :as slack]
+            [is.simm.desktop.telegram-ask :as ask]
             [is.simm.desktop.telegram-connection :as telegram]
             [is.simm.desktop.telegram-delivery :as delivery])
   (:import [java.util.concurrent ExecutorService]))
@@ -51,6 +52,21 @@
                               (binding [*out* *err*] (println "Telegram cleanup failed. Check the profile storage.")))))
                      (recur))
                    (catch InterruptedException _ nil)))))
+    (when (or (:new-store host) (some :managed? (vals @registry)))
+      ;; Apart from the cleanup, since it waits for Telegram.
+      (.submit executor ^Runnable
+               (fn []
+                 (try
+                   (loop []
+                     (Thread/sleep 2000)
+                     (doseq [external (vals @registry)
+                             :when (and (:managed? external) (not @(:connections-stopped host)))]
+                       (try (ask/drive! (assoc host :external external))
+                            (catch InterruptedException e (throw e))
+                            (catch Exception _
+                              (binding [*out* *err*] (println "Telegram questions of a room failed. Check the profile storage.")))))
+                     (recur))
+                   (catch InterruptedException _ nil)))))
     host))
 
 (defn stop! [{:keys [connections fence connections-stopped]}]
@@ -86,7 +102,7 @@
                         (selected host (:room path)))]
       (let [host (assoc host :external external)]
         (case action
-          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over)
+          (:connect :pair :cancel :resume :disconnect :erase :erase-person :take-over :answers :checked :link :unlink)
           ((if (= "Slack" (:provider external)) slack/change! telegram/change!) host actor data active?)
           (:send :review :edit :discard :suggest :resolve) (delivery/change! host actor data active?)
           :attach (source/attach! host actor data active?)

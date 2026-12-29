@@ -2,6 +2,7 @@
   "Only a completed pairing is durable. A history that is kept lies in pages beside the
    snapshot, so that a message does not write all of it again."
   (:require [clojure.java.io :as io]
+            [is.simm.desktop.telegram-ask :as ask]
             [is.simm.desktop.private-store :as private])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
@@ -50,10 +51,10 @@
         {:keys [read! write!]} (private/snapshot root key file purpose)
         {:keys [erase-pages!] :as history} (pages root key organization-id room)]
     (merge (dissoc history :erase-pages!)
-           {:managed? true :live? true :provider "Telegram"
+           {:managed? true :live? true :provider "Telegram" :asking ask/view
             :now #(System/currentTimeMillis)
             :state (atom {:phase :empty})
-            :read! read!
+            :read! #(some-> (read!) ask/restored)
             :write! (fn [state]
                       (when-not (:keep? state) (erase-pages!))
                       (write! (some-> state (dissoc :active? :lease :draft :working? :online?))))})))

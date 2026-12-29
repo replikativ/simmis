@@ -196,7 +196,7 @@
   [{:keys [external notify!]} & [{:keys [forget-token? reason received]}]]
   (let [{:keys [state write! now]} external
         paused (cond-> (-> @state
-                           (dissoc :lease :online? :draft :working? :until :active? :reason)
+                           (dissoc :lease :online? :draft :working? :until :active? :reason :asks)
                            (assoc :phase :paused :version (str (random-uuid))))
                  received (assoc :floor received :last-update (now))
                  reason (assoc :reason reason)
@@ -208,7 +208,7 @@
   (let [ids (into {} (keep #(when (:remote %) [(:remote %) (:id %)])) rows)]
     (mapv (fn [row]
             (let [reply (or (:reply row) (ids (:parent row)))]
-              (cond-> (select-keys row [:id :author :text :time :edited? :simulated? :topic :sent? :voice? :suggest? :moved?])
+              (cond-> (select-keys row [:id :author :text :time :edited? :simulated? :topic :sent? :voice? :suggest? :moved? :answer?])
                 reply (assoc :reply reply))))
           rows)))
 
@@ -270,6 +270,7 @@
                      {:share-command (str "/share" (:handle external) " " share-code)
                       :readers (mapv :name (org/room-people @organization (:room audience)))
                       :share-until (:expires binding)})
+                   (when-let [view (:asking external)] (view binding person ((:now external))))
                    (when (:keep? binding)
                      {:pages (count (:pages binding)) :online? (boolean (:online? binding))
                       :history (when (map? conversation) (kept external binding conversation))})

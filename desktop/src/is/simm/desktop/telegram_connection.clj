@@ -7,7 +7,8 @@
             [is.simm.desktop.bot-token :as bot-token]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.organization :as org]
-            [is.simm.desktop.telegram :as telegram]))
+            [is.simm.desktop.telegram :as telegram]
+            [is.simm.desktop.telegram-ask :as ask]))
 
 (defn- ready [reason]
   {:phase :ready :reason reason :version (str (random-uuid))})
@@ -226,6 +227,8 @@
         detached (parse-uuid (:memory path))]
     (org/change! organization person {:op :attach-conversation :room room :command memory})
     (let [generation (:generation (org/conversation-path @organization person memory audience {:standing? true}))]
+      ;; Who may ask from the group is decided again, as in the room itself.
+      (swap! (:state external) dissoc :answers :links :codes)
       (swap! (:state external) assoc :audience audience :terminal? (contains? reviewers (str person))
              :path {:memory (str memory) :room (str room) :generation generation})
       (source/pause! host {:forget-token? true})
@@ -270,6 +273,11 @@
             owner (or (:owner audience) owner)
             room (or (:room audience) room)]
         (cond
+          (and managed? (:path s) (#{:answers :checked :link :unlink} action))
+          (if (and (active?) (= path {:room (str room) :version version}) (source/admitted host (parse-uuid actor)))
+            (ask/change! host actor data (and (= actor (str owner)) (org/can? @organization owner :manage [:room room]))
+                         (contains? (:reviewers host) actor))
+            {:error :denied})
           (and (:keep? s) (:path s))
           (if (and (active?) (= path {:room (str room) :version version}))
             (change-kept! host actor data active?)
