@@ -6,6 +6,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.worlds :as worlds]
             [is.simm.simulation.dynamics :as dyn]
+            [is.simm.simulation.result :as result]
             [org.replikativ.foerster.core :as f]
             [org.replikativ.foerster.dist :as dist]
             [org.replikativ.foerster.measure :as measure]
@@ -52,9 +53,10 @@
     (try
       (sp/with-world world
         (let [post @(f/infer program {:method :enumerate})
+              terms (:inference-contract post)
               draws (measure/get-particles post)
               ws (weights/normalize (mapv second draws))]
-          {:method :enumerate :contract (:inference-contract post)
+          {:method :enumerate :contract terms :explanation (result/inference-explanation terms)
            :posterior (into (sorted-map)
                             (map (fn [[draw _] w] [(get-in draw [:result :p]) w]) draws ws))}))
       (finally (sp/release-world! world)))))
@@ -67,6 +69,7 @@
      :sources (into {} (for [file ["is/simm/desktop/worlds.clj"
                                     "is/simm/simulation/dynamics.clj"
                                     "is/simm/simulation/study.clj"
+                                    "is/simm/simulation/result.clj"
                                     "is/simm/freight.clj"]]
                          [file (hasch/uuid (slurp (io/resource file)))]))}))
 
@@ -84,7 +87,7 @@
      {:question :vancouver/next-day-overflow
       :basis {:rules {:path path :id (hasch/uuid text)}
               :engine (engine)
-              :trial {:seed 14 :seconds 1 :runs runs}
+              :trial {:seed 14 :seconds 1 :runs runs :count (count runs)}
               :calibration (receipt evidence)}
       :study study
       :assumptions {:arrival-before-dispatch {:unit :probability :prior prior}

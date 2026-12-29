@@ -23,7 +23,11 @@
   (let [{:keys [frames metrics seconds] :as ran}
         (worlds/trial (example "clojure") {:seconds 20 :inputs [{:at 5 :value {:type "bread" :x 3 :z 3}}]})]
     (is (not (:failure ran)))
-    (is (:repeatable? ran))
+    (is (not (contains? ran :repeatable?)))
+    (is (= 8 (:checked-steps ran)))
+    (is (nil? (:step-mismatch ran)))
+    (is (= 7 (:seed ran)))
+    (is (every? string? ((juxt :model-id :input-id) ran)))
     (is (= 20.0 seconds))
     (is (= [0 1] (map #(get % "Eaten") ((juxt first last) metrics))) "somebody threw bread")
     (is (= 3 (count frames)))
@@ -45,7 +49,8 @@
       (is (= :view (:in (failure (rules "(defn step [s i c] s)" (str "(defn view [s] " view ")"))))) view))
     (is (= [:save true] (let [{:keys [in message]} (failure (rules "(defn step [s i c] (assoc s :f inc))"))]
                           [in (boolean (re-find #"Use only plain data" message))])))
-    (is (false? (:repeatable? (worlds/trial (rules "(def n (atom 0))" "(defn step [s i c] (assoc s :n (swap! n inc)))") {:seconds 5}))))))
+    (is (empty? (select-keys (worlds/trial (rules) {:seconds 5}) [:repeatable? :step-mismatch])))
+    (is (= 1 (:step-mismatch (worlds/trial (rules "(def n (atom 0))" "(defn step [s i c] (assoc s :n (swap! n inc)))") {:seconds 5}))))))
 
 (defn- png ^bytes [draw?]
   (let [image (BufferedImage. 200 100 BufferedImage/TYPE_INT_RGB) out (ByteArrayOutputStream.)]

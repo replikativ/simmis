@@ -79,6 +79,7 @@
        "On start, verify=true runs every seed twice. Only repeatable?=true confirms identical states and final metrics. "
        "A mismatch refuses the batch. Replay checks repeatability only, never accuracy. "
        "With that pin and path use batch=status and batch_id for progress and final metric means. "
+       "Report result-id, seed count and explanation with the figures. "
        "With at least two repetitions, sample-sd measures spread across seeds and mean-se estimates Monte Carlo error of the mean. "
        "Use batch=cancel or resume with batch_id and attempt. Resume a stopped batch from its saved seed. "
        "It does not change a live copy or accept a proposal."))

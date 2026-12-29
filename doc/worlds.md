@@ -76,6 +76,12 @@ are skipped so **Continue** can still get through. If the rules fail on
 a step, the simulation pauses and discards that step’s inputs. Check the
 scene after reconnecting or seeing a warning before repeating an action.
 
+A short trial with `simmis_world` is one run. Its rules report identifies the model,
+input list and seed. It repeats selected steps from the same state. Check
+`failure`, the number of `checked-steps` and the first `step-mismatch` tick if
+present. A trial can miss a change at initialization or between checks.
+Use a verified batch to check the entire history from initialization.
+
 ## Repeat a playtest in the background
 
 The room owner can ask the room agent to start a batch. Give it the model
@@ -118,6 +124,12 @@ Monte Carlo error assuming independent repetitions. One repetition
 supplies no estimate of spread. To compare paired outcomes, report their
 difference as another metric from the same seed, as in the [Vancouver
 study](studies.md). Two separate means do not carry the covariance.
+
+A completed batch also reports a `result-id` and an `explanation`. Save both
+with the figures. The result ID covers the path, proposal version and commit,
+parameters, input ID, any checked study ID, replay status, sample count and
+figures. Changing the worker count or resuming does not change that identity.
+Use `batch_id` to look up the job. A result ID cannot retrieve anything.
 
 These are sample means under the rules. Repetition cannot measure model bias
 or improve a deterministic answer. Use matched seeds to compare two proposals.

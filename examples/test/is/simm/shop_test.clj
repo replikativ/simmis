@@ -321,6 +321,10 @@
                 draw #(policy/compare-policies planning fit 117 8)
                 result (draw)]
             (is (= (dissoc fit :run) (dissoc (run) :run)))
+            (let [summary (forecast/summarize (assoc fit :inference-contract {:normalizer {:status :exact}}) nil)]
+              (is (= 32 (:path-count summary)))
+              (is (uuid? (:input-id summary)))
+              (is (re-find #"No usable inference contract" (:explanation summary))))
             (is (= result (draw)))
             (is (= [0.0 840.0 1680.0] (mapv :cost (take 3 (:policies result)))))
             (is (= (subvec orders 5)

@@ -637,11 +637,13 @@
   [text {:keys [seconds inputs] :or {seconds 20}}]
   (let [ticks (long (* hz seconds))
         until (+ (System/currentTimeMillis) (long trial-ms))
+        seed 7
+        input-id (str (hasch/uuid (or inputs [])))
         inputs (group-by #(max 1 (inc (long (* hz (double (:at %)))))) inputs)
         every (max 1 (quot ticks 8))
         phase (volatile! :load)
         at (volatile! nil)
-        found (volatile! {:frames [] :metrics []})
+        found (volatile! {:frames [] :metrics [] :checked-steps 0})
         shown (fn [{:keys [view]} state]
                 (vreset! phase :view)
                 (view (world-of state)))
@@ -652,7 +654,7 @@
           (let [rules (interpreter text)
                 _ (when-let [study (:study rules)] (vswap! found assoc :study study :study-id (str (hasch/uuid study))))
                 _ (vreset! phase :init)
-                first-state (start rules 7)]
+                first-state (start rules seed)]
             (loop [state first-state spent 0 slowest 0 seen 0]
               (let [tick (:tick state)
                     _ (vreset! at tick)
@@ -677,16 +679,18 @@
                         values (mapv #(assoc (:value %) :by "Agent") given)
                         _ (vreset! phase :step)
                         begun (System/nanoTime)
-                        next (advance rules 7 state values)
+                        next (advance rules seed state values)
                         took (- (System/nanoTime) begun)]
                     ;; The same step again must give the same state.
-                    (when (and (zero? (mod tick every))
-                               (not= (get-in next [:cells :world]) (get-in (advance rules 7 state values) [:cells :world])))
-                      (vswap! found assoc :repeatable? false))
+                    (when (zero? (mod tick every))
+                      (let [again (advance rules seed state values)]
+                        (vswap! found update :checked-steps inc)
+                        (when (not= (get-in next [:cells :world]) (get-in again [:cells :world]))
+                          (vswap! found update :step-mismatch #(or % (inc tick))))))
                     (recur next (+ spent took) (max slowest took) (+ seen (count given))))))))
           ;; Also a stack overflow, which is no Exception.
           (catch Throwable e {:failure (failure @phase @at e)}))]
-    (merge {:repeatable? true} @found ran)))
+    (merge {:model-id (str (hasch/uuid text)) :input-id input-id :seed seed} @found ran)))
 
 ;; Trying something in a simulation that people have
 

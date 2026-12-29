@@ -4,6 +4,7 @@
             [dvergr.agent.program :as program]
             [dvergr.agent.roster :as roster]
             [hasch.core :as hasch]
+            [is.simm.simulation.result :as result]
             [org.replikativ.foerster.measure :as m]))
 
 (defn source [file] (slurp (io/resource (str "is/simm/shop/" file ".sci"))))
@@ -59,7 +60,10 @@
         orders (:orders input)
         prior (peek orders)
         drift (/ (- prior (first orders)) (double (dec (count orders))))]
-    {:run run :code code :opts (:opts input) :ess ess
+    ;; Agent programs return values and weights. They have no authority to
+    ;; attest to a guarantee, even if they add a field claiming one.
+    {:run run :code code :input-id (hasch/uuid input) :opts (:opts input) :ess ess
+     :path-count (count values) :explanation (result/inference-explanation nil)
      :weeks (mapv (fn [i]
                     (let [xs (mapv #(nth % i) values)
                           y (get observed i)]

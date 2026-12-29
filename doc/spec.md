@@ -447,10 +447,16 @@ What makes a simulation something that others can build on:
   review whether the model uses the assumptions and the comparison makes sense.
   `study_test/a-study-travels-with-its-model`, `study_test/invalid-declarations-fail-at-load`,
   `study_test/a-pair-must-use-two-real-numbers-from-the-same-view`
-* **S9 Planned** A result names the model, the data, the seed and how many runs it rests on, and says
-  in words what Foerster's contract vouches for. It never sounds surer than that.
-  Keep current permission to use evidence separate from the historical record of a run.
-  A past replay check cannot authorize a new read or keep a withdrawn result visible.
+* **S9** A completed simulation batch identifies its model, inputs, seeds, count and
+  figures. Its explanation distinguishes sampling error from forecast accuracy.
+  A trial reports how many steps it spot-checked. Only a verified batch checks full replay.
+  A study explains what the returned Foerster contract vouches for. Without one
+  it makes no claim about model evidence. An identifier grants no access.
+  `result_test/explain-only-the-returned-contract`, `result_test/the-result-identifies-what-was-computed`,
+  `world_tools_test/the-example-of-the-guide-works`, `batches_test/a-batch-belongs-to-one-version-across-restarts`,
+  `freight_test/freeze-before-scoring`, `shop_test/demand-and-nested-rooms`
+  **Planned:** for controlled evidence check current replay rights and visibility of
+  derived results separately. A past replay cannot authorize either.
 * **S10 Planned** A model counts as checked when somebody wrote down how its earlier forecasts compare with what
   then happened, and a person accepted that like any other proposal.
 
