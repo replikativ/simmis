@@ -133,6 +133,12 @@ added there.
   Refresh checks the selection again before reusing a body. A newer copy time
   alone leaves an open thread readable. A changed copy requires reopening it.
   An incomplete IMAP sync cannot replace a published copy.
+  The owner may privately preview one message or the current messages in a
+  thread and see the active readers of a nonpersonal room they own. Show
+  sender, visible To recipients, subject, date, text including quotations and
+  any incomplete-copy warning. Omit attachments. The preview saves nothing
+  in the room and grants no access. Sharing remains planned (E8).
+  `organization_test/selected-conversation-reference`,
   `mail_import_test/gmail-rechecks-the-selected-window-before-reusing-bodies`,
   `mail_import_test/incomplete-mirror-and-missing-or-changed-content-cannot-publish`,
   `server_test/refresh-discards-an-invalid-or-idle-copy`,

@@ -349,7 +349,7 @@
   (if-let [{:keys [id generation]} (panes/conversation-memory (:owned q) pane)]
     (when-not (panes/resource pane)
       (merge {:memory id :generation generation :conversations? true}
-             (select-keys (get-in q [:editors pane]) [:query :thread :revision])))
+             (select-keys (get-in q [:editors pane]) [:query :thread :revision :preview])))
     (file-interest q pane)))
 
 (defn interests [{:keys [layout enquiries]}]
@@ -494,6 +494,10 @@
     (let [request (browser-request q pane)
           result (get-in q [:browsers (panes/route pane)])]
       {:conversation-memory memory :request request
+       :destinations (when (:preview request)
+                       (vec (for [room (:directory q)
+                                  :when (and (:manage-room? room) (not (:personal? room)))]
+                              (select-keys room [:id :title]))))
        :result (when (and request (= request (:request result))) (:data result))})
     (workspace-data q pane)))
 

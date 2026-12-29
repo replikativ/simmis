@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [hasch.core :as hasch]
             [is.simm.desktop.organization :as org]
+            [is.simm.desktop.conversation-selection :as selection]
             [is.simm.desktop.mail-format :as fmt :refer [check text?]])
   (:import [java.util.concurrent Executors TimeUnit]))
 
@@ -68,6 +69,27 @@
                    :when (:conversations? request)]
                [pane (get-in cache [[actor (:memory request)] :snapshot :head])]))))
 
+(defn- preview [db actor {:keys [memory generation thread preview]} page previous]
+  ;; The owner can inspect the projection before choosing a destination.
+  ;; No grant, approval or room record is created by observation.
+  (if (:error page)
+    page
+    (try
+      (let [person (parse-uuid actor)
+            room (when (string? (:room preview)) (parse-uuid (:room preview)))]
+        (check (and (map? preview) thread (or room (not (contains? preview :room)))))
+        (let [audience (when room (org/room-audience db person room))
+              readers (when audience
+                        (mapv #(select-keys % [:name :handle :owner?]) (org/room-people db room)))
+              source {:owner person :memory memory :generation generation :thread thread}
+              {:keys [messages selection]} (selection/review source (:messages page) (dissoc preview :room))
+              head (str (hasch/uuid [(:head page) selection room readers]))]
+          (if (= previous head)
+            {:unchanged? true}
+            (cond-> (assoc (select-keys page [:observed :partial?]) :head head :messages messages)
+              readers (assoc :readers readers)))))
+      (catch clojure.lang.ExceptionInfo _ {:error :denied}))))
+
 (defn observe
   "Under the host fence. Subscribe only to the selected folder."
   [{:keys [mail] :as host} actor {:keys [memory generation] :as request} previous]
@@ -77,7 +99,7 @@
         entry (get @cache k)
         snapshot (:snapshot entry)]
     (if-not (and connected? (true? (:conversations? request)) (pos-int? generation) (= generation (:generation offer))
-                 (every? #{:memory :generation :conversations? :thread :query :revision} (keys request)))
+                 (every? #{:memory :generation :conversations? :thread :query :revision :preview} (keys request)))
       {:error :denied}
       (cond
         (not= revision (:connection entry))
@@ -88,6 +110,8 @@
         (do (swap! cache assoc-in [k :last-read] (System/currentTimeMillis))
             (cond
               (not (contains? entry :snapshot)) {:error :loading}
+              (contains? request :preview)
+              (preview @(:organization host) actor request (page snapshot request) previous)
               (and snapshot (= previous (:head snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
 

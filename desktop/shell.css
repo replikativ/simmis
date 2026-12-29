@@ -918,6 +918,9 @@
 .mail-row { width:100%; display:grid; gap:4px; text-align:left; color:inherit; background:transparent; cursor:pointer; font:inherit; overflow-wrap:anywhere; }
 .mail-row:hover, .mail-row:focus-visible { background:var(--mono-bg-elevated); }
 .mail-view, .mail-letter { overflow-wrap:anywhere; }
+.mail-audience { background:var(--mono-bg-elevated); border-left:3px solid var(--mono-border); padding:12px 16px; }
+.mail-audience .activity-links { margin-top:8px; flex-wrap:wrap; }
+.mail-audience button { overflow-wrap:anywhere; max-width:100%; }
 .mail-body { white-space:pre-wrap; line-height:1.55; margin:16px 0; }
 .mail-excerpt { color:var(--mono-text-secondary); font-size:13px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .room-calendar input { color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; padding:5px; }

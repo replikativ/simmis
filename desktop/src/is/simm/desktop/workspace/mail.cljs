@@ -7,7 +7,7 @@
 (defn- stamp [millis] (if (pos? millis) (.toLocaleString (js/Date. millis)) "Date unknown"))
 (defn- title [subject] (if (str/blank? subject) "(No subject)" subject))
 
-(defn- letter [{:keys [id subject from to date text attachments partial?]}]
+(defn- letter [{:keys [id subject from to date text attachments partial?]} preview!]
   (el/element :article {:class "mail-letter" :key id}
     (el/h3 {} (title subject))
     (el/strong {} (if (seq from) from "Unknown sender"))
@@ -21,15 +21,49 @@
                   (el/a {:key i :download name :href (str "data:application/octet-stream;base64," data)}
                     (icons/icon :download) (str " " name))
                   (el/span {:key i} (str name " · Available in the original"))))
-              (range) attachments)))))
+              (range) attachments)))
+    (when preview!
+      (el/button {:class "thread-action" :on-click #(preview! {:message id})}
+        "Preview this message for a room"))))
+
+(defn- review [destinations {:keys [room] :as preview} {:keys [readers messages]} preview!]
+  (let [target (some #(when (= room (:id %)) %) destinations)]
+    (el/div {:class "mail-review"}
+      (el/h3 {} "Private preview")
+      (el/p {} "Only you can see this preview. Sharing is not enabled.")
+      (if (and target (seq readers))
+        (el/div {:class "mail-audience"}
+          (el/strong {} (str "Who would see this in " (:title target) " today"))
+          (el/ul {}
+            (mapv (fn [i {:keys [name handle owner?]}]
+                    (el/li {:key i} (str name (when (seq handle) (str " · @" handle))
+                                         (when owner? " (owner)")))) (range) readers))
+          (el/button {:class "thread-action" :on-click #(preview! (dissoc preview :room))}
+            "Choose another room"))
+        (if (seq destinations)
+          (el/div {:class "mail-audience"}
+            (el/strong {} "Choose a room to see its current readers")
+            (el/div {:class "activity-links"}
+              (mapv (fn [{:keys [id title]}]
+                      (el/button {:key id :class "thread-action" :on-click #(preview! (assoc preview :room id))}
+                        title))
+                    destinations)))
+          (el/p {} "You need a shared room you own to preview its readers.")))
+      (el/p {} (str (count messages) (if (= 1 (count messages)) " message" " messages")
+                    " from this copy. Earlier correspondence quoted in the text is included."))
+      (el/p {:class "team-note"}
+        "No attachments, later replies, edits or future members. Nothing is saved in the room.")
+      (mapv (fn [i message] (letter (assoc message :id i) nil)) (range) messages))))
 
 (defn label [{:keys [address folder provider]}]
   (str address " · " folder " · " (if (= provider "gmail") "Gmail" "Briefkasten")))
 
-(defn view [{:keys [request result pane conversation-memory]} dispatch!]
-  (let [{:keys [query thread]} request
+(defn view [{:keys [request result pane conversation-memory destinations]} dispatch!]
+  (let [{:keys [query thread preview]} request
         {:keys [rows messages error observed revision partial?]} result
         select! #(dispatch! [:editor pane %])
+        detail (select-keys request [:query :thread :revision])
+        preview! #(select! (assoc detail :preview %))
         search! #(select! (when (seq %) {:query %}))]
     (el/div {:class "tasks-view team-view"}
       (el/div {:class "activity-view mail-view"}
@@ -41,8 +75,10 @@
           (el/p {:class "team-note"} (str "Last copied " (stamp observed)
                                           (when partial? " · Only part of this folder is shown"))))
         (if thread
-          (el/button {:class "thread-action" :on-click #(search! query)}
-            (if (seq query) "← Back to results" "← Back to conversations"))
+          (if (and preview (not= :changed error))
+            (el/button {:class "thread-action" :on-click #(select! detail)} "← Back to thread")
+            (el/button {:class "thread-action" :on-click #(search! query)}
+              (if (seq query) "← Back to results" "← Back to conversations")))
           (el/form {:class "file-toolbar" :key (str "mail-" (:generation request) "-" query)
                     :on-submit (fn [e]
                                  (.preventDefault e)
@@ -56,8 +92,14 @@
         (cond
           (or (nil? result) (= error :loading)) (el/p {:role "status"} "Loading mail…")
           (= :changed error) (el/p {:role "status"} "The mailbox changed. Return to the list and reopen the conversation.")
+          (and preview error) (el/p {:role "alert"} "Preview unavailable. Return to the thread and review your selection.")
           error (el/p {:role "alert"} "Mail unavailable. Check the selected source in Settings.")
-          thread (mapv letter messages)
+          preview (review destinations preview result preview!)
+          thread (el/div {}
+                   (when (> (count messages) 1)
+                     (el/button {:class "thread-action" :on-click #(preview! {:whole-thread? true})}
+                       (str "Preview thread for a room (" (count messages) ")")))
+                   (mapv #(letter % preview!) messages))
           (empty? rows) (el/p {} (if (seq query) "No conversations match this search." "No messages in this copy."))
           :else
           (mapv (fn [{:keys [thread subject from date excerpt attached? count]}]
