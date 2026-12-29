@@ -276,6 +276,27 @@ changes, either initiating session ends or you end Google access.
 The temporary Google grant lasts at most 15 minutes in total. Reconnecting
 or restarting requires fresh decisions.
 
+### Suggest a reply together
+
+**Test mail only.** Open **Conversations → Shared mail** in the room.
+Under the message you want to answer, choose **Suggest a reply**. Write
+plain text and choose **Save suggestion**. Everyone with access to the
+selection sees the wording and last editor. They can edit or discard it.
+There is one suggestion per selection. Discard it before switching targets.
+Access ending or restarting the host clears it. Room comments remain separate.
+
+If [delivery is configured](#send-a-reviewed-reply) for the Gmail offer,
+the mailbox owner can choose **Review privately**. Check for later messages
+in the original mailbox. The selection excludes new replies. Start the paired
+reviewer and enter one recipient. **Confirm send in terminal** opens a
+separate decision about a **real email**. Verify the room, wording, original,
+sender, recipient and delivery route before typing `SEND`. Edits or access
+loss before the host claims the send cancel the approval.
+
+Once claimed, the suggestion disappears. This does not prove delivery.
+Only the sender sees the result. If uncertain, check **Settings →
+Connections → Mail** and your sent mail before taking any further action.
+
 ### Operator setup for the pilot
 
 Use a dedicated Google web application client and test account. Enable Gmail

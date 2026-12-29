@@ -112,7 +112,86 @@
       (when more? (el/p {} "Showing the 30 most recently attached selections."))
       (el/h3 {} "Room discussions"))))
 
-(defn shared-detail [{:keys [messages owner?]} loading? waiting show! room-title discuss! detach!]
+(defn- reply-dialog [{:keys [suggestion messages sender]} {:keys [index basis send?]} pending error cancel! submit!]
+  (let [stale? (not= basis (:version suggestion))
+        target (nth messages index)
+        close! (fn [e]
+                 (.preventDefault e)
+                 (when (and (not pending) (js/confirm "Discard your unsaved changes?")) (cancel!)))]
+    (el/element :dialog {:class "mail-reply mail-dialog" :aria-label (if send? "Private review" "Suggest a reply")
+                         :ref (fn [node]
+                                (when node
+                                  (set! (.-oncancel node) close!)
+                                  (js/requestAnimationFrame
+                                   #(when (and (.-isConnected node) (not (.-open node))) (.showModal node)))))}
+      (el/h3 {} (if send? "Private review" "Suggest a reply"))
+      (el/p {} (str "Reply to " (:from target) " · " (stamp (:date target)) " · " (title (:subject target))))
+      (el/p {:class "team-note"}
+        (if send?
+          (str "From " (:from sender) ". Only you see the recipient. Check for later mail before confirming in the terminal.")
+          "Everyone with access to this selection can read and edit your suggestion. Only the mailbox owner can send. Closing access clears unsaved text."))
+      (el/form {:autocomplete "off"
+                :on-submit (fn [e]
+                             (.preventDefault e)
+                             (let [fields (js/FormData. (.-currentTarget e))]
+                               (when-not (or stale? pending)
+                                 (submit! (if send?
+                                            {:action :send-shared :to (.get fields "to")}
+                                            {:action :suggest :index index :text (.get fields "text")})))))}
+        (if send?
+          (el/div {}
+            (el/div {:class "mail-body"} (:text suggestion))
+            (el/label {} "To" (el/input {:type "email" :required true :name "to" :maxlength 254
+                                         :disabled pending :placeholder "One email address"})))
+          (el/label {} "Suggested reply"
+            (el/textarea {:rows 6 :required true :aria-label "Suggested reply" :name "text" :maxlength 32768 :spellcheck "false"
+                          :disabled pending :ref #(when (and % (not stale?))
+                                                    (set! (.-defaultValue %) (or (:text suggestion) "")))})))
+        (when (or pending stale? error)
+          (el/p {:role "status"}
+            (cond
+              pending (if send? "Waiting for terminal confirmation or provider response…" "Saving…")
+              stale? "Someone changed the suggestion. Check the latest version before editing again."
+              (= error :declined) "Declined in the terminal."
+              (= error :invalid) "Check the recipient or reply text."
+              send? "Submission unconfirmed. Check Settings → Connections and your sent mail."
+              :else "Save unconfirmed. Check the suggestion before trying again.")))
+        (el/div {:class "activity-links"}
+          (el/button {:type "submit" :class "desk-action" :disabled (or pending stale?)}
+            (if send? "Confirm send in terminal" "Save suggestion"))
+          (el/button {:type "button" :class "thread-action" :disabled pending :on-click close!} "Cancel"))))))
+
+(defn- shared-reply [{:keys [suggestion sender can-suggest?] :as item} i
+                     {:keys [editing pending error edit! submit!]}]
+  (let [{:keys [index author text version]} suggestion
+        here? (= index i)
+        disabled? (boolean pending)]
+    (when (and can-suggest? (or here? (nil? index)))
+      (el/div {:class "mail-reply"}
+        (when here?
+          (el/div {:class "mail-audience"}
+            (el/strong {} (str "Suggested reply · " author))
+            (el/div {:class "mail-body"} text)
+            (el/p {:class "team-note"} "Visible to these readers until access ends. Only the owner can submit a reply.")))
+        (el/div {:class "activity-links"}
+          (el/button {:class "thread-action" :disabled disabled?
+                      :on-click #(edit! {:index i :basis version})}
+            (if here? "Edit suggestion" "Suggest a reply"))
+          (when here?
+            (el/button {:class "thread-action" :disabled disabled?
+                        :on-click #(when (js/confirm "Remove the suggestion for all readers?")
+                                     (submit! {:action :discard-suggestion}))}
+              "Discard suggestion"))
+          (when (and here? sender)
+            (case (:outcome sender)
+              :sending (el/span {:role "status"} "A reply is being submitted.")
+              (:unknown :locked) (el/span {:role "status"} "Sending paused. Check Settings → Connections.")
+              (el/button {:class "desk-action" :disabled disabled?
+                          :on-click #(edit! {:index i :basis version :send? true})}
+                "Review privately"))))))))
+
+(defn shared-detail [{:keys [messages owner?] :as item} loading? waiting show! room-title discuss! detach!
+                     {:keys [editing pending error accepted edit! submit!] :as actions}]
   (el/div {:class "conversation-list" :role "region" :aria-label "Shared mail"}
     (el/section {:class "shared-mail"}
       (el/button {:class "thread-action" :on-click #(show! {:conversations true})}
@@ -133,7 +212,13 @@
                         :on-click #(when (js/confirm "Remove this mail selection for everyone in this room?")
                                      (detach!))}
               "Remove from room"))
-          (mapv (fn [i message] (letter (assoc message :id i) nil)) (range) messages))))))
+          (when accepted
+            (el/p {:role "status"} "Accepted by the mail provider. Delivery is unconfirmed."))
+          (when (and error (not editing))
+            (el/p {:role "alert"} "Could not confirm the change. Check the latest suggestion."))
+          (when editing
+            (reply-dialog item editing (boolean pending) error #(edit! nil) submit!))
+          (mapv (fn [i message] (letter (assoc message :id i) nil (shared-reply item i actions))) (range) messages))))))
 
 (defn- confirmation [{:keys [pending reviewed verified shared error]} review! verify! share!]
   (el/div {}

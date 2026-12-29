@@ -2,7 +2,8 @@
   "Read an approved, fixed selection through one room. Only a host with an
    independent source authority may install this reader. Personal JSON copies
    cannot supply that authority. Reads run under the desktop fence."
-  (:require [hasch.core :as hasch]
+  (:require [clojure.string :as str]
+            [hasch.core :as hasch]
             [is.simm.desktop.conversation-selection :as selection]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.conversation :as conversation]
@@ -348,6 +349,65 @@
         (if (= head previous) {:unchanged? true}
             {:head head :messages visible :valid-until valid-until :expires-at (:expires-at source)})))))
 
+(defn- reply-context
+  "Resolve the same fixed path used in Conversations. A message index is
+   meaningful only inside this immutable selection. Never accept provider IDs."
+  [{:keys [organization controlled-mail]} actor {:keys [room selection basis]}]
+  (check (and (map? selection) (= #{:memory :generation} (set (keys selection)))))
+  (let [db @organization
+        person (parse-uuid actor)
+        item (read-selection db controlled-mail person (assoc selection :room room :conversations? true) nil)
+        id (parse-uuid (:memory selection))
+        {:keys [audience suggestion] :as entry} (get @(:approvals controlled-mail) id)]
+    (check (and entry (org/can? db person :contribute [:room (:room audience)])))
+    (when-not (= basis (:version suggestion)) (throw (ex-info "Reply changed" {:reason :stale})))
+    (assoc entry :id id :messages (:messages item))))
+
+(defn- replace-suggestion! [{:keys [controlled-mail mail]} {:keys [id audience]} suggestion]
+  (let [version (str (random-uuid))]
+    (swap! (:approvals controlled-mail) assoc-in [id :suggestion] (assoc suggestion :version version))
+    (run! #((:wake! mail) (str %)) (:readers audience))
+    {:changed true}))
+
+(defn suggest!
+  "Under the desktop fence. One temporary wording per selection. A discard
+   leaves a version, so an old editor cannot recreate a removed suggestion."
+  [{:keys [organization] :as host} actor {:keys [action index text] :as data}]
+  (try
+    (let [{:keys [messages suggestion] :as ctx} (reply-context host actor data)
+          fields #{:room :selection :basis :action}]
+      (case action
+        :suggest
+        (if (and (= (conj fields :index :text) (set (keys data)))
+                 (nat-int? index) (< index (count messages))
+                 (or (nil? (:index suggestion)) (= index (:index suggestion)))
+                 (fmt/text? text 32768) (not (str/blank? text)))
+          (replace-suggestion! host ctx {:index index :text text :author (org/person-name organization actor)
+                                         :at (System/currentTimeMillis)})
+          {:error :invalid})
+        :discard-suggestion
+        (if (and (= fields (set (keys data))) (:text suggestion))
+          (replace-suggestion! host ctx {})
+          {:error :invalid})
+        {:error :invalid}))
+    (catch Exception e {:error (if (= :stale (:reason (ex-data e))) :stale :denied)})))
+
+(defn sender-plan
+  "Private input to the existing delivery writer. Resolve the original on
+   every check. Only the mailbox owner may supply the one recipient."
+  [{:keys [organization] :as host} actor {:keys [basis to] :as data}]
+  (try
+    (when (= #{:room :selection :basis :action :to} (set (keys data)))
+      (let [{:keys [messages manifest audience suggestion]} (reply-context host actor data)
+            {:keys [index text author at]} suggestion]
+        (when (and (= actor (str (:owner audience))) (mail/reply-fields? to text))
+          {:memory (get-in manifest [:source :memory])
+           :target (assoc (nth messages index) :id (nth (:ids manifest) index) :thread (nth (:groups manifest) index))
+           :reply {:version basis :state :review :text text :to to}
+           :origin {:room (org/title @organization (:room audience)) :room-id (:room data)
+                    :suggested-by author :suggested-at at}})))
+    (catch Exception _ nil)))
+
 (defn discuss!
   "Explicit desktop decision. Re-resolve the full selection, including
    freshness and reviewed audience, inside the room writer on every attempt."
@@ -380,7 +440,7 @@
   "Only the latest Conversations window requests a list. Its ordering is
    independent of native post positions. Check each path before projecting
    even a subject. Never expose provider IDs or the original mailbox."
-  [db service person {:keys [room selection] :as request}]
+  [db service delivery person {:keys [room selection] :as request}]
   (when (and (true? (:conversations request)) (string? room)
              (= (set (keys request)) (if (contains? request :selection)
                                        #{:room :conversations :selection} #{:room :conversations})))
@@ -393,8 +453,14 @@
                              :owner? (= person (get-in approved [(parse-uuid (:memory path)) :audience :owner]))))
                     (catch Exception _ nil)))]
       (if (contains? request :selection)
-        (when-let [item (read! selection)]
-          (select-keys item [:messages :owner? :valid-until]))
+        (when-let [{:keys [owner?] :as item} (read! selection)]
+          (let [{:keys [manifest suggestion]} (get approved (parse-uuid (:memory selection)))
+                account (when owner? (get delivery [(str person) (get-in manifest [:source :memory])]))]
+            (cond-> (select-keys item [:messages :owner? :valid-until])
+              (org/can? db person :contribute [:room (parse-uuid room)]) (assoc :can-suggest? true)
+              suggestion (assoc :suggestion suggestion)
+              account (assoc :sender {:from (get-in account [:offer :address]) :via (:via account)
+                                      :outcome (if (some-> account :busy deref) :sending (:outcome @(:state account)))}))))
         (let [items (->> approved
                          (filter (fn [[_ {:keys [audience]}]] (= room (str (:room audience)))))
                          (sort-by (comp :generation val) >)
@@ -420,14 +486,14 @@
                        (= thread (str (conversation/discussion-root
                                        (conversation/discussion-key room (str id) generation)))))
               (let [path {:memory (str id) :generation generation}]
-                (when-let [item (room-page db service person {:room room :conversations true :selection path})]
+                (when-let [item (room-page db service nil person {:room room :conversations true :selection path})]
                   {:selection path :valid-until (:valid-until item)}))))
           @(:approvals service))))
 
 (defn room-pages
   "Part of the response version. Recompute under the fence after encoding,
    including changes to an approval that do not write the organization."
-  [{:keys [organization controlled-mail]} actor {:keys [windows]}]
+  [{:keys [organization controlled-mail delivery]} actor {:keys [windows]}]
   (when (and controlled-mail (map? windows))
     (let [db @organization
           person (parse-uuid actor)]
@@ -435,7 +501,7 @@
                      :when (and (string? pane) (map? request))
                      :let [page (if (:thread request)
                                   (discussion-page db controlled-mail person request)
-                                  (room-page db controlled-mail person request))]
+                                  (room-page db controlled-mail delivery person request))]
                      :when page]
                  [pane page])))))
 

@@ -1160,7 +1160,54 @@
       (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
       (str/split (slurp (.getInputStream socket)) #"\r\n\r\n" 2))))
 
-(defn- exercise-gmail-sharing! [post port owner room data read! answer]
+(defn- exercise-shared-reply! [post port owner kim path answer sent]
+  (let [target (dissoc path :conversations)
+        read! #(get-in (post "/observe" % {:windows {"tab" path}}) [:room-mail :panes "tab"])
+        basis #(:version (:suggestion (read! kim)))
+        propose #(post "/mail-reply" kim (assoc target :action :suggest :index 0 :text % :basis (basis)))
+        call #(assoc target :action :send-shared :basis (basis) :to "sam@example.invalid")
+        send! #(post "/mail-send" owner %)
+        initial (assoc target :action :suggest :index 0 :basis nil :text "Let's meet")]
+    (is (nil? (:sender (read! kim))))
+    (is (= :gmail (get-in (read! owner) [:sender :via])))
+    (is (= :invalid (:error (post "/mail-reply" kim (assoc initial :to "sam@example.invalid")))))
+    (is (= :invalid (:error (post "/mail-reply" kim (assoc initial :index 1)))))
+    (is (:changed (post "/mail-reply" kim initial)))
+    (is (= :stale (:error (post "/mail-reply" owner initial))))
+    (is (= :denied (:error (post "/mail-send" kim (call)))))
+    (is (= :denied (:error (send! (assoc (call) :text "Replacement")))))
+    (is (not (str/includes? (pr-str (post "/observe" owner {:rooms [(:room path)]})) "Let's meet")))
+    (let [attempt (call)]
+      (reset! answer (fn [{:keys [id review]}]
+                       (is (= "Kim" (:suggested-by review)))
+                       (is (= "mail-send-shared-v1" (:action review)))
+                       (is (:changed (propose "Changed")))
+                       (is (:changed (propose "Let's meet")))
+                       id))
+      (is (= :changed (:error (send! attempt))))
+      (is (= :denied (:error (send! attempt))))
+      (is (empty? @sent)))
+    (reset! answer (constantly ""))
+    (is (= :declined (:error (send! (call)))))
+    (is (empty? @sent))
+    (reset! answer :id)
+    (let [attempt (call)]
+      (if (Boolean/getBoolean "simmis.test.room-mail")
+        (let [{:keys [exit err]} (shell/sh "node" "test/shared-reply.cjs" (str port))]
+          (is (zero? exit) err))
+        (is (:accepted (send! attempt))))
+      (is (= 1 (count @sent)))
+      (is (= (if (Boolean/getBoolean "simmis.test.room-mail") "Thursday works" "Let's meet")
+             (:text (first @sent))))
+      (is (= :denied (:error (send! attempt))))
+      (is (= 1 (count @sent)))
+      (is (= ["a" "personal@example.invalid" "sam@example.invalid"]
+             ((juxt :id :from :to) (first @sent))))
+      (is (nil? (get-in (read! kim) [:suggestion :text])))
+      (is (not (str/includes? (pr-str (read! kim)) "sam@example.invalid")))
+      (is (= :stale (:error (post "/mail-reply" kim initial)))))))
+
+(defn- exercise-gmail-sharing! [post port owner room data read! answer sent]
   (let [ask #(post "/google/share" owner %)
         prompts (atom [])
         approve (fn [{:keys [id review]}] (swap! prompts conj review) id)
@@ -1200,10 +1247,15 @@
     (is (= [1] (mapv :count (rows))))
     (let [path (assoc latest :selection (:selection (first (rows))))]
       (is (= ["Private agenda"] (mapv :text (:messages (page path)))))
+      (exercise-shared-reply! post port owner kim path answer sent)
+      (reset! answer approve)
       (is (:shared (ask (preview {:whole-thread? true}))))
       (is (= [2 1] (mapv :count (rows))))
       (is (:receipt (command {:op :link-memory :mode "detach" :destination room :memory (get-in path [:selection :memory])})))
       (is (nil? (page path)))
+      (is (= :denied (:error (post "/mail-reply" kim
+                                   (assoc (dissoc path :conversations) :action :suggest
+                                          :index 0 :basis nil :text "Lost access")))))
       (is (= [2] (mapv :count (rows))))
       (is (:receipt (member :remove-member)))
       (is (:receipt (member :add-member)))
@@ -1211,8 +1263,13 @@
 
 (deftest google-check-through-a-private-preview
   (let [answer (atom (constantly "")) calls (atom [])
-        file (java.io.File/createTempFile "gmail-pilot" ".json")
+        root (.toFile (Files/createTempDirectory "gmail-pilot" (make-array FileAttribute 0)))
+        file (io/file root "copy.json")
+        sent (atom [])
         provider (assoc (google-fixture (atom google-response) calls)
+                        ;; The recheck timer has its own tests. Browser startup
+                        ;; must not add provider calls to this scenario.
+                        :now (constantly (System/currentTimeMillis))
                         :verify! (fn [fetch allowed? _ ids _]
                                    (let [messages (zipmap (map :id (:messages sample-mail)) (:messages sample-mail))]
                                      (doseq [id ids]
@@ -1278,7 +1335,7 @@
               (is (= "/gmail/v1/users/me/messages/a" (last @calls)))
               (is (= 4 (count @calls)))
               (is (:share google))
-              (exercise-gmail-sharing! post port owner room data read! answer)
+              (exercise-gmail-sharing! post port owner room data read! answer sent)
               (testing "ending access during trusted review leaves the private copy connected"
                 (reset! answer (fn [prompt]
                                  (let [[_ result] (proxy-request port "/google/connect"
@@ -1296,11 +1353,17 @@
               (is (= :denied (:error (verify))))
               (is (= 9 (count @calls))))))
         {:review-setup (paired answer) :google provider :origin "https://desk.invalid" :authority "desk.invalid"
+         :mail-root root :organization-id (random-uuid)
+         :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+         :prepare-send! (fn [_ target envelope allowed?]
+                          (when (allowed?)
+                            (fn [] (swap! sent conj (assoc envelope :id (:id target))) true)))
          :mail-sources (fn [conn]
                          {(str (:id (organization/account @conn "ada@example.invalid")))
                           [(assoc (select-keys sample-mail [:address :folder :provider])
-                                  :google-account account :share true :file (str file))]})})
-      (finally (io/delete-file file)))))
+                                  :google-account account :share true :file (str file)
+                                  :sync {:credential-file "/read"} :delivery {:via :gmail :credential-file "/send"})]})})
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest refresh-a-private-gmail-copy
   (let [answer (atom (constantly "")) calls (atom [])

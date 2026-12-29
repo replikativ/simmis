@@ -231,6 +231,9 @@
         by-id (into {} (map (juxt :id identity)) proposals)
         by-run (into {} (for [row (rseq proposals) run (:runs row)] [run row]))
         show! #(dispatch! [:window pane %])
+        selection (:selection window)
+        reply (get-in state [:editor :shared-reply])
+        reply (when (and selection (= selection (:selection reply))) reply)
         limit (or (:chat-limit workspace) 50)
         earlier! #(show! (if (< limit 200)
                            (cond-> (assoc window :limit (+ 50 limit))
@@ -287,7 +290,14 @@
         (mail/shared-detail (:room-mail state) (nil? workspace) waiting show! (:title info)
                             #(dispatch! [:act (assoc (:selection window) :room id :op :discuss-conversation) pane])
                             #(dispatch! [:act {:op :link-memory :mode "detach" :destination id
-                                               :memory (get-in window [:selection :memory])}]))
+                                               :memory (:memory selection)}])
+                            (assoc reply
+                                   :edit! #(dispatch! [:shared-editor pane (when % {:selection selection :editing %})])
+                                   :submit! #(dispatch! [:shared-reply pane
+                                                         (assoc % :room id :selection selection
+                                                                :basis (if-let [editing (:editing reply)]
+                                                                         (:basis editing)
+                                                                         (get-in state [:room-mail :suggestion :version]))) ])))
         (:conversations window) (conversation-list state show! dispatch!)
         :else
         (el/div {:class "conversation-scroll" :aria-label (if root "Thread replies" "Room messages") :role "log"
