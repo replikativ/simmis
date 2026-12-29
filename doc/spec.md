@@ -252,6 +252,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `draft_pages_test/a-draft-shows-the-memory-as-it-is-now`, `draft_pages_test/what-others-did-to-the-same-files`,
   `draft_pages_test/a-large-file-in-a-draft`
   An action in a draft is run again when the Memory has changed and before the draft is accepted (C5).
+  A saved table has to name types and properties of the Memory (C1), also when it comes through Git.
+  `draft_pages_test/a-saved-table-in-a-draft`
   Cells run only in the Memory.
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
