@@ -233,7 +233,7 @@ workflows:
       - browser:
           matrix:
             parameters:
-              passes: [units, main, "composer git", scenarios]
+              passes: [units, main, "composer git", "scenarios company"]
       - scenes
       - container
       - examples:

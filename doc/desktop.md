@@ -495,13 +495,13 @@ forward the port or enable this on a shared machine. The server refuses to start
 this way together with `SIMMIS_URL`, or unless the admin's email ends in `.invalid`. Restart without the
 setting to require passwords again.
 
-A development host can offer **Stay signed in** to selected test accounts
-over HTTPS. The host passes `:remember-actors` (a set of actor IDs) and
-`:remember-until` (a deadline in epoch milliseconds) to `serve!`. The
-standard launcher leaves this off. On a trusted device, check the box at
-sign-in to let new tabs resume the same session. Signing out ends that
-session across tabs. A server restart, loss of access or session expiry
-also ends it. The deadline limits when new tabs can resume.
+## Stay signed in
+
+Under a public https address the sign-in page offers **Stay signed in on this
+device for 30 days**. An update or restart of the server then signs you out of
+nothing you notice: the page loads again and goes on. Use it only on a device
+that is yours. Signing out ends it in every tab, and a new password ends it on
+every device.
 
 ## Develop with a warm REPL and Shadow
 

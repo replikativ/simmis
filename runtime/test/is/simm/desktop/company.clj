@@ -45,12 +45,19 @@
     (.addShutdownHook (Runtime/getRuntime) (Thread. #(delete! moved)))
     [moved value]))
 
+(def ^:dynamic *folder*
+  "A folder in which tests work one after another instead of in copies, and leave what they did."
+  nil)
+
 (defn- with-copy
   "Call `(f root value)` with a copy of the folder that `(build root)` filled,
    and with what it returned. It is built once for each `kind`."
   [kind build f]
   (let [[from value] @(get (swap! prepared update kind #(or % (delay (prepare! build)))) kind)]
-    (with-directory (fn [root] (copy! from root) (f root value)))))
+    (if-let [folder *folder*]
+      (do (when (empty? (.list ^java.io.File folder)) (copy! from folder))
+          (f folder value))
+      (with-directory (fn [root] (copy! from root) (f root value))))))
 
 (def credit "What the company has at the start, in microdollars." 1000000000)
 (def allowance "What everyone here may spend a month, in microdollars." 10000000)
@@ -60,7 +67,7 @@
   [{:keys [organization]} microdollars]
   (d/transact organization [{:simmis.organization/key :self :simmis.organization/allowance microdollars}]))
 
-(defn- with-people
+(defn with-people
   "Open the database of the organization in `store` as the server does."
   [store f]
   (let [config {:store store :schema-flexibility :write} new? (not (d/database-exists? config))]
@@ -72,7 +79,9 @@
         (f conn)
         (finally (governance/ungovern! conn) (d/release conn))))))
 
-(defn- people-in [root]
+(defn people-in
+  "The store of the organization of the company in the folder `root`."
+  [root]
   {:backend :file :path (str (io/file root "people")) :id #uuid "10000000-0000-4000-8000-0000000000ff"})
 
 (defn- bootstrap! [conn admin name]
@@ -167,11 +176,12 @@
            (assoc (open-in root {} #(prepare % admin)) :admin admin)))
        (fn [root value]
          (let [place (atom root)
-               move! (fn [] (let [to (io/file (str root "-moved"))]
-                              (when-not (.renameTo ^java.io.File @place to) (throw (ex-info "Not moved" {:to to})))
-                              (reset! place to)))]
-           (try (f (assoc value :move! move! :open (fn [g] (open-in @place options g))))
-                (finally (delete! @place)))))))))
+               move-to! (fn [^java.io.File to]
+                          (when-not (.renameTo ^java.io.File @place to) (throw (ex-info "Not moved" {:to to})))
+                          (reset! place to))]
+           (try (f (assoc value :move! #(move-to! (io/file (str root "-moved"))) :open (fn [g] (open-in @place options g))))
+                (finally (cond (nil? *folder*) (delete! @place)
+                               (not= root @place) (move-to! root))))))))))
 
 ;; Tests of one part of a room need no private rooms, assistants or starter
 ;; files. Open just the named rooms, with fixed ids, over the same operations.

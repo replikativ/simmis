@@ -80,6 +80,16 @@ if [[ ${2:-} == --wiki || ${2:-} == --composer || ${2:-} == --credit || ${2:-} =
   start
   node desktop/test/browser.cjs "$2"
   stop
+elif [[ ${2:-} == --company ]]; then
+  # Let the work tests leave their company here, and open it.
+  (cd desktop && DVERGR_HOME="$profile/work" clojure -Sdeps '{:aliases {:work {:extra-paths ["../runtime/test"]}}}' -M:server:test:work \
+    -m is.simm.desktop.left "$XDG_STATE_HOME/simmis/desktop" >"$profile/work.log" 2>&1) || {
+    grep -nE -A6 '^(FAIL|ERROR) in|^Execution error|^Syntax error' "$profile/work.log" >&2 || tail -n 30 "$profile/work.log" >&2
+    exit 1
+  }
+  start
+  node desktop/test/work.cjs
+  stop
 elif [[ ${2:-} == --git ]]; then
   export SIMMIS_CREDENTIAL_KEY_FILE="$profile/test-key"
   openssl rand 32 >"$SIMMIS_CREDENTIAL_KEY_FILE"

@@ -193,6 +193,11 @@ added there.
   `discovery_test/conversation-targets-stay-out-of-file-workspaces`,
   `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
   `session_test/mail-is-only-requested-while-visible-and-connected`
+* **R14** Whoever signs in with a password can stay signed in on that browser for 30 days, also when the
+  server restarts. The organization keeps only a hash of the cookie. It works under the public https
+  address alone. Signing out ends it in all tabs of the browser. A new password or a suspension
+  ends it everywhere, and being active again does not bring it back.
+  `server_test/a-browser-stays-signed-in-over-a-restart`
 
 ## Pages and blocks
 
@@ -661,6 +666,11 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of
   another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
+  A Run can explicitly include trusted file Memories when loading code in its REPL.
+  The selection lasts for the call. Definitions stay in the workspace. Each source
+  read sees that Run's own edits and checks its current access, also in a helper.
+  Attaching a Memory alone never loads its code.
+  `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
   another image ends what runs. `room_memory_test/the-owner-chooses-an-image`,
@@ -880,7 +890,9 @@ behind it can be replaced.
   script of the agent, so that the same checks can judge a real one (T8).
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
   `work_test/a-colleague-leaves`
-  **Gap:** stock is not ordered yet, and the screen tests don't open the company that is left at the end.
+  The first two leave their company in one folder, and the desktop opens it. Each of its people finds in the browser
+  what they may see, and goes on with the work (`desktop/test/work.cjs`).
+  **Gap:** stock is not ordered yet.
 * **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
   whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
 
