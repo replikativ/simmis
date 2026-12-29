@@ -340,11 +340,34 @@ covers both account checks and all Gmail requests within a refresh. Only
 the derived key goes into the copy and the host configuration. This assumes
 a trusted operator and local file. The file cannot prove current access.
 
-For controlled access, `controlled-mail/gmail-authority` tracks one exact
-ordered selection on one connection. A trusted worker can supply
-`mail-import/verify-gmail` with a fresh `google-read/gmail-reader` on each
-refresh. It checks membership before fetching each raw message, on the raw
-response, and again after the batch. Only selected IDs receive body requests.
+For the controlled test the owner makes two decisions through
+[trusted review](../desktop/src/is/simm/desktop/trusted_review.clj).
+The private rehearsal still answers neither one.
+
+1. `controlled-mail/authorize-gmail!` rebuilds the private preview and
+   asks to verify the selected Gmail messages for one intended room. The
+   reviewer sees the fixed readers, raw message access, account checks,
+   mailbox-wide change metadata and time limits. The host pins the message
+   IDs, thread grouping and text digest. A successful decision permits
+   repeated checks until expiry. It creates no room attachment.
+2. `controlled-mail/confirm!` asks to disclose the verified text to those
+   same people. A different room, changed readers, changed selection or
+   different text requires starting over. Neither decision permits sending.
+
+The host supplies a nonblocking lookup of a [connector grant](connector-authority.md#a-room-uses-a-connection)
+for the owner and private Memory. It binds a unique revision, the pinned
+Google account, permissions for Gmail reads and mailbox history, maximum
+age, expiry and purge deadline. The connector must rotate the revision on
+revocation or replacement, even when later restored. It must withdraw active
+readers on revocation. The host checks the complete grant and roster again
+during refresh and disclosure. The verifier receives the approved revision
+and must resolve only that authorization at the transport.
+
+The worker uses `mail-import/verify-gmail` with a fresh
+`google-read/gmail-reader` on each refresh. It rechecks authority before
+each request and before consuming its reply. Withdrawal stops subsequent
+requests and discards late replies. It checks label membership before
+fetching each raw message, on the raw response and again after the batch. Only selected IDs receive body requests.
 Raw MIME can include attachments. Only the bounded text projection survives
 in the verifier's current snapshot. The verification clock starts before I/O.
 
@@ -365,15 +388,19 @@ cannot establish continuity after a gap.
 
 The worker must refresh before the previous window expires. On an error,
 loss of a label, changed projected message, disconnect or lapse, the authority
-discards its snapshot and approvals. A late response cannot reopen it.
+discards its snapshot and approvals. One timer per published selection
+runs independently of private file reads. Each refresh replaces its timer.
+A late response cannot reopen it.
 A fresh authority has a new authorization ID and needs a fresh decision.
 Changes after the last completed scan can remain unseen until the next
 refresh or expiry. Closing the mailbox clears all its published snapshots,
 cursors and approvals. Reopening the organization restores the opaque room
 reference only. A fresh check of the same IDs cannot revive an old path.
-Before live use, handle cancellation of provider I/O and purge of any
-durable provider data. Wire the trusted worker to a separately reviewed
-connector grant.
+These checks use simulated consent and synthetic provider responses. The
+ordinary desktop and terminal still expose only rehearsal. Before live use,
+provide a trusted connector that verifies actual provider permissions,
+interrupt in-flight network reads on cancellation and handle purge of any
+durable provider data. The private export file has its own retention policy.
 
 Use the same account chooser for independent grants. Separate
 [mailbox read and send permissions](https://developers.google.com/workspace/gmail/api/auth/scopes)

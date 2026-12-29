@@ -78,13 +78,19 @@
                             (when (= "raw" (:format params))
                               {:internalDate "123" :raw (.encodeToString (Base64/getUrlEncoder) raw)})
                             (get @change (count calls)))))))
-        verify #(mi/verify-gmail fetch source ["a" "b"] nil)]
+        verify #(mi/verify-gmail fetch (constantly true) source ["a" "b"] nil)]
     (let [rows (:messages (verify))]
       (is (= ["a" "b"] (mapv :id rows)))
       (is (= ["Hello" "Hello"] (mapv :text rows)))
       (is (not-any? :attachments rows))
       (is (= [["a" "minimal"] ["a" "raw"] ["b" "minimal"] ["b" "raw"]
               ["a" "minimal"] ["b" "minimal"]] @calls)))
+    (let [allowed (atom true)
+          withdrawn (fn [& args] (reset! allowed false) (apply fetch args))]
+      (reset! calls [])
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (mi/verify-gmail withdrawn #(deref allowed) source ["a"] nil)))
+      (is (empty? @calls)))
     (doseq [bad [{1 {:labelIds []}} {2 {:threadId "moved"}} {3 {:id "wrong"}}
                  {4 {:labelIds ["SENT"]}} {5 {:labelIds []}} {6 {:threadId "regrouped"}}]]
       (reset! calls [])
@@ -93,11 +99,11 @@
     (reset! change {1 {:labelIds ["DRAFT"]}})
     (reset! calls [])
     (is (thrown? clojure.lang.ExceptionInfo
-                 (mi/verify-gmail fetch (-> source (dissoc :folder) (assoc :account true)) ["a"] nil)))
+                 (mi/verify-gmail fetch (constantly true) (-> source (dissoc :folder) (assoc :account true)) ["a"] nil)))
     (is (= [["a" "minimal"]] @calls))
     (reset! calls [])
-    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch source ["a" "a"] nil)))
-    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch (assoc source :google-account (str (random-uuid))) ["a"] nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch (constantly true) source ["a" "a"] nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (mi/verify-gmail fetch (constantly true) (assoc source :google-account (str (random-uuid))) ["a"] nil)))
     (is (empty? @calls))))
 
 (deftest gmail-history-follows-the-selection
@@ -119,7 +125,7 @@
                    (do (swap! calls conj [(:startHistoryId params) (:pageToken params)])
                        (is (not (contains? params :labelId)))
                        (or (get @pages (:pageToken params)) (google/check false :unavailable))))))
-        verify #(mi/verify-gmail fetch %1 ["a"] %2)
+        verify #(mi/verify-gmail fetch (constantly true) %1 ["a"] %2)
         selected {:id "a"}
         change (fn [label] {:message selected :labelIds [label]})
         first-page {:historyId "134" :nextPageToken "more"

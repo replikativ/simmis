@@ -17,6 +17,7 @@
             is.simm.desktop.room-calendar-test
             is.simm.desktop.drive-import-test
             [is.simm.desktop.mail :as mail]
+            [is.simm.desktop.mail-format :as fmt]
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
@@ -523,11 +524,11 @@
         base {:fence (Object.) :organization (atom nil)}
         connection (atom {:connected? true :generation 1 :revision (random-uuid)})
         clock (atom 100000)
-        limits {:now #(deref clock) :max-age-ms 30000 :expires-at 500000 :purge-by 510000}
+        limits {:now #(deref clock) :permitted? (constantly true) :max-age-ms 30000 :expires-at 500000 :purge-by 510000}
         rows [(first (:messages sample-mail))]
         cursors (atom [])
         reply {:messages rows :cursor "101"}
-        verify (fn [source ids previous]
+        verify (fn [_ source ids previous]
                  (is (not (Thread/holdsLock (:fence base))))
                  (is (= (dissoc offer :file) source))
                  (is (= ["b"] ids))
@@ -537,9 +538,29 @@
       (with-redefs [organization/mail-connection (fn [_ _ _] @connection)]
         (let [folder (get-in service [:sources (str owner) 0 :id])
               host (assoc base :mail service)
-              open #(controlled/gmail-authority host owner folder ["b"] limits)
+              open #(#'controlled/gmail-authority host owner folder ["b"] limits)
               current #((:current %) owner folder)
               first-source (open)]
+          (testing "stalled private reads do not delay removal of an idle snapshot"
+            (let [entered (promise)
+                  resume (promise)
+                  removed (promise)
+                  short (#'controlled/gmail-authority host owner folder ["b"] (assoc limits :max-age-ms 100))
+                  active (:withdrawals service)]
+              (.execute ^java.util.concurrent.Executor (:worker service)
+                        ^Runnable (fn [] (deliver entered true) (deref resume 10000 nil)))
+              (try
+                (is (true? (deref entered 5000 false)))
+                (add-watch active :idle (fn [_ _ before after]
+                                           (when (and (seq before) (empty? after)) (deliver removed true))))
+                (is ((:refresh! short) verify))
+                (is (true? (deref removed 5000 false)))
+                (is (nil? (current short)))
+                (is (not ((:refresh! short) verify)))
+                (finally
+                  (remove-watch active :idle)
+                  (deliver resume true)
+                  (reset! cursors [])))))
           (is (nil? (current first-source)))
           (is (true? ((:refresh! first-source) verify)))
           (is (not (contains? (first (:messages (current first-source))) :attachments)))
@@ -549,7 +570,8 @@
             (swap! clock + 20000)
             (is ((:refresh! first-source) verify))
             (is (= [nil "101"] @cursors))
-            (is (not (contains? (current first-source) :cursor)))
+            (is (not-any? (current first-source) [:cursor :timer]))
+            (is (= 1 (.size (.getQueue ^java.util.concurrent.ScheduledThreadPoolExecutor (:deadlines service)))))
             (swap! clock + 15000)
             (is (= (:authorization before) (:authorization (current first-source))))
             (is (< (:verified-at before) (:verified-at (current first-source))))
@@ -606,8 +628,128 @@
               (when new?
                 (organization/change! conn owner {:op :select-mail :command (random-uuid)
                                                   :source folder :connect true}))
-              (f (assoc host :mail mailbox) folder))))
+              (let [actor (str owner)
+                    key [actor (str folder)]
+                    snapshot (with-redefs [fmt/read-copy (fn [_] {:messages (fmt/validate offer sample-mail)
+                                                                  :observed 1000 :partial? false})]
+                               (mail/load-folder offer))]
+                (swap! (:cache mailbox) assoc key {:snapshot snapshot :last-read (System/currentTimeMillis)
+                                                   :connection (str (:revision (organization/mail-connection @conn owner folder)))})
+                (f (assoc host :mail mailbox) folder)))))
         (finally (d/release conn))))))
+
+(defn- mail-grant []
+  {:revision (random-uuid) :google-account google-account :permissions #{:gmail-read :mailbox-history}
+   :max-age-ms 60000 :expires-at 300000 :purge-by 310000})
+
+(defn- verification-request [host owner folder room]
+  (let [actor (str owner)
+        request {:memory (str folder) :generation 1 :conversations? true :thread "pair"
+                 :revision (get-in @(:cache (:mail host)) [[actor (str folder)] :snapshot :revision])
+                 :preview {:room (str room) :message "a"}}
+        preview (mail/observe host actor request nil)]
+    (is (not (contains? preview :selection)))
+    {:request request :head (:head preview)}))
+
+(deftest gmail-reads-need-a-separate-decision
+  (let [owner (random-uuid)
+        room (random-uuid)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}]
+    (try
+      (with-mail-organization config owner room
+        (fn [{:keys [organization] :as base} folder]
+          (let [grant (mail-grant)
+                current (atom grant)
+                asked (atom [])
+                answer (atom (constantly nil))
+                calls (atom [])
+                row (second (:messages sample-mail))
+                verified (atom row)
+                probe (atom nil)
+                connector {:now (constantly 100000)
+                           :current (fn [person id] (when (= [person id] [owner folder]) @current))
+                           :verify! (fn [revision allowed? _ ids cursor]
+                                      (is (not (Thread/holdsLock (:fence base))))
+                                      (is (allowed?))
+                                      (swap! calls conj [revision ids cursor])
+                                      (when @probe (@probe allowed?))
+                                      {:messages [@verified] :cursor "123"})}
+                host (assoc base :gmail-connector connector
+                            :reviewers {(str owner) (fn [p] (swap! asked conj (:review p)) (@answer p))})
+                data (verification-request host owner folder room)
+                authorize #(controlled/authorize-gmail! host owner data)
+                confirm #(controlled/confirm! (assoc host :controlled-mail %1) owner folder %2 "pair" {:message "a"})
+                denied {:error :denied}]
+            (is (= denied (controlled/authorize-gmail! base owner data)))
+            (is (= denied (controlled/authorize-gmail! host owner (assoc data :ids ["b"]))))
+            (is (= denied (controlled/authorize-gmail! host owner (assoc data :head "old"))))
+            (doseq [invalid [nil (assoc grant :google-account (str (random-uuid)))
+                             (assoc grant :permissions #{:gmail-read}) (update grant :permissions conj :send)
+                             (dissoc grant :revision) (assoc grant :expires-at 100000)
+                             (assoc grant :purge-by 200000) (assoc grant :max-age-ms 0)]]
+              (reset! current invalid)
+              (is (= denied (authorize))))
+            (is (empty? @asked))
+            (reset! current grant)
+            (is (= {:error :unavailable} (authorize)))
+            (reset! answer (constantly ""))
+            (is (= {:error :declined} (authorize)))
+            (let [display (first @asked)]
+              (is (= "gmail-verify-v1" (:action display)))
+              (is (= [:account-identity :selected-raw-messages :mailbox-wide-change-metadata] (:reads display)))
+              (is (false? (:shares display)))
+              (is (= ["Private agenda"] (mapv :text (:messages display))))
+              (is (not (str/includes? (pr-str display) google-account)))
+              (is (= (select-keys grant [:max-age-ms :expires-at :purge-by]) (:limits display))))
+            (reset! answer (fn [p] (swap! current assoc :revision (random-uuid)) (:id p)))
+            (is (= {:error :changed} (authorize)))
+            (reset! current grant)
+            (reset! answer :id)
+            (let [source (authorize)
+                  other (random-uuid)]
+              (is (empty? @calls))
+              (is (= denied (confirm source room)))
+              (is ((:refresh! source)))
+              (is (= [[(:revision grant) ["a"] nil]] @calls))
+              (is (empty? @(:approvals source)))
+              (organization/change! organization owner {:op :create-room :command (random-uuid) :title "Other"
+                                                        :id other :memory (random-uuid)})
+              (is (= denied (confirm source other)))
+              (is (= denied (controlled/confirm! (assoc host :controlled-mail source)
+                                                owner folder room "pair" {:whole-thread? true})))
+              (is (string? (:memory (confirm source room))))
+              (is (= "mail-share" (:action (last @asked))))
+              (reset! probe (fn [allowed?]
+                              (reset! current nil)
+                              (is (not (allowed?)))))
+              (is (false? ((:refresh! source))))
+              (is (empty? @(:approvals source)))
+              (reset! current grant)
+              (is (nil? ((:current source) owner folder)))
+              (is (not ((:refresh! source)))))
+            (reset! probe nil)
+            (reset! verified (assoc row :text "Replaced before first read"))
+            (is (false? ((:refresh! (authorize)))))
+            (reset! verified row)
+            (let [source (authorize)]
+              (is ((:refresh! source)))
+              (swap! current update :expires-at dec)
+              (is (nil? ((:current source) owner folder)))
+              (is (not ((:refresh! source)))))
+            (let [source (authorize)
+                  person (random-uuid)
+                  request (fn [op fields]
+                            (organization/change! organization owner
+                              (assoc fields :op op :command (random-uuid))))]
+              (is ((:refresh! source)))
+              (is (:memory (confirm source room)))
+              (request :add-person {:id person :name "Kim" :role :user :email "kim@example.invalid"
+                                    :home (random-uuid) :memory (random-uuid) :password-hash "set"})
+              (request :add-member {:room room :person person})
+              (request :remove-member {:room room :person person})
+              (is (not ((:refresh! source))))
+              (is (empty? @(:approvals source)))))))
+      (finally (d/delete-database config)))))
 
 (deftest controlled-mail-stops-with-the-mailbox
   (let [owner (random-uuid)
@@ -615,9 +757,12 @@
         root (.toFile (Files/createTempDirectory "mail-restart" (make-array FileAttribute 0)))
         config {:store {:backend :file :path (str (io/file root "organization")) :id (random-uuid)}
                 :schema-flexibility :write}
-        open #(controlled/gmail-authority %1 owner %2 ["a"]
-                {:now (constantly 100000) :max-age-ms 60000 :expires-at 300000 :purge-by 310000})
-        verify (constantly {:messages [(second (:messages sample-mail))] :cursor "123"})
+        verify (atom (constantly {:messages [(second (:messages sample-mail))] :cursor "123"}))
+        connector {:now (constantly 100000) :current (constantly (mail-grant))
+                   :verify! (fn [& args] (apply @verify args))}
+        open (fn [host folder]
+               (controlled/authorize-gmail! (assoc host :gmail-connector connector)
+                                            owner (verification-request host owner folder room)))
         read! (fn [host path head]
                 (get (controlled/observations host (str owner) {:browsers {"tab" path} :heads {"tab" head}}) "tab"))
         approve #(controlled/confirm! %1 owner %2 room "pair" {:message "a"})
@@ -627,13 +772,14 @@
             (run (fn [{:keys [mail] :as host} folder]
                    (let [source (open host folder)
                          host (assoc host :controlled-mail source)
-                         _ (is ((:refresh! source) verify))
+                         _ (is ((:refresh! source)))
                          path (approve host folder)
                          result (read! host path nil)
                          entered (promise)
                          resume (promise)
-                         pending (future ((:refresh! source)
-                                          (fn [& args] (deliver entered true) @resume (apply verify args))))]
+                         original @verify
+                         _ (reset! verify (fn [& args] (deliver entered true) @resume (apply original args)))
+                         pending (future ((:refresh! source)))]
                      (try
                        (is (= ["Private agenda"] (mapv :text (:messages result))))
                        (is (= true (deref entered 5000 false)))
@@ -642,23 +788,23 @@
                        (is (empty? @(:withdrawals mail)))
                        (is (nil? ((:current source) owner folder)))
                        (is (= {:error :denied} (read! host path (:head result))))
-                       (is (thrown? clojure.lang.ExceptionInfo (open host folder)))
-                       (finally (deliver resume true)))
+                       (is (= {:error :denied} (open host folder)))
+                       (finally (reset! verify original) (deliver resume true)))
                      (is (false? (deref pending 5000 :timeout)))
-                     (is (not ((:refresh! source) verify)))
+                     (is (not ((:refresh! source))))
                      [path (:head result)])))]
         (run (fn [{:keys [organization fence] :as host} folder]
                (let [source (open host folder)
                      host (assoc host :controlled-mail source)]
                  (is (d/entity @organization [:simmis.audit/id (parse-uuid (:memory path))]))
-                 (is ((:refresh! source) verify))
+                 (is ((:refresh! source)))
                  (is (= {:error :denied} (read! host path head)))
                  (let [fresh (approve host folder)
                        second-source (open host folder)]
                    (is (not= path fresh))
                    (is (:messages (read! host fresh nil)))
                    (is (= {:error :denied} (read! host path nil)))
-                   (is ((:refresh! second-source) verify))
+                   (is ((:refresh! second-source)))
                    (locking fence
                      (is (:changed (mail/change! host (str owner)
                                      (assoc (first (mail/settings host (str owner))) :connect false)))))
