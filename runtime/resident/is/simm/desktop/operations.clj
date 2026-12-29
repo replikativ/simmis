@@ -319,7 +319,7 @@
   (when-let [desk (room-host host room)]
     (let [turn (get-in @(:state desk) [:turns run])]
       (when (and (= actor (:actor turn)) (can? desk actor :read))
-        (select-keys turn [:status :published? :answer])))))
+        (select-keys turn [:status :published? :silent? :answer])))))
 
 (defn discuss-conversation!
   "Desktop only. The host supplies the current source check, never a

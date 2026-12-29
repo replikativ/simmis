@@ -207,6 +207,8 @@
         agents (filterv #(and (:id %) (or (= answers (:id %)) (and (:active %) (:route %)))) (:agents workspace))
         chosen (some #(when (= answers (:id %)) %) agents)
         name (or (:name chosen) "The agent")
+        shown (take 10 unanswered)
+        more (- (count unanswered) (count shown))
         busy? (or (boolean pending) (and keep? (not online?)))
         request! #(dispatch! [:conversation-source pane (assoc % :path {:room room :version version})])]
     (when (or owner? answers unanswered)
@@ -244,10 +246,10 @@
         (when unanswered
           (el/div {}
             (el/p {:role "alert"} (str "It is uncertain whether the answers to these questions reached the group: "
-                                       (str/join ", " (map #(.toLocaleString (js/Date. (:at %))) (take-last 10 unanswered)))
-                                       (when (< 10 (count unanswered)) (str " and " (- (count unanswered) 10) " earlier")) ". Nothing is sent again. The answers are in this room."))
+                                       (str/join ", " (map #(.toLocaleString (js/Date. (:at %))) shown))
+                                       (when (pos? more) (str " and " more " more, listed next")) ". Nothing is sent again. The answers are in this room."))
             (when owner?
-              (el/button {:class "thread-action" :disabled (boolean pending) :on-click #(request! {:action :checked :seen (mapv :id unanswered)})} "I checked Telegram"))))
+              (el/button {:class "thread-action" :disabled (boolean pending) :on-click #(request! {:action :checked :seen (mapv :id shown)})} "I checked Telegram"))))
         (when error
           (el/p {:role "alert"} (if (= error :terminal) "You confirm what is sent in a terminal, so no agent can answer by itself." "That did not work. Check this attachment.")))))))
 

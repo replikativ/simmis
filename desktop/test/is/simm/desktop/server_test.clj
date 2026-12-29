@@ -2637,7 +2637,7 @@
         people {"Ada" 47 "Kim" 88 "Lee" 99}
         message (fn [sender text & [more]]
                   (let [n (swap! ids inc)]
-                    {:update_id n :message (merge {:message_id n :date 1700000000
+                    {:update_id n :message (merge {:message_id n :date (quot (System/currentTimeMillis) 1000)
                                                    :from {:id (people sender) :is_bot false :first_name sender}
                                                    :chat {:id -99 :title "Founders group" :type "supergroup"} :text text} more)}))
         api (fn [_ method params]
@@ -2765,14 +2765,30 @@
                     (let [h (host (assoc s :asks [ask]))]
                       (telegram-ask/change! h (str (:person ask)) {:action :answers :agent (str (random-uuid))} true false)
                       (is (empty? (:asks @(:state (:external h))))))
-                    (swap! (:state @external) assoc :asks [(update ask :at - 600000)])
+                    (say! (message "Ada" "@FoundersBot From before the outage" {:date 1700000000}))
                     (is (str/includes? (:text (answered 8)) "waited too long"))
-                    (is (= rows (count (chat ada))))))
+                    (is (= rows (count (chat ada))))
+                    (testing "an answer to a group that has moved meanwhile leaves none of its old numbers"
+                      (let [state (atom (assoc s :asks [(update ask :at - 600000)] :rows [] :answer-ids []))
+                            send! (fn [_ _ _] (swap! state assoc :chat -1099) {:message_id 5 :chat {:id -99}})
+                            answer! @#'telegram-ask/answer!]
+                        (with-redefs [bot/api-call send!]
+                          (answer! (assoc-in (host nil) [:external :state] state) (first (:asks @state)) "Late"))
+                        (is (= [[] [] [true]] ((juxt :asks :answer-ids #(mapv :moved? (:rows %))) @state)))
+                        (is (not-any? :remote (:rows @state)))))
+                    (testing "an outcome that was not written is noted in one step"
+                      (let [closed (run! (assoc s :asks [(assoc ask :sending? true)] :unanswered []))]
+                        (is (= [[] [(:id ask)]] [(:asks closed) (mapv :id (:unanswered closed))]))))))
                 (is (= [{:id "b"}] (:asks (telegram-ask/restored {:asks [{:id "a" :at 1 :sending? true} {:id "b"}]}))))
                 (when (Boolean/getBoolean "simmis.test.room-mail")
                   (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "ask")]
                     (is (zero? exit) err)))
                 (testing "who withdraws or leaves the room asks nothing more"
+                  (is (:changed (act ada {:action :answers})))
+                  (is (empty? (:links (state))) "nobody stays linked to an agent that does not answer")
+                  (is (:changed (act ada {:action :answers :agent agent})))
+                  (link! ada "Ada")
+                  (link! kim "Kim")
                   (say! (message "Ada" "/forget@FoundersBot"))
                   (await-group #(look ada) #(not (get-in % [:link :linked?])))
                   (is (:receipt (command ada {:op :remove-member :room room :person (get-in invite [:receipt :id])})))

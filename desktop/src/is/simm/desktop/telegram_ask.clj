@@ -35,7 +35,7 @@
 
 (defn heard
   "The state after a message of a human, or nil if it is not about asking. An edit can only withdraw."
-  [{:keys [codes links answers asks] :as s} {:keys [handle now] :as group} {:keys [text message_id message_thread_id is_topic_message] :as msg} edit?]
+  [{:keys [codes links answers asks] :as s} {:keys [handle now] :as group} {:keys [text date message_id message_thread_id is_topic_message] :as msg} edit?]
   (let [sender (get-in msg [:from :id])
         code (when (and (not edit?) (string? text)) (second (re-matches (re-pattern (str "/link" (java.util.regex.Pattern/quote handle) " ([a-z0-9]{10})")) text)))
         linking (when code (some (fn [[person {:keys [until] c :code}]] (when (and (= c code) (< (now) until)) person)) codes))
@@ -49,7 +49,9 @@
                                             (assoc :asks (filterv #(not= sender (:sender %)) asks))))
       (and said (< (count asks) at-once))
       (assoc s :asks (conj (vec asks) {:id (str (random-uuid)) :sender sender :link (links sender) :person (:person (links sender))
-                                       :message message_id :text said :at (now)
+                                       :message message_id :text said
+                                       ;; When it was asked. It can arrive much later.
+                                       :at (min (now) (* 1000 (or date 0)))
                                        :thread (when (true? is_topic_message) message_thread_id)})))))
 
 (defn- uncertain
@@ -57,7 +59,10 @@
   [s asks]
   (update s :unanswered #(into (vec %) (map (fn [ask] (select-keys ask [:id :at]))) asks)))
 
-(defn- off [s] (dissoc s :answers :codes :asks))
+(defn- off
+  "Nobody stays linked to an agent that does not answer."
+  [s]
+  (dissoc s :answers :codes :asks :links))
 
 ;; What people of the room set up in Simmis.
 
@@ -114,6 +119,8 @@
   (source/publish! external (update @(:state external) :asks (fn [asks] (vec (keep #(if (= id (:id %)) (f %) %) asks)))))
   (notify!))
 
+(defn- without [s id] (update s :asks (fn [asks] (filterv #(not= id (:id %)) asks))))
+
 (defn- plain
   "Telegram opens no link into a Memory, and shows at most 4096 characters."
   [text]
@@ -139,13 +146,20 @@
           ;; Also if the question was withdrawn meanwhile, since the group has the answer.
           (when (= path (:path s))
             (source/publish! external
-              (let [s (update s :asks (fn [asks] (filterv #(not= id (:id %)) asks)))]
+              (let [s (without s id)
+                    ;; Of a group that has moved meanwhile. Its new numbers begin at one again.
+                    moved? (not= chat (:chat s))]
                 (if (and (pos-int? (:message_id result)) (= chat (get-in result [:chat :id])))
                   (source/retain external
-                    (update (update s :answer-ids #(vec (take-last 2000 (conj (vec %) (:message_id result)))))
-                            :rows conj {:id (str (random-uuid)) :remote (:message_id result) :author (:handle s) :text text
-                                          :sent? true :answer? true :time now :received now :thread thread
-                                          :reply (some #(when (and message (= message (:remote %))) (:id %)) (:rows s))}))
+                    (-> (cond-> s
+                          (not moved?) (update :answer-ids #(vec (take-last 2000 (conj (vec %) (:message_id result))))))
+                        (update :rows conj
+                                (merge {:id (str (random-uuid)) :author (:handle s) :text text
+                                        :sent? true :answer? true :time now :received now}
+                                       (if moved?
+                                         {:moved? true}
+                                         {:remote (:message_id result) :thread thread
+                                          :reply (some #(when (and message (= message (:remote %))) (:id %)) (:rows s))})))))
                   (uncertain s [ask]))))
             ((:notify! host))))))))
 
@@ -168,16 +182,18 @@
         ;; The outcome could not be written. It may have arrived.
         sending? (locking fence
                    (when (current host ask)
-                     (update-ask! host (:id ask) (constantly nil))
-                     (source/publish! external (uncertain @(:state external) [ask]))))
+                     ;; In one snapshot, so that a crash cannot lose it.
+                     (source/publish! external (uncertain (without @(:state external) (:id ask)) [ask]))
+                     ((:notify! host))))
         run
-        (let [{:keys [status published? answer]} (ops/answer-of host (str person) room run)]
+        (let [{:keys [status published? silent? answer]} (ops/answer-of host (str person) room run)]
           (cond
             (and (= :completed status) published? (not (str/blank? answer))) (answer! host ask answer)
             (#{:queued :running :stopping nil} status)
             (if status
               (try (bot/api-call token "sendChatAction" {:chat_id chat :action "typing"}) (catch Exception _ nil))
               (answer! host ask "This question got lost. Please ask again."))
+            silent? (locking fence (update-ask! host (:id ask) (constantly nil)))
             ;; Between its end and its publication in the room.
             (and (= :completed status) (not published?) (< (- ((:now external)) at) 3600000)) nil
             :else (answer! host ask "That did not work. The room in Simmis shows what happened.")))
