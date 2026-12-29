@@ -39,7 +39,9 @@ services:
     <<: *common
     image: ghcr.io/jitsi/prosody:stable-11653
     networks: {meet: {aliases: [xmpp.meet.jitsi]}}
-    tmpfs: ["/run:size=16M,mode=1777,exec", "/tmp:size=16M,mode=1777", "/var/lib/prosody:size=64M,mode=1777"]
+    tmpfs: ["/run:size=16M,mode=1777,exec", "/tmp:size=16M,mode=1777"]
+    # Keeps the accounts of the others. After a restart of the computer all start at once, and the transcriber tries to sign in only once
+    volumes: ["accounts:/var/lib/prosody"]
     environment:
       <<: *names
       JWT_APP_ID: simmis
@@ -53,7 +55,12 @@ services:
       JIGASI_TRANSCRIBER_PASSWORD: ${MEET_TRANSCRIBER_PASSWORD:?}
       JIBRI_XMPP_PASSWORD: ${MEET_JIBRI_PASSWORD:-}
       JIBRI_RECORDER_PASSWORD: ${MEET_RECORDER_PASSWORD:-}
-    healthcheck: &healthy {test: [CMD, healthcheck.sh], interval: 30s, timeout: 10s, start_period: 60s}
+    # It answers before it has made the accounts. This file is the last that it writes for them
+    healthcheck:
+      test: [CMD-SHELL, "healthcheck.sh && test -s /var/lib/prosody/data/auth%2emeet%2ejitsi/roster/focus.dat"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
     mem_limit: 256m
   # Starts and ends calls
   jicofo:
@@ -65,8 +72,8 @@ services:
       JICOFO_AUTH_PASSWORD: ${MEET_JICOFO_PASSWORD:?}
       JICOFO_ENABLE_HEALTH_CHECKS: "1"
       JICOFO_MAX_MEMORY: 384m
-    healthcheck: *healthy
-    depends_on: [prosody]
+    healthcheck: &healthy {test: [CMD, healthcheck.sh], interval: 30s, timeout: 10s, start_period: 60s}
+    depends_on: &accounts {prosody: {condition: service_healthy}}
     mem_limit: 640m
   # Sound and video
   jvb:
@@ -84,7 +91,7 @@ services:
       VIDEOBRIDGE_MAX_MEMORY: 1024m
     ports: ["${MEET_MEDIA_PORT:-10000}:${MEET_MEDIA_PORT:-10000}/udp"]
     healthcheck: *healthy
-    depends_on: [prosody]
+    depends_on: *accounts
     mem_limit: 1536m
   # Joins a call when somebody asks for its transcript, and writes it into the directory transcripts
   transcriber:
@@ -105,7 +112,7 @@ services:
       - ./transcriber.properties:/config/custom-sip-communicator.properties:ro
       - ./transcripts:/tmp/transcripts
     healthcheck: *healthy
-    depends_on: [prosody, speech]
+    depends_on: {prosody: {condition: service_healthy}, speech: {condition: service_started}}
     mem_limit: 1g
   # Turns speech into text on this computer. Loads its model at the first start
   speech:
@@ -128,7 +135,8 @@ services:
     <<: *common
     profiles: [recording]
     image: ghcr.io/jitsi/jibri:stable-11653
-    tmpfs: ["/run:size=256M,mode=1777,exec", "/tmp:size=1G,mode=1777"]
+    # Its logs are in /storage as well, and go with the container
+    tmpfs: ["/run:size=256M,mode=1777,exec", "/tmp:size=1G,mode=1777", "/storage:size=64M,mode=1777"]
     shm_size: 2gb
     environment:
       <<: *names
@@ -139,11 +147,13 @@ services:
       JIBRI_FINALIZE_RECORDING_SCRIPT_PATH: /finished.sh
       DISPLAY: ":0"
     volumes:
-      - ./recordings:/storage
+      - ./recordings:/storage/recordings
       - ./finished.sh:/finished.sh:ro
-    depends_on: [prosody]
+    depends_on: *accounts
     cpus: ${MEET_RECORDER_CPUS:-3}
     mem_limit: 3g
+volumes:
+  accounts:
 networks:
   meet:
     name: simmis-meet
