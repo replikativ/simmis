@@ -252,10 +252,10 @@
 
 (defn rail-key [pane folder] (str "rail:" (panes/route pane) ":" folder))
 
-(defn rail-requests [{:keys [trees directory names]}]
+(defn rail-requests [{:keys [trees directory names owned]}]
   (into {}
         (for [[pane {:keys [open? focus expanded search pages]}] trees
-              :when (and open? (contains? names pane))
+              :when (and open? (contains? names pane) (not (panes/conversation-memory owned pane)))
               :let [base (file-request directory pane)]
               :when base
               folder (if search [:search] (cons (or focus "/") expanded))]
@@ -306,7 +306,7 @@
   [{:keys [directory owned editors]}]
   (let [paths (concat (for [{room :id :keys [memories]} directory m memories]
                         (assoc m :room room :writable? (= "write" (:permission m))))
-                      (map #(assoc % :writable? true) owned))
+                      (map #(assoc % :writable? true) (remove panes/conversation-memory? owned)))
         memories (->> (sort-by (complement :writable?) paths)
                       (reduce (fn [[seen rows] {:keys [id] :as m}]
                                 (if (seen id) [seen rows] [(conj seen id) (conj rows m)])) [#{} []])
@@ -345,25 +345,18 @@
                     nil))]
     {:desk desk :picker (:picker selection) :mount mount :source source :point point :slot slot :card card :cursor cursor :trail trail :request request}))
 
-(defn- mail-scope [q]
-  (let [sources (filterv :connected? (get-in q [:settings :personal :mail]))
-        editor (get-in q [:editors :mail])
-        selected (some #(when (= (:selection editor) (:selection %)) %) sources)
-        {:keys [selection revision] :as source} (or selected (first sources))]
-    (when source
-      ;; A changed connection never inherits a search or an open message.
-      {:source source :sources sources
-       :request (cond-> {:selection selection :connection revision}
-                  (and selected (= revision (:connection editor)))
-                  (merge (select-keys editor [:query :thread :revision])))})))
+(defn- browser-request [q pane]
+  (if-let [{:keys [id generation]} (panes/conversation-memory (:owned q) pane)]
+    (when-not (panes/resource pane)
+      (merge {:memory id :generation generation :conversations? true}
+             (select-keys (get-in q [:editors pane]) [:query :thread :revision])))
+    (file-interest q pane)))
 
 (defn interests [{:keys [layout enquiries]}]
   (let [base (panes/interests layout)
         activity (when (some #{:history} (panes/showing layout)) (:request (history-scope enquiries)))
         accounting (when (some #{:accounting} (panes/showing layout)) (:request (book-scope enquiries)))
-        mail (when (some #{:mail} (panes/showing layout)) (:request (mail-scope enquiries)))
         basic (cond-> base
-                mail (assoc :mail mail)
                 accounting (assoc :accounting accounting)
                 activity (assoc :activity activity)
                 (some #{:feed :inbox} (panes/showing layout))
@@ -377,7 +370,7 @@
                                    :let [window (window-for enquiries pane)] :when (seq window)]
                                [(panes/route pane) (assoc window :room (panes/room pane))]))
            :browsers (into {} (for [pane (panes/showing layout)
-                                    :let [base (file-interest enquiries pane)] :when base]
+                                    :let [base (browser-request enquiries pane)] :when base]
                                 [(panes/route pane) base])))))
 
 (defn- proposal-target [q pane]
@@ -420,7 +413,7 @@
   [proposals]
   (filterv #(and (= :open (:status %)) (:decide? %)) proposals))
 
-(defn- pane-data [q pane]
+(defn- workspace-data [q pane]
   (let [kind (panes/kind pane)
         room (panes/room pane)
         path (panes/document pane)
@@ -457,11 +450,8 @@
                          ;; While a new state of the same one loads, the last stays.
                          :proposal (when (= (proposal-target q pane) (dissoc request :row)) data)
                          :files files :effects effects :source source :findings findings))
-      :mail (let [{:keys [request] :as scope} (mail-scope q)]
-              (assoc scope :result (when (and request (= request (get-in q [:mail :request])))
-                                     (get-in q [:mail :data]))))
       :search (let [request (get-in q [:editors :search])]
-                {:request request :perspectives (panes/visible-perspectives (:settings q)) :result (when (= request (get-in q [:search :request]))
+                {:request request :perspectives panes/perspectives :result (when (= request (get-in q [:search :request]))
                                             (get-in q [:search :data]))})
       :accounting (let [{:keys [request] :as scope} (book-scope q)]
                     (merge scope (select-keys q [:waiting :working? :issue :recovered])
@@ -504,6 +494,14 @@
                                                        :else
                                                        (get-in q [:loaded room]))))))))
 
+(defn- pane-data [q pane]
+  (if-let [memory (panes/conversation-memory (:owned q) pane)]
+    (let [request (browser-request q pane)
+          result (get-in q [:browsers (panes/route pane)])]
+      {:conversation-memory memory :request request
+       :result (when (and request (= request (:request result))) (:data result))})
+    (workspace-data q pane)))
+
 (defn composer-slots
   "Keep the same signal while a room moves between columns. Reassign only
    slots whose previous tab left the visible set."
@@ -535,7 +533,7 @@
           q (assoc q :waiting (some-> (:waiting enquiries) (select-keys [:op]))
                      :room-model (get-in enquiries [:settings :room-model])
                      :catalog (get-in enquiries [:settings :catalog])
-                   :perspectives (panes/visible-perspectives (:settings enquiries))
+                   :perspectives panes/perspectives
                    :management (panes/management-tabs (:settings enquiries))
                    :pending (count (awaiting (:proposals enquiries))))
           prior (:enquiries previous)

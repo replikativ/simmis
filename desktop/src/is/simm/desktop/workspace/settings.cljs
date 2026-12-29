@@ -514,8 +514,9 @@
       (when-let [credit (:credit personal)] (my-credit credit))
       (when-let [offers (seq (:mail personal))]
         (el/section {}
-          (el/h3 {} "Private mail")
-          (el/p {:class "team-note"} "Only you can browse these read-only copies. Disconnecting hides a folder here. The source keeps its own copy.")
+          (el/h3 {} "Connections")
+          (el/strong {} "Mail")
+          (el/p {:class "team-note"} "Each folder opens as a private, read-only Memory. Disconnecting closes its tabs. The source keeps its own copy.")
           (mapv (fn [{:keys [selection connected?] :as source}]
                   (el/div {:key selection}
                     (el/p {} (mail/label source))
@@ -524,9 +525,8 @@
                                                                               :connect (not connected?))])}
                       (if connected? "Disconnect mail" "Connect mail"))
                     (when connected?
-                      (el/button {:class "thread-action" :on-click #(do (dispatch! [:editor :mail {:selection selection}])
-                                                                       (dispatch! [:layout :open :mail]))}
-                        "Open mail")))) offers)
+                      (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
+                        "Open Memory")))) offers)
           (when (get-in state [:mail-reply :error])
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))
       (when-let [connections (:github personal)]

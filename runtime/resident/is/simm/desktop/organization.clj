@@ -1,7 +1,7 @@
 (ns is.simm.desktop.organization
   "People, rooms, Memories and who may do what to them. The rows live in
    Dvergr's system database (`dvergr.system.db`): `:party/*`, `:room/*`,
-   `:system/*` (a Memory is a `:repo` system) and `:grant/*` (a Memory attached
+   `:system/*` (a file Memory is a `:repo` system) and `:grant/*` (a Memory attached
    to a room). This namespace adds account status, epochs and an audit trail.
 
    `can?` is the one permission predicate. It denies anything it does not
@@ -57,7 +57,7 @@
          ;; opened under an older epoch stay ended.
          [:simmis.party/epoch :db.type/long]
          ;; Each private selection has independent consent, even after disconnect.
-         [:simmis.mail/id :db.type/uuid :db.unique/identity]
+         [:simmis.mail/generation :db.type/long]
          [:simmis.mail/epoch :db.type/long]
          [:simmis.mail/connected? :db.type/boolean]
          [:simmis.mail/revision :db.type/uuid]
@@ -180,13 +180,17 @@
 (defn memory-rights
   "The union of owning the Memory and every room path that reaches it."
   [db actor id]
-  (if-not (and (active? db actor) (memory db id))
-    #{}
-    (into (if (owns? (memory db id) :system/owner actor)
-            (conj (levels :write) :manage :hide)
-            #{})
-          (mapcat #(grant-rights % actor))
-          (memory-grants db id))))
+  (let [m (when (and (uuid? id) (active? db actor)) (d/entity db [:system/id id]))]
+    (case (:system/type m)
+      :repo (into (if (owns? m :system/owner actor) (conj (levels :write) :manage :hide) #{})
+                  (mapcat #(grant-rights % actor))
+                  (memory-grants db id))
+      ;; No file rights, including for the owner. The service also checks the
+      ;; configured offer and exact generation at the point of each read.
+      :conversations (if (and (owns? m :system/owner actor) (:simmis.mail/connected? m)
+                              (= (:simmis.mail/epoch m) (:simmis.party/epoch (person db actor) 0)))
+                       #{:read-conversations} #{})
+      #{})))
 
 (defn- home? [db id]
   (boolean (d/q '[:find ?p . :in $ ?id :where [?r :room/id ?id] [?p :simmis.party/home ?r]] db id)))
@@ -368,22 +372,25 @@
     (check (and row (= actor (:party/id (:simmis.token/person row)))) :denied)
     {:result token :tx [[:db/retractEntity (:db/id row)]]}))
 
-(defn- mail-id [actor source] (hasch/uuid [::mail actor source]))
-
 (defn mail-connection [db actor source]
   (when (and (uuid? source) (can? db actor :signed-in :organization))
-    (when-let [row (d/entity db [:simmis.mail/id (mail-id actor source)])]
-      (when (= (:simmis.mail/epoch row) (:simmis.party/epoch (person db actor) 0))
-        {:connected? (:simmis.mail/connected? row) :revision (:simmis.mail/revision row)}))))
+    (let [row (d/entity db [:system/id source])]
+      (when (and (= :conversations (:system/type row)) (owns? row :system/owner actor)
+                 (= (:simmis.mail/epoch row) (:simmis.party/epoch (person db actor) 0)))
+        {:connected? (can? db actor :read-conversations [:memory source])
+         :revision (:simmis.mail/revision row) :generation (:simmis.mail/generation row)}))))
 
 (defmethod change :select-mail [db actor {:keys [command source revision connect]}]
   (check (can? db actor :signed-in :organization) :denied)
   (check (and (uuid? source) (boolean? connect)) :invalid)
-  (let [current (mail-connection db actor source)]
+  (let [prior (d/entity db [:system/id source])
+        current (mail-connection db actor source)]
+    (check (or (nil? prior) (and (= :conversations (:system/type prior)) (owns? prior :system/owner actor))) :denied)
     (check (and (= revision (:revision current)) (not= connect (boolean (:connected? current)))) :stale)
     {:result command
-     :tx [{:simmis.mail/id (mail-id actor source)
+     :tx [{:system/id source :system/type :conversations :system/owner [:party/id actor]
            :simmis.mail/connected? connect :simmis.mail/revision command
+           :simmis.mail/generation (inc (or (:simmis.mail/generation prior) 0))
            :simmis.mail/epoch (:simmis.party/epoch (person db actor) 0)}]}))
 
 (defn github-connection [db actor id]
@@ -633,10 +640,10 @@
            (= memory (:system/id (:room/default-repository (room db id))))
            (conj [:db/add [:room/id id] :room/default-repository (:db/id (:simmis.room/memory (room db id)))]))}))
 
-(defmethod change :set-default [db actor {id :room memory :memory}]
+(defmethod change :set-default [db actor {id :room memory-id :memory}]
   (check (can? db actor :manage [:room id]) :denied)
-  (check (attachment db id memory) :invalid)
-  {:result id :tx [[:db/add [:room/id id] :room/default-repository [:system/id memory]]]})
+  (check (and (memory db memory-id) (attachment db id memory-id)) :invalid)
+  {:result id :tx [[:db/add [:room/id id] :room/default-repository [:system/id memory-id]]]})
 
 (defmethod change :transfer [db actor {:keys [resource person]}]
   (let [[kind id] (when (vector? resource) resource)

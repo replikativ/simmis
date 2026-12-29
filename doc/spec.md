@@ -44,7 +44,7 @@ a simulation. These four principles keep the whole simple:
 | Instance | One running Simmis with its people, rooms and admins |
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
-| Memory | Versioned information with one owner. Rooms can attach it. Today it holds files. **Planned** A conversation Memory exposes selected messages while access lasts (E8). |
+| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
 | Conversation | A room thread or a group of messages at a source. Showing them together keeps their audiences separate (E7–E9). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
@@ -118,12 +118,21 @@ added there.
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
   `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
-* **R13** Only the signed-in person who connected a private Mail copy may browse it.
-  Each offer binds one person, provider, address, folder and file. A person can
-  connect several separately. Switching folders starts a fresh view. Disconnecting
-  ends pending reads of that copy and leaves the others connected. Suspension ends
-  all of them. No room, agent or administrator inherits access. Provider credentials,
-  messages and attachments stay outside the organization database and Memories.
+* **R13** Each connected mail folder is a private, read-only conversation Memory.
+  Each offer binds one person, provider, address, folder and file. Only that person
+  can open it. Each tab keeps its own search and thread. Disconnecting ends pending
+  reads and invalidates old links even after reconnecting. Other folders stay open.
+  Suspension ends access to all of them. No room, agent or administrator inherits
+  access. Capabilities grant no rights. A private conversation Memory has no file
+  operations, room attachment or default. Provider credentials and message bytes
+  stay out of the organization database and file Memories.
+  Refresh checks the selection again before reusing a body. A newer copy time
+  alone leaves an open thread readable. A changed copy requires reopening it.
+  An incomplete IMAP sync cannot replace a published copy.
+  `mail_import_test/gmail-rechecks-the-selected-window-before-reusing-bodies`,
+  `mail_import_test/incomplete-mirror-and-missing-or-changed-content-cannot-publish`,
+  `server_test/refresh-discards-an-invalid-or-idle-copy`,
+  `discovery_test/conversation-targets-stay-out-of-file-workspaces`,
   `server_test/private-mail-selection`, `organization_test/mail-consent-ends-with-the-account-epoch`,
   `session_test/mail-is-only-requested-while-visible-and-connected`
 
@@ -218,15 +227,16 @@ file would be exported from, so every part of the tree has a place in the text:
   `conversation_test/conversations-by-latest-visible-post`
 * **E8 Planned** A private mailbox stays personal. A room can attach a separate conversation
   Memory to read selected messages for an approved audience. Check the selection and the
-  specific attachment before revealing even a count (R1–R4). The display changes no rights.
+  specific attachment before revealing even a count (R1–R4). Showing a source separately,
+  in Conversations or interleaved in Chat changes neither rights nor delivery.
   Room agents and delegated clients get no automatic access (R5, R9, D1). Withdrawal closes
   the source, including earlier versions. File history, branches, defaults and books apply
   to file Memories only.
 * **E9 Planned** People can discuss a source conversation in their room. Each room keeps its
   own thread. The room remembers people's comments and resolves the source afresh for each
   reader. Neither a source message nor the card linking it starts an assistant or paid work.
-  A local reply stays in the room. Sending outside it requires a separate decision for the
-  reviewed sender, audience and content (C4, C5, D8).
+  A local reply stays in the room. An attachment never forwards posts. Sending outside
+  requires a separate decision for the reviewed sender, audience and content (C4, C5, D8).
 * **E10** A call is written down unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join. The no of one person counts for the whole call, and what is still said is then refused.
   `screens_test/a-call-is-read-while-it-goes-on`, `upkeep_test/room-call-history`
@@ -468,7 +478,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. | |
-| Reading conversations **Planned** | One view over room threads and approved source messages (E7–E9). Each stays with its own reader. | |
+| Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. **Planned** Show approved sources in rooms (E8–E9). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

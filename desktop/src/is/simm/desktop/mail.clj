@@ -1,25 +1,22 @@
 (ns is.simm.desktop.mail
   "A private read-only folder. The importer publishes a bounded file outside
-   Memories. Only the signed-in person's desktop can subscribe to its contents."
+   file Memories. Only the signed-in person's desktop can subscribe to its contents."
   (:require [clojure.string :as str]
             [hasch.core :as hasch]
             [is.simm.desktop.organization :as org]
-            [is.simm.desktop.mail-format :as fmt :refer [check text? max-bytes]]
-            [jsonista.core :as json])
-  (:import [java.nio.file Files Path]
-           [java.util.concurrent Executors TimeUnit]))
+            [is.simm.desktop.mail-format :as fmt :refer [check text?]])
+  (:import [java.util.concurrent Executors TimeUnit]))
 
-(defn load-folder [{:keys [file] :as selection}]
-  (with-open [in (Files/newInputStream (Path/of ^String file (make-array String 0))
-                                       (make-array java.nio.file.OpenOption 0))]
-    (let [bytes (.readNBytes in (inc max-bytes))
-          _ (check (<= (alength bytes) max-bytes))
-          {:keys [observed partial] :as snapshot} (json/read-value bytes json/keyword-keys-object-mapper)
-          rows (fmt/validate selection snapshot)]
-      {:revision (str (hasch/uuid bytes)) :observed observed :partial? (true? partial)
-       :threads (->> rows (group-by :thread) vals
-                     (map #(vec (sort-by (juxt :date :id) %)))
-                     (sort-by (comp :date peek) >) vec)})))
+(defn load-folder [selection]
+  (let [{:keys [observed partial? messages]} (fmt/read-copy selection)
+        rows (sort-by (juxt :date :id) messages)
+        ;; A freshness check changes the subscription head. Only a changed
+        ;; selection or visible content should invalidate an open thread.
+        revision (str (hasch/uuid [(:provider selection) (:address selection)
+                                   (:folder selection) partial? (vec rows)]))]
+    {:revision revision :head [revision observed] :observed observed :partial? partial?
+     :threads (->> rows (group-by :thread) vals
+                   (sort-by (comp (juxt :date :id) peek) #(compare %2 %1)) vec)}))
 
 (defn- page [{:keys [threads revision] :as snapshot} {:keys [thread query] :as request}]
   (cond
@@ -30,7 +27,7 @@
     (let [needle (str/lower-case (str/trim (or query "")))
           matches? (fn [m] (some #(str/includes? (str/lower-case (m %)) needle) [:subject :from :to :text]))
           selected (when thread (some #(when (= thread (:thread (peek %))) %) threads))]
-      (cond-> (select-keys snapshot [:observed :partial? :revision])
+      (cond-> (select-keys snapshot [:observed :partial? :revision :head])
         (and thread (nil? selected)) (assoc :error :changed)
         selected (assoc :messages selected)
         (nil? thread)
@@ -42,9 +39,9 @@
                                    :attached? (boolean (some (comp seq :attachments) ms))))))))))
 
 (defn- offer [db actor {:keys [id] :as source}]
-  (let [{:keys [revision connected?]} (org/mail-connection db (parse-uuid actor) id)]
+  (let [{:keys [revision connected? generation]} (org/mail-connection db (parse-uuid actor) id)]
     (assoc (select-keys source [:address :folder :provider])
-           :selection (str id) :revision (some-> revision str) :connected? (boolean connected?))))
+           :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
 (defn settings [{:keys [mail organization]} actor]
   (when-let [sources (get-in mail [:sources actor])]
@@ -56,20 +53,33 @@
 (defn- current [{:keys [mail organization]} actor selection]
   (some->> (source mail actor selection) (offer @organization actor)))
 
-(defn snapshot-revision [mail actor request]
-  (get-in @(:cache mail) [[actor (:selection request)] :snapshot :revision]))
+(defn memories
+  "Project only connected offers into the owner's desktop directory. Keep
+   addresses out of the file catalog consumed by Git, MCP and room agents."
+  [offers]
+  (for [{:keys [selection generation address folder provider connected?]} offers :when connected?]
+    {:id selection :generation generation :title (str address " · " folder)
+     :capabilities [:conversations :search :attachments] :provider provider
+     :permission "read" :read-only? true :private? true}))
+
+(defn snapshot-revisions [mail actor browsers]
+  (let [cache @(:cache mail)]
+    (into {} (for [[pane request] (take 3 (when (map? browsers) browsers))
+                   :when (:conversations? request)]
+               [pane (get-in cache [[actor (:memory request)] :snapshot :head])]))))
 
 (defn observe
   "Under the host fence. Subscribe only to the selected folder."
-  [{:keys [mail] :as host} actor {:keys [selection] :as request} previous]
-  (let [{:keys [connected? revision]} (current host actor selection)
+  [{:keys [mail] :as host} actor {:keys [memory generation] :as request} previous]
+  (let [{:keys [connected? revision] :as offer} (current host actor memory)
         cache (:cache mail)
-        k [actor selection]
+        k [actor memory]
         entry (get @cache k)
         snapshot (:snapshot entry)]
-    (when connected?
+    (if-not (and connected? (true? (:conversations? request)) (pos-int? generation) (= generation (:generation offer))
+                 (every? #{:memory :generation :conversations? :thread :query :revision} (keys request)))
+      {:error :denied}
       (cond
-        (not= revision (:connection request)) {:error :changed}
         (not= revision (:connection entry))
         (do (swap! cache assoc k {:connection revision :last-read (System/currentTimeMillis)})
             ((:refresh! mail) k)
@@ -78,7 +88,7 @@
         (do (swap! cache assoc-in [k :last-read] (System/currentTimeMillis))
             (cond
               (not (contains? entry :snapshot)) {:error :loading}
-              (and snapshot (= previous (:revision snapshot))) {:unchanged? true}
+              (and snapshot (= previous (:head snapshot))) {:unchanged? true}
               :else (page snapshot request)))))))
 
 (defn change! [{:keys [mail organization] :as host} actor {:keys [selection revision connect]}]
@@ -125,7 +135,7 @@
           (let [entry (get @cache k)]
             (when (and (= connection (:connection entry) (active))
                        (or (not (contains? entry :snapshot))
-                           (not= (:revision snapshot) (get-in entry [:snapshot :revision]))))
+                           (not= (:head snapshot) (get-in entry [:snapshot :head]))))
               (swap! cache assoc-in [k :snapshot] snapshot)
               (wake! actor))))))))
 
