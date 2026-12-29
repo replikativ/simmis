@@ -418,7 +418,9 @@ most.
 Stop the server and wait for `Simmis desktop closed`. Copy the entire
 `${XDG_STATE_HOME:-$HOME/.local/state}/simmis/desktop` directory, preserving
 permissions. Protect the backup like the live instance. It includes the
-initial admin account, private room content and Memory history.
+initial admin account, private room content and Memory history. Include
+each Memory's adjacent `-lfs` directory. History contains only the pointers
+to those files.
 
 For recovery on a new host, prefer the same absolute state path. The
 full-text index stores its segments in Datahike, but its disposable cache

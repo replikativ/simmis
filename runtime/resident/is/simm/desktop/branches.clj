@@ -22,6 +22,7 @@
             [geschichte.git.reachable :as reachable]
             [geschichte.git.receive-pack-server :as receive]
             [geschichte.git.store :as store]
+            [geschichte.lfs.store :as large]
             [geschichte.merge :as merge]
             [geschichte.repo :as repo]
             [geschichte.workspace :as ws]
@@ -107,7 +108,8 @@
          (finally
            (doseq [{:keys [lock repository]} (vals (first (reset-vals! (:entries service) nil)))]
              (locking lock
-               (when-let [{:keys [conn objects]} @repository]
+               (when-let [{:keys [conn objects large]} @repository]
+                 (when-let [files @large] (large/close! files))
                  (store/close! objects)
                  (d/release conn))
                (reset! repository nil)))))))
@@ -116,7 +118,7 @@
   (let [conn (d/connect (assoc (:config @live) :branch (ws/branch-key (spaces space))))]
     (when-let [missing (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))]
       (d/transact conn (vec missing)))
-    {:conn conn :objects (exchange/open-objects conn) :live live :space space :merges (atom {})}))
+    {:conn conn :objects (exchange/open-objects conn) :live live :space space :large (atom nil) :merges (atom {})}))
 
 (defn- main [conn] (repo/head-commit conn))
 (defn- oid-of [conn id] (:geschichte.commit/git-oid (repo/commit-by-id conn id)))
@@ -289,6 +291,24 @@
   "The Git objects of a Memory, to clone and fetch from."
   [service memory space]
   (call service memory {:create? true :space space} :objects))
+
+(defn- large-files
+  "One store beside the shared repository. Only an upload can create it.
+   Hold the repository lock while opening it, never while streaming a file."
+  [service memory create?]
+  (call service memory {:create? true}
+    (fn [{:keys [large live]}]
+      (or @large
+          (let [config (large/beside (:config @live))]
+            (when (or create? (d/database-exists? config))
+              (reset! large (large/open! config))))))))
+
+(defn lfs
+  "Geschichte asks for the store once per object. Look it up once per batch,
+   also when the Memory has no large files yet."
+  [service memory]
+  (let [existing (delay (large-files service memory false))]
+    (fn [_ create?] (if create? (large-files service memory true) @existing))))
 
 ;; Reading proposals
 
