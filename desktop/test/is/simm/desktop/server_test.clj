@@ -22,6 +22,7 @@
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.large :as large]
+            [is.simm.desktop.operations :as operations]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
             is.simm.desktop.room-calendar-test
@@ -2470,7 +2471,7 @@
         token "3377:fixture_only_123456"
         queue (java.util.concurrent.LinkedBlockingQueue.)
         external (atom nil) organization (atom nil) sent (atom []) changed (atom []) trouble (atom nil) ids (atom 0)
-        carried (atom []) heard (atom {}) hosted (atom nil) forgotten (atom nil) away? (atom true) sound (byte-array (range 90))
+        carried (atom []) heard (atom {}) hosted (atom nil) forgotten (atom nil) away? (atom true) during (atom nil) deliver-file! #(reset! during %) sound (byte-array (range 90))
         ;; What Telegram has under the ID of a file
         contents {"voice" [sound ".oga"] "photo" [(byte-array (range -9 60)) ".jpg"] "doc" [(.getBytes "# Plan\n\nBuy screws.") ".md"]
                   "song" [(byte-array (range 40 100)) ".mp3"] "other" [(byte-array (range 1 50)) ".pdf"]}
@@ -2719,6 +2720,15 @@
                       (is (= :erased (:state (large/about conn {:oid oid}))))))
                   (is (not-any? #(= "Not shown" (:text %)) (chat ada)))
                   (is (some #(= "A little later" (:text %)) (chat ada)) "what was written in the room stays"))
+                (testing "a file is not saved for somebody who unlinks their account while it is on its way"
+                  (deliver-file! #(is (:changed (act kim {:action :unlink}))))
+                  (let [came (promise) keep! operations/keep-file!]
+                    (with-redefs [operations/keep-file! (fn [& args] (let [result (apply keep! args)] (deliver came result) result))]
+                      (say! (message "Kim" nil {:document {:file_id "other" :file_size 49 :file_name "Late.pdf"}}))
+                      (is (= {:error :denied} (deref came 10000 nil)))))
+                  (wait #(empty? (:forget (state))))
+                  (is (empty? (:inbox (state))))
+                  (is (not-any? #(str/ends-with? (:path %) "Late.pdf") (:files (files/tree ((:file-conn @hosted) (:memory (first @forgotten))))))))
                 (testing "who leaves the room says nothing more in it, but is still heard as a member of the group"
                   (member :remove-member)
                   (wait #(empty? (:links (state))))
@@ -2741,7 +2751,8 @@
                       (is (= (+ 1001 (.indexOf ^java.util.List (texts) "Ada: A little later")) (second (last @changed))))))))))
           {:credit 1000000 :allowance 100000
            :test-host hosted
-           :telegram-files {:fetch (fn [_ id] (let [[bytes extension] (contents id)] {:bytes bytes :extension extension}))
+           :telegram-files {:fetch (fn [_ id] (when-let [act! (first (reset-vals! during nil))] (act!))
+                                     (let [[bytes extension] (contents id)] {:bytes bytes :extension extension}))
                             :send! (fn [_ params name size in]
                                      (let [bytes (.readAllBytes ^java.io.InputStream in)]
                                        (is (= size (alength bytes)))

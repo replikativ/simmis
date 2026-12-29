@@ -369,10 +369,19 @@
 
 (defn- page-command [id] (str (hasch/uuid [::page id])))
 
-(defn- save-page! [host person room memory id path chunks]
-  (let [{:keys [link error]} (ops/keep-file! host person {:room room :memory memory :command (page-command id) :path (or (writing-down/page-path path) (str path " transcript.md"))
-                                                          :bytes (.getBytes ^String (writing-down/page path chunks) "UTF-8")})]
-    (when-not error link)))
+(defn- again!
+  "What may work the next time is tried again."
+  [{:keys [error] :as came}]
+  (when (#{:conflict :stale :unavailable :space} error) (throw (ex-info "A file was not saved" {:reason error})))
+  came)
+
+(defn- paused! "After a pause this goes on." [{:keys [external] :as host}]
+  (when (and (:path @(:state external)) (not (going? host))) (throw (ex-info "The connection was paused" {:reason :paused}))))
+
+(defn- save-page! [host person room memory id path chunks still?]
+  (let [{:keys [link]} (again! (ops/keep-file! host person {:room room :memory memory :still? still? :command (page-command id) :path (or (writing-down/page-path path) (str path " transcript.md"))
+                                                          :bytes (.getBytes ^String (writing-down/page path chunks) "UTF-8")}))]
+    link))
 
 (defn- entry! [s id f] (update s :inbox (partial mapv #(if (= id (:id %)) (f %) %))))
 
@@ -391,13 +400,19 @@
                        (cond-> (entry! s id #(-> % (dissoc :file :saving) (assoc :rest rest :spoken? (boolean (:spoken? file)))))
                          kept (update :kept (fnil conj []) kept))
                        ;; Its author asked to be forgotten meanwhile.
-                       (cond-> s kept (forget [kept]))))))
-        failed! #(ready! (str "[" (or (:name file) (:label file)) " " % "]"))]
+                       (cond-> s kept (forget [kept])))))
+                 ;; The connection was erased meanwhile, and with it the list of what is to go.
+                 (when (and kept (nil? (:path @(:state external))))
+                   (again! (ops/forget-file! host (str (:owner audience)) (assoc kept :room room)))))
+        ;; Asked at the last moment, as all of this takes time.
+        still? #(let [s @(:state external)]
+                  (and (going? host) (some (comp #{id} :id) (:inbox s)) (valid? @(:organization host) s link)))
+        failed! #(ready! (str "[" (or (:name file) (:label file)) " " %1 "]") %2)]
     (if (> (or (:size file) 0) media/max-fetched)
-      (failed! (:too-large problems))
+      (failed! (:too-large problems) nil)
       (let [{:keys [bytes extension]} ((:fetch (:telegram-files host)) token (:id file))]
         (if-not bytes
-          (failed! (:too-large problems))
+          (failed! (:too-large problems) nil)
           (let [spoken (when (and (:spoken? file) transcribe-file (not wordless?)) (written-down host bytes))
                 path (str "Telegram/" (.format when-sent (java.time.format.DateTimeFormatter/ISO_LOCAL_DATE)) "/" (file-name file extension author when-sent))
                 command (str (hasch/uuid [::file id]))
@@ -406,23 +421,33 @@
                 saving (merge place {:entry id :by sender :person person :command command :page (page-command id)})
                 _ (when-not (:error place) (change-state! host entry! id #(assoc % :saving saving)))
                 {:keys [error path] named :link} (if (:error place) place
-                                                   (ops/keep-file! host person (merge place {:room room :command command :path path :bytes bytes})))]
+                                                   (ops/keep-file! host person (merge place {:room room :command command :path path :bytes bytes :still? still?})))]
+            (when error (paused! host))
+            (when (not= :space error) (again! {:error error}))
             (if error
-              (failed! (get problems error "could not be taken over"))
+              ;; Its bytes can be there all the same.
+              (failed! (get problems error "could not be taken over") (when-not (:error place) saving))
               (let [words (str/join " " (map :text spoken))
                     long? (> (count words) inline)
-                    page (when long? (save-page! host person room (:memory place) id path spoken))]
-                (ready! (lines (when spoken (if long? (str (subs words 0 inline) "…") words)) named page)
+                    page (when long? (try (save-page! host person room (:memory place) id path spoken still?)
+                                      ;; It is written later, as for other recordings.
+                                      (catch clojure.lang.ExceptionInfo _ :later)))
+                    named-page (when (string? page) page)]
+                (ready! (lines (when spoken (if long? (str (subs words 0 inline) "…") words)) named named-page)
                         (cond-> (assoc saving :path path)
-                          (and (:sound? file) (not (:spoken? file)) transcribe-file) (assoc :unwritten true)))))))))))
+                          (or (= :later page) (and (:sound? file) (not (:spoken? file)) transcribe-file)) (assoc :unwritten true)))))))))))
 
 (defn- write-down!
   "A page with what is said in a longer recording, named under the message that brought it."
   [{:keys [external] :as host} {:keys [entry person memory path post] :as row}]
   (let [room (str (get-in @(:state external) [:audience :room]))
-        bytes (some-> (ops/kept-bytes host person {:room room :memory memory :path path}))
+        ;; Not somebody else's file that has its name by now.
+        bytes (ops/kept-bytes host person (assoc row :room room))
+        still? #(and (going? host) (some (comp #{entry} :entry) (:kept @(:state external)))
+                     (some? (ops/kept-file host person (assoc row :room room))))
         spoken (when bytes (written-down host bytes))
-        page (when spoken (save-page! host person room memory entry path spoken))]
+        page (when spoken (save-page! host person room memory entry path spoken still?))]
+    (when (and spoken (nil? page)) (paused! host))
     (change-state! host
       (fn [s]
         (if (some #(= entry (:entry %)) (:kept s))

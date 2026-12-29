@@ -51,9 +51,9 @@ async function run() {
         await visible('Hi from outside');
         assert.equal(await page.locator('.external-message').filter({hasText:'Hi from outside'}).count(), 1);
         await page.locator('[data-message] .external-origin').first().waitFor();
-        await page.locator('[data-message]').filter({hasText:'please book the room'}).locator('audio').waitFor();
+        await page.locator('[data-message]').filter({hasText:'please book the room'}).locator('audio').first().waitFor();
         await page.locator('[data-message]').filter({hasText:'The red door'}).locator('img').waitFor();
-        await page.locator('[data-message]').filter({hasText:'please book the room'}).scrollIntoViewIfNeeded();
+        await page.locator('[data-message]').filter({hasText:'please book the room'}).first().scrollIntoViewIfNeeded();
         await shot('telegram-files');
         await local.fill('From the browser');
         await button('Post message').click();

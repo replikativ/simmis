@@ -1649,8 +1649,9 @@
 (defn keep-file!
   "Save the bytes of a file where `place-file` said, with the rights of this person, near `path` if that is
    taken. Documents and texts are ordinary files, so that people and assistants can work with them.
-   Others go beside the history, however small they are, so that they can be erased. Answers the `:path` and a `:link` for a message."
-  [{:keys [fence file-conn] :as host} actor {:keys [room command path memory digest ^bytes bytes]}]
+   Others go beside the history, however small they are, so that they can be erased. Asks `still?` under the fence whether it is still
+   wanted. Answers the `:path` and a `:link` for a message."
+  [{:keys [fence file-conn] :as host} actor {:keys [room command path memory digest still? ^bytes bytes]}]
   (let [{:keys [generation permission]} (memory-of host actor room #(= memory (:id %)))]
     (if (not= "write" permission)
       {:error :denied}
@@ -1660,12 +1661,15 @@
             (cond
               ;; It was saved before an interruption.
               (files/receipt conn actor command) {:receipt {:path (files/saved-path conn command)}}
-              digest (upload! host actor cmd (java.io.ByteArrayInputStream. bytes) (alength bytes) (constantly true))
-              :else (locking fence (invoke! host actor :save-file (assoc cmd :basis (files/head conn) :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)))))]
+              digest (upload! host actor cmd (java.io.ByteArrayInputStream. bytes) (alength bytes) still?)
+              :else (locking fence
+                      (if (still?)
+                        (invoke! host actor :save-file (assoc cmd :basis (files/head conn) :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)))
+                        {:error :denied})))]
         (if error
           {:error error}
           {:path (:path receipt)
-           :link (str "simmis:memory/" memory "/" generation "/" (files/head conn) "/"
+           :link (str "simmis:memory/" memory "/" generation "/" (files/saved-revision conn command) "/"
                       (str/replace (java.net.URLEncoder/encode ^String (:path receipt) "UTF-8") "+" "%20"))})))))
 
 (defn forget-file!
@@ -1711,13 +1715,13 @@
           (nil? oid) document
           (nil? state) {:path (:path document) :oid oid :store (large/store (file-conn memory) false)})))
 
-(defn kept-bytes
-  "A file of a room as it is now, for what is done with it in the background. Nil if this person cannot read it."
-  [host actor {:keys [room memory path]}]
+(defn kept-file
+  "The `:store` and `:oid` of a file beside the history that `keep-file!` saved, or nil if this person
+   cannot read it, or something else is there by now."
+  [host actor {:keys [room memory path digest]}]
   (when-let [{:keys [generation]} (memory-of host actor room #(= memory (:id %)))]
-    (let [{:keys [base64 store oid]} (fetch host actor {:room room :memory memory :generation generation :path path})]
-      (cond base64 (.decode (java.util.Base64/getDecoder) ^String base64)
-            oid (with-open [in ^java.io.InputStream (lfs-store/open-stream store oid)] (.readAllBytes in))))))
+    (let [{:keys [oid] :as found} (fetch host actor {:room room :memory memory :generation generation :path path})]
+      (when (and oid (= oid digest)) found))))
 
 (defn linked-file
   "The file that a link in a message of a room names, as this person can read it there now: its
@@ -1730,6 +1734,10 @@
       (cond
         bytes {:name (last (str/split path #"/")) :size (alength bytes) :open #(java.io.ByteArrayInputStream. bytes)}
         oid {:name (last (str/split path #"/")) :size (:size (lfs-store/info store oid)) :open #(lfs-store/open-stream store oid)}))))
+
+(defn kept-bytes [host actor row]
+  (when-let [{:keys [store oid]} (kept-file host actor row)]
+    (with-open [in ^java.io.InputStream (lfs-store/open-stream store oid)] (.readAllBytes in))))
 
 (defn- observe-experiment! [host parked [room desk {:keys [run batch-basis] :as turn}]]
   (try
