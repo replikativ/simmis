@@ -80,22 +80,31 @@ def show(tty, review):
         field("Uncertain attempt", review["claim"])
         print("Check the provider first. This permits new replies and never resends the old one.", file=tty)
         return "Type CHECKED to acknowledge", "CHECKED"
+
+    def valid_window(item):
+        limit = item["limit"]
+        return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
+
     if review["action"] == "mail-sync-v1":
-        if (review["storage"] != "private-plaintext-file" or review["limit"] != 50
+        if (review["storage"] != "private-plaintext-file" or not valid_window(review)
                 or review["minutes"] != 15 or review["days"] != 7):
             raise ValueError()
         field("Private mail selection", review["source"])
         print("Use the host credential or local mirror every 15 minutes for seven days, even after logout.", file=tty)
-        print("Replace up to 50 messages and small attachments. Plaintext stays after disconnect.", file=tty)
+        if review["source"]["provider"] == "gmail" and "window" in review["source"]:
+            print("Read mailbox history to check for changes.", file=tty)
+        print(f"Replace up to {review['limit']} messages and small attachments. Plaintext stays after disconnect.", file=tty)
         return "Type SYNC to start. No room sharing or sending.", "SYNC"
     if review["action"] == "gmail-refresh-v1":
-        if (review["storage"] != "private-plaintext-file" or review["limit"] != 50
+        if (review["storage"] != "private-plaintext-file" or not valid_window(review)
                 or review["source"]["provider"] != "gmail"):
             raise ValueError()
         field("Gmail selection", review["source"])
         if review["source"].get("account"):
             print("Includes sent and archived mail. Excludes drafts, spam and trash.", file=tty)
-        print("Read up to 50 messages and replace the private plaintext file on this host.", file=tty)
+        if "window" in review["source"]:
+            print("Read mailbox history to check for changes.", file=tty)
+        print(f"Read up to {review['limit']} messages and replace the private plaintext file on this host.", file=tty)
         print("Text and small attachments remain after disconnect until removed. No sharing or sending.", file=tty)
         return "Type REFRESH to update this copy once", "REFRESH"
     verify = review["action"] == "gmail-check-once-v1"

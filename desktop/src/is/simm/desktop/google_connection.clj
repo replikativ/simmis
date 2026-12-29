@@ -149,7 +149,7 @@
                       (remove! k))
                     (swap! entries assoc key {:state state :cookie cookie :verifier verifier :close! close!
                                               :live? live? :until (+ (now) 300000) :connection connection
-                                              :source (select-keys source [:address :provider :folder :account :google-account])})
+                                              :source (select-keys source [:address :provider :folder :account :google-account :window])})
                     (swap! (:withdrawals mail) assoc close! [actor (str folder)])
                     ((:wake! mail) actor)
                     {:url (authorize client-id redirect state verifier) :cookie cookie}))))
@@ -191,26 +191,27 @@
                         true))
                     (finally (locking fence (when (pending?) (remove! key))))))
                 (catch Exception _ false)))
-            (requests [revision allowed? source]
+            (requests [revision allowed? source refresh?]
               (let [key (some (fn [[k e]] (when (= revision (get-in e [:grant :revision])) k)) @entries)
                     matching? #(= revision (get-in @entries [key :grant :revision]))]
                 (fn [& args]
                   (let [fetch (locking fence
                                 (check (and (allowed?) (matching?)))
                                 (let [entry (lookup key)]
-                                  (check (= source (:source entry)))
+                                  (check (= source (cond-> (:source entry) (not refresh?) (dissoc :window))))
                                   (:fetch entry)))]
                     (try (apply fetch args)
                          (catch Exception e
                            ;; An oversized message is skipped by the bounded importer.
                            ;; A late provider failure may only retire its own revision.
-                           (when-not (= :limit (:reason (ex-data e)))
+                           (when-not (or (= :limit (:reason (ex-data e)))
+                                         (and refresh? (= :expired-history (:reason (ex-data e)))))
                              (locking fence (when (matching?) (remove! key))))
                            (throw e)))))))
             (verify [revision allowed? source ids cursor]
-              (verify! (requests revision allowed? source) allowed? source ids cursor))
+              (verify! (requests revision allowed? source false) allowed? source ids cursor))
             (refresh [revision allowed? source file commit!]
-              (refresh! (requests revision allowed? source) source file commit!))]
+              (refresh! (requests revision allowed? source true) source file commit!))]
       (.scheduleWithFixedDelay deadlines ^Runnable sweep! 1 1 TimeUnit/SECONDS)
       {:now now :current current :verify! verify :refresh! (when refresh! refresh)
        :change! change! :finish! finish! :sweep! sweep!
@@ -225,7 +226,7 @@
   [{:keys [mail gmail-connector] :as host} actor active? {:keys [selection revision] :as data}]
   (let [{:keys [current now] update-copy! :refresh!} gmail-connector
         offer (some #(when (= selection (str (:id %))) %) (get-in mail [:sources actor]))
-        source (select-keys offer [:provider :address :folder :account :google-account])
+        source (select-keys offer [:provider :address :folder :account :google-account :window])
         prepare (fn []
                   (when (and update-copy! (:refresh offer) (active?)
                              (= #{:selection :revision} (set (keys data))))
@@ -234,7 +235,7 @@
                       (when (and grant (= revision (str (:revision connection))))
                         {:grant (:revision grant)
                          :display {:action "gmail-refresh-v1" :source (dissoc source :google-account)
-                                   :limit fmt/max-messages :storage "private-plaintext-file"}}))))
+                                   :limit (fmt/window source) :storage "private-plaintext-file"}}))))
         plan (review/decide! host actor prepare identity)]
     (if (:error plan)
       plan
