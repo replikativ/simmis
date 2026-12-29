@@ -229,7 +229,8 @@ file would be exported from, so every part of the tree has a place in the text:
   For a person who decides, and in recurring work, it is a proposal.
   `asking_test/the-owner-reviews-what-an-agent-wrote-for-somebody-else`
   A draft or an open proposal has the same pages, tables, forms and files as the Memory. They show the
-  Memory as it is now with the proposal in it. What one saves there is its next version, and whoever may
+  Memory as it is now with the proposal in it. While preparing a new view, the host returns a loading
+  state and withholds the old pages. What one saves there is its next version, and whoever may
   not change it gets a draft of their own that builds on it.
   `draft_pages_test/a-draft-has-the-pages-and-forms-of-the-memory`,
   `draft_pages_test/who-may-not-change-a-proposal-builds-on-it`, `session_test/pages-in-a-draft-read-and-write-in-it`.
