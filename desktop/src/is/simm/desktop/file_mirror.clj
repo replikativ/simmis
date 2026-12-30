@@ -1,5 +1,5 @@
 (ns is.simm.desktop.file-mirror
-  "Fixed and personally selected file mirrors. Only the connected person can
+  "Personally selected file mirrors. Only the connected person can
    approve one refresh or open a current file. No scheduled access."
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
@@ -10,12 +10,11 @@
   (when-not ok (throw (ex-info "File mirror unavailable" {}))))
 
 (defn- change! [{:keys [fence external-accounts] :as host} actor live?
-                {:keys [target selection label personal?]} {:keys [id revision head file] :as data}]
+                {:keys [target selection label]} {:keys [id revision head file] :as data}]
   (let [current #((:current external-accounts) target)
         grant (current)
-        _ (when personal?
-            (check (some #(and (= id (:id %)) (= revision (:revision %)))
-                         ((:selections external-accounts) actor))))
+        _ (check (some #(and (= id (:id %)) (= revision (:revision %)))
+                       ((:selections external-accounts) actor)))
         until (+ (System/currentTimeMillis) 300000)
         allowed? #(locking fence (and (< (System/currentTimeMillis) until)
                                      (live?) (= grant (current))))
@@ -46,7 +45,7 @@
             (check (and choice (< (count path) 100)))
             [(conj path choice) nil])))
 
-(defn- choose! [{:keys [external-accounts fence file-mirrors]} pages actor live?
+(defn- choose! [{:keys [external-accounts fence]} pages actor live?
                 {:keys [id revision action page step label] :as data}]
   (let [now #(System/currentTimeMillis)
         account #((:picker external-accounts) actor id revision)
@@ -78,9 +77,7 @@
       :save
       (let [selection (:selection (peek (:path view)))]
         (check (and (= (conj fields :page :label) (set (keys data))) selection
-                    (string? label) (not (str/blank? label)) (<= (count label) 80)
-                    (not (some #(and (= selection (:selection %))
-                                     (= (:connection %) (dissoc target :permission))) file-mirrors))))
+                    (string? label) (not (str/blank? label)) (<= (count label) 80)))
         (locking fence
           (check (allowed?))
           ((:edit-selections! external-accounts) actor id revision
@@ -90,13 +87,13 @@
 
 (defn- forget! [{:keys [fence external-accounts]} actor live? item {:keys [id revision] :as data}]
   (locking fence
-    (check (and (live?) (:personal? item) (= revision (:revision item))
+    (check (and (live?) (= revision (:revision item))
                 (= #{:action :id :revision} (set (keys data)))))
     ((:edit-selections! external-accounts) actor (:account item) revision
      (fn [items] (filterv #(not= id (:id %)) items)))))
 
 (defn service [{:keys [external-accounts] :as host}]
-  (when (or (seq (:file-mirrors host)) (:picker external-accounts))
+  (when (:picker external-accounts)
     (let [heads (atom {})
           pages (atom [])
           action (fn [host actor live? item data]
@@ -110,8 +107,7 @@
                        (when-let [head (:head reply)]
                          (locking (:fence host) (swap! heads assoc id head)))
                        reply)))
-          describe (fn [_ _ item] (select-keys item [:personal?]))
-          service (sources/service host (:file-mirrors host) :accepts-mirror? describe action)]
+          service (sources/service host (:selections external-accounts) (constantly {}) action)]
       (assoc service
              :change! (fn [actor live? data]
                         (if (#{:browse :save} (:action data))

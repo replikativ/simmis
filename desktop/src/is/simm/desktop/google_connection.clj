@@ -301,8 +301,6 @@
                                  nil)}))]
     (check (and (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)))
     (assoc details :address address :binding [client-id required]
-           :accepts-mirror? (when (= permission :drive-read) drive/accepts?)
-           :accepts-import? (when (= permission :drive-read) drive/accepts?)
            :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
            :begin (fn [redirect state]
                     (let [verifier (pkce)]
@@ -327,17 +325,12 @@
                           {:retired? true}
                           (throw e))))))))
 
-(defn- configured-offer [{:keys [self-service permission] :as config}]
-  (if-not (contains? config :self-service)
-    (account-offer config)
-    (let [fixed (dissoc config :self-service)
-          for-address #(-> (account-offer (assoc fixed :address %))
-                           (assoc :picker? true)
-                           (update :binding conj :self-service))]
-      (check (and (true? self-service) (= :drive-read permission)))
-      (if (contains? fixed :address)
-        (for-address (:address fixed))
-        (assoc (account-description fixed) :for-address for-address)))))
+(defn- configured-offer [config]
+  (if (= :drive-read (:permission config))
+    (assoc (account-description config)
+           :accepts-import? drive/accepts?
+           :for-address #(assoc (account-offer (assoc config :address %)) :picker? true))
+    (account-offer config)))
 
 (defn account-offers [file]
   (when file

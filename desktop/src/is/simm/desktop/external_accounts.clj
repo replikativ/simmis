@@ -111,7 +111,7 @@
                 (locking fence
                   (vec (for [e (vals @entries) :when (and (:picker? e) (= actor (:person e)))
                              :let [g (grant e)] item (:mirrors g)]
-                         (assoc item :personal? true :account (:id e) :revision (:revision g)
+                         (assoc item :account (:id e) :revision (:revision g)
                                 :target (select-keys e [:person :permission :provider :address]))))))
               (edit! [actor id rev f]
                 (locking fence

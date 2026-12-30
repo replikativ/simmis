@@ -493,7 +493,7 @@
         (el/button {:type "submit" :disabled (boolean (:pending reply))} (str "Add " label " account")))
       (when (:pending result) (el/p {:role "status"} "Check your paired terminal."))
       (when (:error result) (el/p {:role "alert"} "Could not start sign-in. Check the address and existing accounts."))
-      (when (and (:url result) (not-any? #(and (:picker? %) (= (:address result) (:address %))) accounts))
+      (when (and (:url result) (not-any? #(and (= label (:label %)) (:picker? %) (= (:address result) (:address %))) accounts))
         (el/a {:href (:url result) :target "_blank" :rel "noopener noreferrer"}
           (str "Continue to " label " as " (:address result)))))))
 
@@ -579,11 +579,10 @@
             (el/p {} (str label " · " (name provider) " · " address))
             (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                         :on-click #(send! {})} "Refresh private mirror")
-            (when (:personal? item)
-              (el/button {:disabled (boolean (:pending reply))
-                          :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
-                                       (send! {:action :forget}))}
-                "Remove mirror"))
+            (el/button {:disabled (boolean (:pending reply))
+                        :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
+                                     (send! {:action :forget}))}
+              "Remove mirror")
             (when (:pending result) (el/p {:role "status"} "Checking access. Confirm any refresh on your paired terminal."))
             (when-let [error (:error result)]
               (el/p {:role "alert"}

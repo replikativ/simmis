@@ -1,7 +1,8 @@
 (ns is.simm.desktop.file-import
   "Offer fixed copies from personal connections into standalone Memories.
    The adapter owns selection, metadata, bytes and source revision checks."
-  (:require [is.simm.desktop.file-sources :as sources]
+  (:require [clojure.string :as str]
+            [is.simm.desktop.file-sources :as sources]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git]
@@ -79,8 +80,23 @@
         {:preview version :files (:files plan) :batches (count (:batches plan))
          :skipped (count (:skipped plan)) :max-bytes (:max-bytes plan)}))))
 
-(defn service [host]
-  (sources/service host (:file-imports host) :accepts-import?
-                   (fn [host actor item]
-                     (when-let [dest (destination host actor item)] {:destination (:title dest)}))
-                   import!))
+(defn- mapping [offers {:keys [connection memory selection label] :as config}]
+  (let [offer (some #(when (and (:accepts-import? %)
+                                (= (dissoc connection :address) (select-keys % [:person :provider]))) %) offers)]
+    (check (and (= #{:connection :selection :label :memory} (set (keys config)))
+                (string? label) (not (str/blank? label)) (<= (count label) 80)
+                (string? memory) (= memory (str (parse-uuid memory)))
+                offer ((:accepts-import? offer) selection)))
+    ;; Apply the adapter's own primary address validation at startup.
+    (let [account ((:for-address offer) (:address connection))]
+      (assoc config :id (str (hasch/uuid config))
+             :target (select-keys account [:person :provider :address :permission])))))
+
+(defn service [{:keys [account-offers file-imports] :as host}]
+  (when (seq file-imports)
+    (let [items (mapv (partial mapping account-offers) file-imports)]
+      (check (= (count items) (count (set (map :id items)))))
+      (sources/service host (constantly items)
+                       (fn [host actor item]
+                         (when-let [dest (destination host actor item)] {:destination (:title dest)}))
+                       import!))))

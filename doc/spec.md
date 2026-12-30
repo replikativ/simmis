@@ -225,7 +225,8 @@ added there.
 
 * **R16** A paired person can connect external accounts in Personal settings,
   one permission at a time. The host chooses the provider, person and permission.
-  It fixes the address or explicitly lets that person add addresses. Confirm
+  For private file mirrors the person adds accounts in Settings. Mail
+  and calendar permissions specify an address on the host. Confirm
   each address and permission on the paired terminal and sign in with the
   provider. The verified primary address must match.
   Only the host keeps the credential, encrypted. It survives sign-out and restart.
@@ -238,13 +239,13 @@ added there.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
   sending only while the required connections are available.
-  `workspace_google_test/personal-file-selection-is-opt-in`,
+  `workspace_google_test/drive-accounts-are-selected-in-settings`,
   `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
   `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
 
 * **R17** A private file mirror follows one fixed selection and one connected
-  person's permission (R16). The host can offer fixed selections or allow
-  the owner to browse drive and folder names and choose a location. Bind
+  person's permission (R16). The owner browses drive and folder names
+  and chooses each location in Settings. Bind
   each choice to the owner and current permission. Saving a selection
   downloads no files. Removing it ends access through that mirror.
   The paired owner approves each refresh. Keep

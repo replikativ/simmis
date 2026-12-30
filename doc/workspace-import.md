@@ -180,9 +180,9 @@ levels. Choose smaller trees if changes frequently interrupt a complete scan.
 When the host enables [Drive selection](external-accounts.md#let-a-person-choose-drive-accounts-and-folders),
 you can add mirrors without changing the host configuration.
 
-1. In **Personal settings → Connections**, connect a Google account for
-   reading Drive files. If **Add Google account** is available, enter the
-   exact primary address for each account you want to use.
+1. In **Personal settings → Connections**, enter the exact primary address
+   and choose **Add Google account**. Confirm on the paired terminal and
+   sign in. Repeat for each account you want to use.
 2. Under that account, select **Choose a drive or folder**. Open **My Drive**
    or a shared drive. Use **Show next page** for more results. Open a
    folder to narrow the selection. The picker lists drive and folder names.
@@ -195,20 +195,6 @@ you can add mirrors without changing the host configuration.
    **Disconnect here** closes all mirrors on that permission and forgets
    personal selections. Both leave encrypted history on the host. Selecting
    the same location again starts a new history.
-
-### Offer a fixed selection on the host
-
-For a test account, offer [Drive read access](external-accounts.md). Configure
-`SIMMIS_FILE_MIRRORS` with an EDN vector and restart the desktop. Each entry
-uses one of the selections above. Keep all roots in a selection in the same
-drive. Choose a different entry for each shared drive.
-
-```clojure
-[{:label "Operations"
-  :connection {:person "00000000-0000-0000-0000-000000000001"
-               :provider :google :address "ada@example.invalid"}
-  :selection {:folders ["FOLDER_ID"]}}]
-```
 
 ### Refresh a private mirror
 
@@ -224,32 +210,11 @@ drive. Choose a different entry for each shared drive.
 
 ### Multiple drives and accounts
 
-For fixed selections, add one `:drive-read` offer per primary address in
-`SIMMIS_GOOGLE_ACCOUNTS_FILE`. Use the same person ID for each address.
-Connect each separately. In `SIMMIS_FILE_MIRRORS` give each selection
-a clear label. For example, the following person can refresh two drives
-from work and one folder from a second account.
-
-```clojure
-[{:label "Work · My Drive"
-  :connection {:person "00000000-0000-0000-0000-000000000001"
-               :provider :google :address "ada@work.example"}
-  :selection {:my-drive true}}
- {:label "Work · Logistics"
-  :connection {:person "00000000-0000-0000-0000-000000000001"
-               :provider :google :address "ada@work.example"}
-  :selection {:shared-drive "LOGISTICS_DRIVE_ID"}}
- {:label "Consulting · Invoices"
-  :connection {:person "00000000-0000-0000-0000-000000000001"
-               :provider :google :address "ada@consulting.example"}
-  :selection {:folders ["INVOICES_FOLDER_ID"]}}]
-```
-
-Each selection refreshes independently. Two accounts with access to the
-same drive also keep separate histories. Disconnecting work closes both
-work selections. Consulting remains available. The host controls the
-offered selections. Renaming a label preserves the history. Changing the
-selection starts another history.
+For example, add your work and consulting accounts in Settings. Choose
+**My Drive** and a shared drive under work, then choose **Invoices** under
+consulting. Each location refreshes independently. Even if both accounts
+can access the same drive, each keeps its own history. Disconnecting work
+closes both work mirrors. Consulting remains available.
 
 ### Refresh and retention
 

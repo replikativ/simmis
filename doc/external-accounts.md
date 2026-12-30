@@ -52,7 +52,7 @@ It requires the verified email and checks the provider account ID again on renew
 | `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
 | `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
 | `:calendar-read` | `calendar.events.readonly` | Access check and separately approved team calendar in Timelines |
-| `:drive-read` | `drive.readonly` | Browse drives and folders when enabled, refresh a private mirror or review a draft import |
+| `:drive-read` | `drive.readonly` | Browse drives and folders, refresh a private mirror or review a draft import |
 
 Calendar and Drive permissions can cover more than one calendar or folder.
 The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
@@ -76,7 +76,7 @@ the same private file and restart the desktop once.
 
 ```clojure
 [{:person "00000000-0000-0000-0000-000000000001"
-  :permission :drive-read :self-service true
+  :permission :drive-read
   :client-id "drive-client" :client-secret "drive-secret"}]
 ```
 
@@ -85,9 +85,8 @@ for each one. Google grants read access to accessible Drive files. The
 [folder picker](workspace-import.md#choose-a-private-mirror-in-settings)
 limits what Simmis mirrors. It does not narrow Google's permission.
 
-To allow folder selection for just one account, include its `:address`.
-Leave out `:self-service` to offer only host-configured selections. Changing
-this option on a fixed address requires a fresh connection. Disconnect an
-added account before configuring that same address for Drive on the host.
-Only `:drive-read` supports this option. Mail, calendar and draft import
-destinations still need separate host configuration.
+Drive uses one offer per person. Leave the account address and locations
+to the person in Settings. Mail and calendar permissions name their account
+in the host file. A [draft import](workspace-import.md#copy-through-a-connected-account)
+still binds a specific connected account, selection and destination Memory
+on the host because the copy can outlive access to its source.

@@ -59,7 +59,8 @@ async function drive() {
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
     if (pathname === '/drive/v3/drives') {
       if (q.get('pageToken') === 'opaque-page') return json({drives:[{id:'shared',name:'Logistics'}]});
-      return json({drives:[],nextPageToken:'opaque-page'});
+      const drives = account === 'Bearer east' ? [{id:'east',name:'East'}] : [];
+      return json({drives,nextPageToken:'opaque-page'});
     }
     if (account !== 'Bearer fixture') {
       const owner = account.slice(7);

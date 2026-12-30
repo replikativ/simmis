@@ -1089,7 +1089,6 @@
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
                                   :private-root path :credential-key credential-key
-                                  :file-mirrors (setting "SIMMIS_FILE_MIRRORS" vector? "a vector of private selections")
                                   :file-imports (setting "SIMMIS_FILE_IMPORTS" vector? "a vector of source mappings")
                                   :account-offers (google/account-offers (System/getenv "SIMMIS_GOOGLE_ACCOUNTS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
