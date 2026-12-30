@@ -21,6 +21,7 @@
             [is.simm.desktop.health :as health]
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.large :as large]
+            is.simm.desktop.link-card-test
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
             is.simm.desktop.room-calendar-test

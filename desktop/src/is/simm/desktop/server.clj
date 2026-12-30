@@ -28,6 +28,7 @@
             [is.simm.desktop.telegram-media :as media]
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.link-card :as link-card]
+            [is.simm.desktop.links :as links]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -553,7 +554,7 @@
       ;; Only what somebody wrote in a message that this person can read. The site can take its time, so this is outside the fence.
       (let [{:keys [room message link]} data
             named? (and (:link-card host) (string? link) (parse-uuid (str message))
-                        (locking fence (some-> (get (ops/words host signed-in room [message]) message) (str/includes? link))))]
+                        (locking fence (some-> (get (ops/words host signed-in room [message]) message) links/in-text (->> (some #{link})))))]
         (respond (if named? ((:link-card host) link) {:error :invalid})))
       (= uri "/google/refresh")
       (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))

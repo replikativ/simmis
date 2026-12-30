@@ -1,6 +1,7 @@
 (ns is.simm.desktop.link-card-test
   (:require [clojure.test :refer [deftest is testing]]
-            [is.simm.desktop.link-card :as link-card])
+            [is.simm.desktop.link-card :as link-card]
+            [is.simm.desktop.links :as links])
   (:import [java.net URI]))
 
 (deftest what-a-page-says-of-itself
@@ -17,6 +18,11 @@
          (map link-card/video ["https://www.youtube.com/watch?t=3&v=jNQXAC9IVRw" "https://youtu.be/jNQXAC9IVRw?si=x" "https://m.youtube.com/shorts/jNQXAC9IVRw"
                                "https://youtube.com/live/jNQXAC9IVRw" "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=a"])))
   (is (every? nil? (map link-card/video ["https://www.youtube.com/@jawed" "https://youtube.com.example.com/watch?v=jNQXAC9IVRw" "http://youtu.be/jNQXAC9IVRw" "nonsense"]))))
+
+(deftest which-addresses-of-a-message
+  (is (= ["https://a.example/x_(y)" "https://b.example/z" "https://youtu.be/jNQXAC9IVR_"]
+         (links/in-text "(see https://a.example/x_(y)), [b](https://b.example/z). `https://code.example` https://b.example/z\nhttps://youtu.be/jNQXAC9IVR_ https://fourth.example")))
+  (is (= [] (links/in-text nil))))
 
 (deftest only-public-sites-are-asked
   (testing "neither this computer, nor a private network, nor what a cloud tells its machines"

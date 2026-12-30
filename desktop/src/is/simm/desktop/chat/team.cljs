@@ -374,7 +374,7 @@
                         (when-not transcript? (library/citation state info id text dispatch!))
                         ;; An assistant names many sources. A card for each would hide its answer.
                         (when-not (or author-kind transcript? deleted call shared (:assignment message))
-                          (link-card/view state (layout/room pane) id text dispatch!))
+                          (link-card/view state id text dispatch!))
                         (when-not transcript? (reviews/references proposals text dispatch!))
                         (when (and model-run (= id (:trigger model-run)))
                           (el/div {} (steps/view state dispatch! model-run)

@@ -468,8 +468,11 @@
                 :layout (when (or (not= :close x) (not (session/unsaved? (:enquiries @state) y))
                                   (js/confirm "Close this tab and discard what you have not saved?"))
                           (let [[old next] (swap-vals! state
-                                              #(session/change-layout (dissoc % :menu? :related)
-                                                                      layout/step (subvec event 1)))]
+                                              #(let [next (session/change-layout (dissoc % :menu? :related) layout/step (subvec event 1))]
+                                                 ;; Coming back must not play a video, and contact its site, again.
+                                                 (cond-> next
+                                                   (not (some #{(first (get-in next [:enquiries :playing]))} (layout/showing (:layout next))))
+                                                   (update :enquiries dissoc :playing))))]
                             (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                               (.pushState js/history nil "" (layout/href (:layout next))))))
                 :related (swap! state assoc-in [:related x] y)
@@ -527,18 +530,21 @@
                       (media/plays? path) (address! x true #(set! (.-src y) %))
                       :else (blob! x #(media/show! y document %)))))
                 :link-card
-                (when-not (contains? (get-in @state [:enquiries :link-cards]) (:link x))
-                  (let [token (:token @link)]
-                    (swap! state assoc-in [:enquiries :link-cards (:link x)] {})
+                (let [{room :room address :link} x token (:token @link)]
+                  (when-not (get-in @state [:enquiries :link-cards room address])
+                    (swap! state assoc-in [:enquiries :link-cards room address] {})
                     (link-card/ask!
                      (fn [done!]
                        ((:link-card! transport) token x
                         (fn [reply]
                           (done!)
                           (when (= token (:token @link))
-                            (swap! state update-in [:enquiries :link-cards]
-                                   #(if (:error reply) (dissoc % (:link x)) (assoc % (:link x) reply))))))))))
-                :play-link (swap! state assoc-in [:enquiries :playing] [x y])
+                            (swap! state (fn [s]
+                                           ;; Pictures are large, so only the rooms on the screen keep theirs.
+                                           (update-in s [:enquiries :link-cards]
+                                                      #(-> (select-keys % (map layout/room (layout/showing (:layout s))))
+                                                           (cond-> (contains? % room) (update room (if (:error reply) dissoc assoc) address reply)))))))))))))
+                :play-link (swap! state assoc-in [:enquiries :playing] x)
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
                  (fn [{:keys [document error]}]

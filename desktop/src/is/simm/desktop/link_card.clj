@@ -8,7 +8,7 @@
             [dvergr.intake.network :as network]
             [jsonista.core :as json])
   (:import [java.io BufferedInputStream ByteArrayOutputStream InputStream]
-           [java.net IDN InetAddress InetSocketAddress Socket URI URLEncoder]
+           [java.net InetAddress InetSocketAddress Socket URI URLEncoder]
            [java.nio.charset Charset StandardCharsets]
            [java.util.concurrent Semaphore]
            [javax.net.ssl SNIHostName SSLSocket SSLSocketFactory]))
@@ -40,7 +40,8 @@
 (defn- get!
   "One answer: its `:status`, `:headers` and no more than `limit` bytes of its `:body`."
   [^URI uri accept limit deadline]
-  (let [host (IDN/toASCII (.getHost uri))
+  (let [uri (URI. (.toASCIIString uri))
+        host (.getHost uri)
         address (first (filter network/public? (InetAddress/getAllByName host)))
         left #(let [ms (- deadline (System/currentTimeMillis))] (if (pos? ms) (int ms) (throw (ex-info "Too slow" {}))))]
     (when-not address (throw (ex-info "Not a public address" {})))
@@ -168,7 +169,8 @@
 (def ^:private lasts 86400000)
 
 (defn cards
-  "A function from an address to its card, or to {} if it has none, that asks each site once a day at most."
+  "A function from an address to its card, or to {} if it has none, that asks
+   for each address once a day, or again after `kept` others."
   ([] (cards read!))
   ([read!]
    (let [found (atom {}) slots (Semaphore. 8)

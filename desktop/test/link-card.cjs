@@ -29,6 +29,11 @@ async function run() {
     await video.getByRole('button', {name:'Play A film'}).click();
     await video.frameLocator('iframe').getByText('Player').waitFor();
     assert.deepEqual(asked, ['https://www.youtube-nocookie.com/embed/jNQXAC9IVRw?autoplay=1']);
+    // Coming back does not play it again.
+    await page.getByRole('link', {name:'Feed', exact:true}).click();
+    await page.getByRole('link', {name:'Team', exact:true}).click();
+    await video.getByRole('button', {name:'Play A film'}).waitFor();
+    assert.equal(asked.length, 1);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

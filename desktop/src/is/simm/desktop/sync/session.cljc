@@ -552,8 +552,8 @@
                                   :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])
                                   :steps (get-in q [:steps pane])
-                                  :link-cards (when (= :room kind) (:link-cards q))
-                                  :playing (when (= :room kind) (:playing q))
+                                  :link-cards (when (= :room kind) (get-in q [:link-cards room]))
+                                  :playing (when (= pane (first (:playing q))) (:playing q))
                                   :editor editor
                                   :cell-runs (get-in q [:cell-runs pane])
                                   :files (let [wanted (file-interest q pane)
