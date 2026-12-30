@@ -4,7 +4,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.room-journal :as journal])
-  (:import [java.time LocalDate ZoneOffset DateTimeException]))
+  (:import [java.time DayOfWeek LocalDate ZoneOffset DateTimeException]))
 
 (defn- millis [^LocalDate d]
   (.toEpochMilli (.toInstant (.atStartOfDay d ZoneOffset/UTC))))
@@ -15,17 +15,20 @@
           start (case level
                   "year" (.withDayOfYear selected 1)
                   "month" (.withDayOfMonth selected 1)
+                  "week" (.with selected DayOfWeek/MONDAY)
                   "day" selected)
           move (fn [n] (case level
                          "year" (.plusYears start n)
                          "month" (.plusMonths start n)
-                         "day" (.plusDays start n)))]
+                         "week" (.plusWeeks start n)
+                         "day" (.plusDays start n)))
+          end (move 1)]
       (when-not (<= 1 (.getYear selected) 9999)
         (throw (DateTimeException. "Unsupported year")))
       {:date (str selected) :level level :zone "UTC"
-       :from (millis start) :until (millis (move 1))
+       :from (millis start) :until (millis (if (> (.getYear end) 9999) (LocalDate/of 10000 1 1) end))
        :previous (when (pos? (.getYear (move -1))) (str (move -1)))
-       :next (when (< (.getYear (move 1)) 10000) (str (move 1)))})
+       :next (when (< (.getYear end) 10000) (str end))})
     (catch DateTimeException _
       (throw (ex-info "Invalid calendar date" {:reason :invalid})))))
 
@@ -49,17 +52,21 @@
             at (partial entry snapshot db revision)
             [day month year] (journal/paths room from)
             selected (LocalDate/parse date)
-            n (case level "year" 12 "month" (.lengthOfMonth selected) "day" 0)
+            monday (when (= level "week") (.with selected DayOfWeek/MONDAY))
+            n (case level "year" 12 "month" (.lengthOfMonth selected) "week" 7 "day" 0)
             child (fn [i]
-                    (if (= level "year")
-                      (.withMonth (.withDayOfMonth selected 1) i)
-                      (.withDayOfMonth selected i)))]
+                    (case level
+                      "year" (.withMonth (.withDayOfMonth selected 1) i)
+                      "week" (.plusDays monday (dec i))
+                      "month" (.withDayOfMonth selected i)))]
         {:revision revision
-         :page (at (case level "year" year "month" month "day" day))
+         :page (when-not monday (at (case level "year" year "month" month "day" day)))
          :children (into [] (keep (fn [i]
                                     (let [d (child i)
-                                          path (nth (journal/paths room (millis d)) (if (= level "year") 1 0))]
-                                      (when-let [page (at path)] (assoc page :date (str d))))))
+                                          index (if (= level "year") 1 0)]
+                                      (when (<= (.getYear d) 9999)
+                                        (when-let [page (at (nth (journal/paths room (millis d)) index))]
+                                          (assoc page :date (str d)))))))
                          (range 1 (inc n)))}))))
 
 (defn planned
