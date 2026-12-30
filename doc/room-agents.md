@@ -435,6 +435,10 @@ even when files appeared. A nonzero exit gives `:failed`. A zero exit with absen
 outputs gives `:missing-output`. A file in `:unchanged` might be from earlier work.
 Even `:completed` needs a content check. An agent can change the files again.
 
+`:elapsed-ms` measures the shell call, including any wait for the machine.
+To time a larger operation, subtract two readings of `(machine/monotonic-ms)`
+in the same server process. The clock returns nil when programs are unavailable.
+
 The file lists select what to measure. The process still sees the project under
 the usual permissions. For your own workflow use `programs/manifest` with a
 directory and vector of relative paths, or `machine/fingerprint` on bytes you

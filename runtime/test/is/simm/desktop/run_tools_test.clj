@@ -466,6 +466,7 @@
 
 (deftest a-machine-reports-only-current-room-settings
   (is (nil? (machine/status)))
+  (is (nil? (machine/monotonic-ms)))
   (with-redefs [capacity/status (constantly {:programs {:held 3 :limit 4 :level :ok :account "hidden"}
                                             :program-files {:held 11 :limit 20}})]
     (is (= {:image {:id "studio" :digest "abc" :commands ["blender"]}
@@ -491,7 +492,7 @@
                "(do (spit (str dir \"/source\") \"abc\")
                     (let [r (build \"fail\")]
                       [(:status r) (:exit r) (get-in r [:inputs \"source\" :bytes])
-                       (get-in r [:outputs \"product\" :bytes]) (:unchanged r)]))"
+                       (get-in r [:outputs \"product\" :bytes]) (:unchanged r) (nat-int? (:elapsed-ms r))]))"
                "(let [r (build \"repeat\")] [(:status r) (:exit r) (:unchanged r)])"
                "(let [r (p/run {:dir dir :argv [\"empty\"] :outputs [\"absent\"]})]
                   [(:status r) (:exit r) (:missing r)])"]]
@@ -520,7 +521,7 @@
                  (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Build"})
                  (join! host 90000))
                (is (= ["=> [[\"python\"] {:id \"\"} 1048576 :missing-input :invalid]"
-                       "=> [:failed 7 3 7 []]"
+                       "=> [:failed 7 3 7 [] true]"
                        "=> [:completed 0 [\"product\"]]"
                        "=> [:missing-output 0 [\"absent\"]]"] @seen))
                (is (= [["machine" "fail" "$a && b"] ["machine" "repeat" "$a && b"] ["machine" "empty"]] @commands))))))

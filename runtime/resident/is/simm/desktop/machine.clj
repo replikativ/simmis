@@ -27,12 +27,21 @@
      :room {:memory (capacity-of :programs (:memory keeper))
             :disk (capacity-of :program-files (:disk keeper))}}))
 
-(defn status
-  "Current program settings or nil if unavailable. :commands are shell entries, :image :commands are hints for machine. :room shows shared memory and disk in bytes when measured."
-  []
-  (host/refuse-in-body! "simmis.machine/status" {})
+(defn- report [operation]
+  (host/refuse-in-body! operation {})
   ;; Ask the same provider as the shell on every call, including in a fork.
   ;; Neither a host nor an authorization decision lives in the interpreter.
   (when-let [world (sp/current-world)]
-    (when-let [report (::report (jail/settings {:world world} nil))]
-      (report))))
+    (::report (jail/settings {:world world} nil))))
+
+(defn status
+  "Current program settings or nil if unavailable. :commands are shell entries, :image :commands are hints for machine. :room shows shared memory and disk in bytes when measured."
+  []
+  (when-let [snapshot! (report "simmis.machine/status")]
+    (snapshot!)))
+
+(defn monotonic-ms
+  "Subtract two readings in the same process to measure elapsed milliseconds. Nil when programs are unavailable."
+  []
+  (when (report "simmis.machine/monotonic-ms")
+    (quot (System/nanoTime) 1000000)))

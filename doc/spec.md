@@ -722,6 +722,8 @@ the others follow. An organization is such a room together with the rooms that f
   read sees that Run's own edits and checks its current access, also in a helper.
   Attaching a Memory alone never loads its code. A Run can inspect the source
   and digest of the SCI library shipped with Simmis. The linter uses that same source.
+  Workspaces without programs can still load the library and use functions
+  such as workbook analysis. `office_test/workbook-forks`,
   `kondo_test/lint-the-same-library-that-runs-in-sci`,
   `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
