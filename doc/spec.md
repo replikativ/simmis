@@ -790,7 +790,10 @@ the others follow. An organization is such a room together with the rooms that f
   workspace receives those versions, including any uncommitted files.
   The room cannot publish them by merging a workspace. Only an accepted
   proposal changes the shared Memory. A restart reopens scratch and stages
-  authorized Memories on demand.
+  authorized Memories on demand. An interrupted Run's checkpoint protects
+  the last completed step and its original versions for review. Only an
+  authorized workspace holding these Memories can resume that work.
+  `run_proposals_test/interrupted-composite-checkpoint`,
   `memory_mount_test/forks-carry-files-and-never-into-the-memory`,
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of

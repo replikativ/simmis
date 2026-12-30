@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dvergr.agent.checkpoint :as checkpoint]
+            [dvergr.agent.workspace :as ws]
             [dvergr.discourse :as d]
             [dvergr.room.store :as store]
             [geschichte.repo :as repo]
@@ -305,13 +306,17 @@
                   {:keys [record messages]} (store/-load-run-checkpoint st cid (parse-uuid run))
                   bases (:checkpoint/bases record)]
               (is (seq messages))
+              (is (= (set (keys bases)) (set (keys (:checkpoint/review-basis record)))))
               (is (= #{(str "simmis-memory-" c/memory) (str "simmis-memory-" c/other-memory) (str "simmis-scratch-private-" c/room)}
                      (set (keys bases))))
               (is (= :dvergr.agent.checkpoint/checkpoint-systems-changed
                      (try (checkpoint/preflight! control control record) nil
                           (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
-              (#'ops/agent-workspace host c/room (get-in @(:state host) [:turns run :endpoint]) nil)
-              (is (nil? (checkpoint/preflight! control control record)))
+              (let [w (#'ops/agent-workspace host c/room (get-in @(:state host) [:turns run :endpoint]) nil)]
+                (is (nil? (checkpoint/preflight! control (ws/room-of w) record)))
+                (is (= :dvergr.agent.checkpoint/checkpoint-systems-changed
+                       (try (checkpoint/preflight! control control record) nil
+                            (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
               (is (empty? (:deleted (checkpoint/sweep-embedded! control))))
               (doseq [[id path content] [[c/memory "Plan.md" "First"] [c/other-memory "Study.md" "Second"]]]
                 (let [conn (file-conn id)

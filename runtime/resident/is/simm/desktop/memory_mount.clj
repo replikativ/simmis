@@ -76,7 +76,8 @@
     (when-not (repo/head-commit scratch)
       (repo/commit-files! scratch {"AGENTS.md" (.getBytes ^String guide "UTF-8")}
                           {:message "Workspace instructions" :author "simmis"}))
-    (gs/register! w sid scratch)
+    (systems/register! w (gs/handle sid scratch) :repo
+                       {:id sid :meta {:dvergr.agent.checkpoint/durable? true}})
     (gs/select-workspace! w sid)
     {:registry (or organization ledger) :directory directory :incarnation incarnation
      :with-fence! (fn [f] (locking fence (f)))
@@ -108,5 +109,9 @@
           (let [conn (file-conn id)]
             (when-not (and (files/connection-for? conn id) (:clean? (repo/status conn)))
               (throw (ex-info "A Memory needs a matching, clean origin" {:reason :denied})))
-            (systems/stage! ctx sid (gs/handle sid conn) :repo
-                            (assoc (borrowed uuid) :proposal-only? true))))))))
+            (let [system (gs/handle sid conn)]
+              ;; Control may pin an interrupted Run's private versions.
+              ;; The lease stays with the host and grants no root membership.
+              (systems/stage! ctx sid system :repo
+                              (assoc (borrowed uuid) :proposal-only? true
+                                     :native system :meta {:dvergr.agent.checkpoint/durable? true})))))))))
