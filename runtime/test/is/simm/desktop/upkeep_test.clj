@@ -462,7 +462,9 @@
                 ;; maintenance response never triggers another Run.
                 (let [path (first pages)
                       original (:text (files/document conn {:path path}))
-                      msg (d/message :other-agent :team "Another observation" nil {:role :assistant})
+                      ;; This batch extends the same day even when the test spans midnight UTC.
+                      msg (assoc (d/message :other-agent :team "Another observation" nil {:role :assistant})
+                                 :ts timestamp)
                       text (str original "\nLater observation " (link (str (:id msg))))]
                   (d/post! (:control desk) msg)
                   (with-model
