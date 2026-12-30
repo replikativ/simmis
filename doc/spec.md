@@ -908,6 +908,12 @@ What makes a simulation something that others can build on:
 
 ## Operating an instance
 
+* **O7** With the optional container limits, all machines of the instance together have CPU and
+  memory ceilings below those of the instance. Room capacities still apply inside the pool.
+  Reject a configuration that leaves no room for the server. Limits do not guarantee a minimum
+  share for a room. Keep accounting and admission independent of diagnostics.
+  `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
+  checks that a post keeps its receipt over a restart. No test of competing rooms under memory pressure.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
