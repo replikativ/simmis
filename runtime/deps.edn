@@ -15,8 +15,7 @@
         org.replikativ/spindel {:git/url "https://github.com/replikativ/spindel.git"
                                 :git/sha "63be33508fce3c10271676b29409d54cc0fc61a8"}
         org.replikativ/yggdrasil {:mvn/version "0.5.68"}
-        org.replikativ/datahike {:git/url "https://github.com/replikativ/datahike.git"
-                                 :git/sha "83796de350c410b6c43c8bf2beae44aad8ea998f"
+        org.replikativ/datahike {:mvn/version "0.8.2083"
                                  :exclusions [is.simm/partial-cps]}
         org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.9"}
