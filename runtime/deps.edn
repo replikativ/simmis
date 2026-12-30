@@ -10,7 +10,7 @@
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
         org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
-                               :git/sha "0f7721b54ffd957ed1cade8e7ac9b4a55b461ffc"
+                               :git/sha "d8ba58111680952be2a6daf8b879abb5ca5a562c"
                                :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
         org.replikativ/spindel {:mvn/version "0.3.243"}
         org.replikativ/yggdrasil {:mvn/version "0.5.70"}
@@ -32,7 +32,7 @@
                               :main-opts ["-m" "is.simm.desktop.distributed-test"]}
            ;; Programs that keep running, in gVisor.
            :machines {:extra-deps {org.replikativ/ableger-dvergr {:git/url "https://github.com/replikativ/ableger.git"
-                                                                  :git/sha "745a671800fe6b9321a396e40371c97237c7d60e"
+                                                                  :git/sha "f078d35084092c75e9fa9b13ba0caaa9a0bcd9cc"
                                                                   :deps/root "dvergr"}}}
            :machines-test {:extra-paths ["optional"]}
            :local-katzen {:override-deps {org.replikativ/katzen {:local/root "../../katzen"}}}

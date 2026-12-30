@@ -175,6 +175,10 @@
         (is (not-any? #(str/includes? text (str %)) ids)))
       (finally (end!)))))
 
+(defn- instance-memory [group]
+  (let [metrics (into {} (map (juxt :name :value)) (#'health/cgroup-samples :instance group))]
+    [(:simmis_memory_used_bytes metrics) (:simmis_memory_limit_bytes metrics)]))
+
 (deftest instance-and-machine-pressure
   (let [pool (.toFile (java.nio.file.Files/createTempDirectory "pool" (make-array java.nio.file.attribute.FileAttribute 0)))
         options {:sessions (atom {}) :streams (atom {}) :machine-group pool
@@ -187,6 +191,7 @@
                               "memory.stat" "inactive_file 400\n" "memory.max" "800"
                               "memory.current" "700" "cpu.max" "50000 100000"}]
         (spit (io/file pool file) content))
+      (is (= [300 800] (instance-memory pool)))
       (let [body (scrape options)]
         (doseq [line ["simmis_pool_slots 4" "simmis_pool_occupied 2" "simmis_pool_refusals_total 3"
                       "simmis_pool_memory_used_bytes 300" "simmis_pool_memory_limit_bytes 800"
@@ -199,6 +204,7 @@
           (is (str/includes? body (str line "\n")) line))
         (is (not (str/includes? body "event=\"private\""))))
       (spit (io/file pool "memory.max") "max")
+      (is (= [nil nil] (instance-memory pool)))
       (spit (io/file pool "cpu.max") "max 100000")
       (let [body (scrape (dissoc options :pool-stats :dispatch-stats))]
         (is (not (re-find #"simmis_(dispatch_|pool_slots|pool_memory_limit|cpu_limit_cores\{scope=\"pool)" body))))
@@ -268,9 +274,7 @@
   (when (.exists (io/file "/sys/fs/cgroup/cgroup.controllers"))
     (is (= (io/file "/sys/fs/cgroup") (last (#'health/groups))))
     (let [group (#'health/instance-group)
-          metrics (into {} (map (juxt :name :value)) (#'health/cgroup-samples :instance group))
-          used (:simmis_memory_used_bytes metrics)
-          limit (:simmis_memory_limit_bytes metrics)]
+          [used limit] (instance-memory group)]
       (is (= (#'health/amount group "memory.max") limit))
       (if limit
         (is (<= 0 used limit))
