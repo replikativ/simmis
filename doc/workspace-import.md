@@ -319,6 +319,27 @@ Dropbox during review and confirm that the stale proposal cannot overwrite
 the change. Disconnect just the write permission and check that download
 and refresh still work.
 
+### Manual upload
+
+Without a connected writer, including on Google Drive, OneDrive and
+SharePoint, choose **Review for manual upload** for a text change or
+**Prepare a file for manual upload** for a whole file. You can also
+select an accepted file under **Work in a Memory**.
+
+1. Check the account, path and contents. Confirm **Merge for manual
+   upload** or type `LOCAL` on the paired terminal. This records the
+   replacement privately and ends previous room access. Simmis sends
+   no file to the provider.
+2. Open the file marked **Awaiting upload** and **Download local
+   version**. Check the provider for newer edits first. If it has
+   changed, refresh here and compare the two versions. Manual upload
+   cannot protect against edits made while you upload.
+3. Update the existing provider file. Creating another file with the
+   same name gives it a different ID. Refresh, or let an approved
+   schedule check. **Synced** requires the original ID at a new
+   revision with the accepted bytes. A different edit shows **Conflict**.
+   **Keep provider version** closes the attempt without uploading.
+
 ### Edit a file in a Memory
 
 Create an unattached file Memory you own. Open an original file in your

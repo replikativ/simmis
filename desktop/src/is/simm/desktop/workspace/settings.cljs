@@ -645,6 +645,7 @@
   (case state
     :synced "Synced"
     :conflict "Conflict"
+    :awaiting-upload "Awaiting upload"
     :unverified "Sync unverified"
     nil))
 
@@ -654,6 +655,7 @@
     publication
     (el/p {:role "status"}
       (case publication
+        :awaiting-upload "Merged locally. Open the file marked Awaiting upload to download your version. Refresh if the list is missing."
         :synced "Merged and synced. The provider returned the accepted file."
         :conflict "Merged locally. The provider file changed or refused the update. Check the current file before proposing again."
         "Merged locally. Sync unverified. Refresh to check before making another proposal."))
@@ -664,7 +666,10 @@
              :href (str "data:application/json;charset=utf-8," (js/encodeURIComponent exported))}
         "Download reviewed proposal"))
     proposal
-    (let [merge? (= "file-merge-v1" (:action proposal))]
+    (let [[decision label] (case (:action proposal)
+                             "file-merge-v1" [:merge-proposal "Merge and sync"]
+                             "file-manual-v1" [:merge-manual "Merge for manual upload"]
+                             "file-proposal-v1" [:export-proposal "Approve for download"])]
       (el/div {}
         (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
         (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
@@ -684,15 +689,18 @@
             (el/pre {} (:before proposal))
             (el/p {} "Proposed text")
             (el/pre {} (:after proposal))))
-        (el/p {} (if merge?
+        (el/p {} (case decision
+                   :merge-manual
+                   "Merge into this private mirror and end previous room sharing. You upload the file yourself. Simmis checks it on refresh."
+                   :merge-proposal
                    (str "Merge into this private mirror, end previous room sharing, replace the file at "
                         (name (:provider proposal)) " for " (:address proposal) " and refresh the mirror.")
                    "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider."))
         (el/form {:on-submit (fn [event]
                                (.preventDefault event)
-                               (send! (confirmation event {:action (if merge? :merge-proposal :export-proposal) :change-id change-id})))}
+                               (send! (confirmation event {:action decision :change-id change-id})))}
           (when password? (confirm-password))
-          (el/button {:type "submit"} (if merge? "Merge and sync" "Approve for download")))))
+          (el/button {:type "submit"} label))))
     editable
     (el/element :details {}
       (el/element :summary {} "Propose a text change")
@@ -702,12 +710,12 @@
                              (.preventDefault event)
                              (send! (cond-> {:action :propose :head head :file (:id editable)
                                              :text (.get (js/FormData. (.-currentTarget event)) "replacement")}
-                                      (and publish? (not= "download" (some-> event .-submitter .-value)))
-                                      (assoc :publish? true))))}
+                                      (= "merge" (some-> event .-submitter .-value))
+                                      (assoc (if publish? :publish? :manual?) true))))}
         (el/label {} "Proposed text"
           (el/textarea {:name "replacement" :required true :rows 6 :maxlength 8192 :spellcheck "false"
                         :ref (fn [^js node] (when node (set! (.-defaultValue node) text)))}))
-        (when publish? (el/button {:type "submit"} "Review for sync"))
+        (el/button {:type "submit" :value "merge"} (if publish? "Review for sync" "Review for manual upload"))
         (el/button {:type "submit" :value "download"} (if publish? "Review for download" "Review text change"))))))
 
 (defn- mirror-memory [item memories request filename send!]
@@ -721,7 +729,7 @@
                   (let [fields (js/FormData. (.-currentTarget event))
                         target (assoc request :memory (.get fields "memory") :path (.get fields "path"))]
                     (if (= "publish" (some-> event .-submitter .-value))
-                      (send! (assoc target :action :propose :publish? true))
+                      (send! (assoc target :action :propose (if (:publish? item) :publish? :manual?) true))
                       (send! (confirmation event (assoc target :action :copy-draft))))))}
         (el/label {} "Private Memory"
           (el/element :select {:name "memory" :aria-label "Private Memory" :required true}
@@ -735,8 +743,8 @@
                      :ref (fn [^js node] (when node (set! (.-defaultValue node) filename)))}))
         (when (:password? item) (confirm-password))
         (el/button {:type "submit"} "Copy to new draft")
-        (when (:publish? item)
-          (el/button {:type "submit" :value "publish" :formnovalidate true} "Review accepted file for sync"))))))
+        (el/button {:type "submit" :value "publish" :formnovalidate true}
+          (if (:publish? item) "Review accepted file for sync" "Review accepted file for manual upload"))))))
 
 (defn- mirror-file [item memories {:keys [original head attempt local-size accepted-text] :as result} send!]
   (when original
@@ -750,16 +758,17 @@
           (el/div {}
             (el/strong {} (str "Accepted locally · " local-size " bytes"))
             (when accepted-text (el/pre {} accepted-text))
-            (el/p {} "Download both versions to compare them. Keeping the provider version closes the conflict and retains private history.")
+            (el/p {} (if (= :awaiting-upload (:local-state result))
+                       "Download the local version. Check for newer edits at the provider. Update that same file only if it is unchanged. Refresh here to verify the upload."
+                       "Download both versions to compare them. Keeping the provider version closes this attempt and retains private history."))
             (el/button {:on-click #(decide {:action :download :side :local})} "Download local version")
-            (el/button {:on-click #(when (js/confirm "Keep the provider version and close this conflict?")
+            (el/button {:on-click #(when (js/confirm "Keep the provider version and close this attempt?")
                                      (decide {:action :keep-provider}))} "Keep provider version")
             (when (:publish? item)
               (el/button {:on-click #(decide {:action :propose :publish? true})} "Review local version for sync"))))
         (mirror-memory item memories request (:name result) send!)
-        (when (:publish? item)
-          (el/element :details {}
-            (el/element :summary {} "Replace with a file")
+        (el/element :details {}
+            (el/element :summary {} (if (:publish? item) "Replace with a file" "Prepare a file for manual upload"))
             (el/p {} "Choose any file up to 16 MiB. Check its name, size and checksum before merging.")
             (el/element :input
               {:type "file" :aria-label "Replacement file"
@@ -772,8 +781,9 @@
                                   (transfer/read-file! file
                                     (fn [{:keys [base64 path]}]
                                       (when (.-isConnected input)
-                                        (send! (assoc request :action :propose :publish? true :base64 base64 :filename path))))
-                                    (fn [_] (js/alert "Could not read the selected file.")))))))})))))))
+                                        (send! (assoc request :action :propose :base64 base64 :filename path
+                                                      (if (:publish? item) :publish? :manual?) true))))
+                                    (fn [_] (js/alert "Could not read the selected file.")))))))}))))))
 
 (defn- file-mirrors [offers rooms memories reply dispatch!]
   (el/section {}

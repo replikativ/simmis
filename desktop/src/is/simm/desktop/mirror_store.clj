@@ -93,7 +93,8 @@
                                      {:basis head :discard-changes? true
                                       :message "Accept private file proposal" :author "Simmis"})
             commit (get-in plan [:commit :geschichte.commit/id])
-            receipt {:commit commit :row local :state :unverified}]
+            receipt {:commit commit :row local
+                     :state (if (= "file-manual-v1" (:action display)) :awaiting-upload :unverified)}]
         (locking (:fence host)
           (live!)
           (check commit)
@@ -108,7 +109,7 @@
         (live!)
         (check (and (= revision (str head)) (string? attempt)
                     (= attempt (str (get-in receipts [file :commit])))
-                    (#{:conflict :unverified} (get-in receipts [file :state]))))
+                    (#{:conflict :unverified :awaiting-upload} (get-in receipts [file :state]))))
         (d/transact conn [(receipts-tx seal (dissoc receipts file))])
         {:head revision :resolved true}))))
 
@@ -290,7 +291,7 @@
                                 :path (conj (:folders row) (:name row))})
               (and owner? row (nil? (:export row)))
               (assoc :original {:id (:id row) :version (:version row) :path (conj (:folders row) (:name row))})
-              local (assoc :attempt (str (:commit receipt)) :local-size (alength ^bytes local))
+              local (assoc :local-state (:state receipt) :attempt (str (:commit receipt)) :local-size (alength ^bytes local))
               (and local (<= (alength ^bytes local) 24576)) (assoc :accepted-text (files/decode local))
               text (assoc :text (subs text 0 (min 8192 (count text)))))
               (when owner? {:provider data :local local}))))))))

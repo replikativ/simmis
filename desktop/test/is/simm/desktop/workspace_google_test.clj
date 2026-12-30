@@ -1726,3 +1726,42 @@
       (signal) (swap! clock + mirror-sync/interval) (tick!)
       (is (= 3 @calls))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest manual-replacements-follow-provider-revisions
+  (doseq [[drive accepted outcome] [["personal" "two" :synced] ["library" "six" :conflict]]]
+    (with-provider "graph"
+      (fn [_ advance! port root]
+        (let [actor (str (random-uuid))
+              source (surrogate port "graph" (atom 0))
+              item {:id "approved" :revision "read" :selection {:drive drive}
+                    :target {:provider :microsoft :address "ada@example.invalid" :person actor :permission :drive-read}}
+              approve (atom nil)
+              host (assoc (mirror-host root) :reviewers {actor #(do (reset! approve (:review %)) (:id %))}
+                          :reviewing (atom #{})
+                          :external-accounts
+                          {:picker true :selections (constantly [item])
+                           :current #(when (= :drive-read (:permission %)) {:subject "me" :revision "read"})
+                           :transport (fn [target _ _] (is (= :drive-read (:permission target))) source)})
+              service (atom (file-mirror/service host))
+              act #((:change! @service) actor (constantly true) (merge (select-keys item [:id :revision]) %))
+              start (act {})
+              proposal {:action :propose :head (:head start) :file "plan" :text accepted :manual? true}
+              _ (is (:error (act (assoc proposal :publish? true))))
+              review (act proposal)
+              decision {:action :merge-manual :change-id (:change-id review)}]
+          (is (= "file-manual-v1" (get-in review [:proposal :action])))
+          (is (:error (act (assoc decision :action :merge-proposal))))
+          (is (= :awaiting-upload (:publication (act decision))))
+          (is (= "file-manual-v1" (:action @approve)))
+          (is (:error (act decision)))
+          (reset! service (file-mirror/service host))
+          (let [pending (act {})
+                preview (act {:file "plan" :head (:head pending)})]
+            (is (= :awaiting-upload (:local-state preview)))
+            (is (= "one" (:text preview)))
+            (is (= accepted (:accepted-text preview))))
+          (advance!)
+          (advance!)
+          (let [fresh (act {})]
+            (is (= outcome (get-in fresh [:files 0 :publication])))
+            (is (= (if (= outcome :synced) 0 1) (:unresolved fresh)))))))))
