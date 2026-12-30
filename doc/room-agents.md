@@ -30,7 +30,9 @@ Both are settings of one agent in one room, under **Room settings → Agents**.
 
 **Who can ask** starts as *Only me*, the owner of the room. *Everyone in the
 room* lets the others start this agent too, and the owner pays. They use the
-model and instructions the owner chose and can only send words, in the room or
+model and instructions the owner chose. When somebody asks an agent that they may not start, also from
+[Telegram](conversation-memories.md#write-from-telegram-as-yourself), the owner sees that under
+their message and can allow everyone there. The others can only send words, in the room or
 in a thread. They can also ask for the next version of a draft or proposal of
 their own. One-off models, pinned files, handoffs, revisions of what belongs to
 others and wiki work stay with the owner. They can add to and stop their own Runs. The

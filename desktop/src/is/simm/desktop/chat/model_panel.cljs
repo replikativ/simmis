@@ -70,6 +70,22 @@
       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])}
         "Choose a model"))))
 
+(defn for-everyone [handle]
+  (str "Let everyone in this room start " handle "? You pay for it, like for your own requests.\n\n"
+       "They use the model and instructions you chose. The agent can read what this room can read."))
+
+(defn allow
+  "Tell the owner under a question that its author could not ask, and let them change that here."
+  [{:keys [workspace waiting pane]} dispatch! {:keys [author agent]}]
+  (let [{:keys [id handle policy]} agent]
+    (el/div {:class "file-toolbar" :role "status"}
+      (el/element :small {} (str author " wanted to ask " handle ", but only you can."))
+      (el/button {:class "thread-action" :disabled (boolean waiting)
+                  :on-click #(when (js/confirm (for-everyone handle))
+                               (dispatch! [:act {:op :set-agent :room (layout/room pane) :basis (:agent-version workspace)
+                                                 :agent id :policy policy :ask "room"} pane]))}
+        "Allow everyone in the room"))))
+
 (defn- current [{:keys [workspace]}]
   (first (filter running? (take 1 (get-in workspace [:models :runs])))))
 

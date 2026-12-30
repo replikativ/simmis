@@ -126,8 +126,7 @@
                   (el/div {}
                     (choice {:label "Who can ask" :agent handle :value (or ask "owner") :waiting waiting
                              :choices [["owner" "Only me"] ["room" "Everyone in the room"]]
-                             :confirm {"room" (str "Let everyone in this room start " handle "? You pay for it, like for your own requests.\n\n"
-                                                   "They use the model and instructions you chose. The agent can read what this room can read.")}}
+                             :confirm {"room" (models/for-everyone handle)}}
                             #(dispatch! [:act (assoc base :op :set-agent :agent id :policy policy :ask %)]))
                     (choice {:label "Answers" :agent handle :value (or answers "mentions") :waiting waiting
                              :choices [["mentions" "When mentioned"] ["questions" "Also questions to nobody in particular"]

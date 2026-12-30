@@ -185,7 +185,9 @@
    at the last message of each."
   [{:keys [links claims rows posts uncertain] :as s} person _now]
   (let [linked? (boolean (some #(= person (:person %)) (vals links)))]
-    {:from-group (into [] (keep #(when (:by %) (:post %))) posts) :uncertain (mapv :post uncertain) :linked? linked?
+    {:from-group (into [] (keep #(when (:by %) (:post %))) posts)
+     ;; By post, the assistant that its author was not allowed to ask.
+     :refused (into {} (keep #(when (:refused %) [(:post %) (:refused %)])) posts) :uncertain (mapv :post uncertain) :linked? linked?
      :unknown (if (known? s {:person person}) []
                 (vec (vals (reduce (fn [m {:keys [sender id]}] (cond-> m (not (or (contains? links sender) (contains? claims sender))) (assoc sender id))) {} rows))))}))
 
@@ -277,7 +279,7 @@
 (def ^:private refusals
   {:no-credit "The owner of the room has no credit left, so nobody could answer."
    :room-spent "The room has spent its limit for this month, so nobody could answer."
-   :denied "You cannot ask this assistant. The owner of the room decides who may, in Room settings."})
+   :denied "You cannot ask this assistant yet. The owner of the room sees your question there and can allow it."})
 
 (defn- addressed
   "The assistant that a message is for, and what it is asked. One that names nobody goes to the
@@ -306,9 +308,9 @@
 
 (defn- lines [& parts] (str/join "\n" (remove str/blank? parts)))
 
-(defn- done [s {:keys [id sender message thread link rest]} post]
+(defn- done [s {:keys [id sender message thread link rest refused]} post]
   (cond-> ((without-id :inbox id) s)
-    post (remember (cond-> {:post post :remote message :by sender :person (:person link) :thread thread} rest (assoc :rest rest)))
+    post (remember (cond-> {:post post :remote message :by sender :person (:person link) :thread thread} rest (assoc :rest rest) refused (assoc :refused refused)))
     post (update :kept (partial mapv #(cond-> % (= id (:entry %)) (assoc :post post))))))
 
 (defn- say!
@@ -343,7 +345,7 @@
               :else
               (let [post (post!)]
                 (act host (fn [s]
-                            (cond-> (done s entry post)
+                            (cond-> (done s (cond-> entry (= :denied error) (assoc :refused (:id agent))) post)
                               ;; Nothing is lost if the room refuses it.
                               (nil? post) (update :rows (fnil conj []) {:id id :remote message :sender (:sender entry) :author author
                                                                         :text (:text entry) :time at :received now})

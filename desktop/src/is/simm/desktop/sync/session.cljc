@@ -716,15 +716,34 @@
           (when (= 1 (count agents)) (first agents))
           (some-> (takes (filter #(may-ask? workspace %) agents) text) (assoc :unaddressed? true)))))))
 
+(defn- by-person? [message]
+  (not (or (:assignment message) (= :automation (:author-kind message)) (:call message) (:shared message)
+           (:transcript? message) (:deleted message))))
+
+(defn refused
+  "For the owner of a shared room: the newest message in which somebody else asked an assistant that only
+   the owner may ask, as {:id :author :agent}. `elsewhere` has the assistant, by message, of those that were
+   refused in a connected group."
+  [{:keys [chat manage-agents? models agents thread] :as workspace} elsewhere]
+  (when (and manage-agents? models (not (:personal? models)))
+    (some (fn [{:keys [id author text reply own-post? may model-run] :as message}]
+            (when (and (by-person? message) (not own-post?) (not (:edit may)) (not model-run)
+                       (not-any? #(= id (:trigger %)) (:runs models)))
+              (when-let [agent (or (when-let [refused (get elsewhere id)] (some #(when (= refused (:id %)) %) agents))
+                                   (direct-assistant workspace {:text text}
+                                                     (when-not (and thread (asks-in-thread? workspace text nil)) reply)))]
+                (when-not (or (:unaddressed? agent) (= "room" (:ask agent)) (not (:active agent)))
+                  {:id id :author author :agent agent}))))
+          (rseq (vec chat)))))
+
 (defn unanswered
   "The newest message to an assistant that has no model to answer with, as
    {:id :handle :reason}, unless it was answered before the model was turned
    off. Reason is :no-model, :off or :unavailable."
   [{:keys [models chat] :as workspace}]
   (when models
-    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:shared %) (:transcript? %)))
-          asked (fn [{:keys [text reply] :as message}]
-                  (when (person? message)
+    (let [asked (fn [{:keys [text reply] :as message}]
+                  (when (by-person? message)
                     (when-let [agent (direct-assistant workspace {:text text} reply)]
                       ;; One that decides for itself owes nobody an answer.
                       (when-not (and (:unaddressed? agent) (= "decides" (:answers agent)))

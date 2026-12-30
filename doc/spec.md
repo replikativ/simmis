@@ -659,6 +659,7 @@ the others follow. An organization is such a room together with the rooms that f
   refills or automatic repair.
   `draft_evaluation_test/a-limited-revision-cannot-refill-between-calls`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
+  The owner sees in the room who asked without being allowed. `session_test/the-owner-sees-who-could-not-ask`
   They can ask for the next version of a proposal only if it is their own.
   `asking_test/the-owner-decides-who-may-ask`
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if

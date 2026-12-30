@@ -255,6 +255,27 @@
     (is (nil? (view agent [(assoc ask :assignment "bot")])) "agents do not wait for an answer")
     (is (nil? (session/unanswered {:agents [agent] :chat [ask]})) "a room without agents' models")))
 
+(deftest the-owner-sees-who-could-not-ask
+  (let [agent {:id "a" :active true :handle "@var" :policy "contextual" :ask "owner"}
+        ask {:id "q" :author "Kim" :text "@var hello"}
+        view (fn [chat & [change elsewhere]]
+               (session/refused (merge {:agents [agent] :chat chat :manage-agents? true :models {:routes ["rehearsal"]}} change) elsewhere))]
+    (is (= {:id "q" :author "Kim" :agent agent} (view [ask {:id "later" :text "thanks"}])))
+    (is (= "again" (:id (view [ask (assoc ask :id "again")]))) "only the newest question")
+    (is (nil? (view [ask] {:manage-agents? false})) "nobody else is told")
+    (is (nil? (view [ask] {:agents [(assoc agent :ask "room")]})))
+    (is (nil? (view [ask] {:models {:runs [{:trigger "q"}]}})))
+    (is (nil? (view [(assoc ask :model-run {:run "old"})])) "it was answered, before the last Runs that are listed")
+    (is (= "q" (:id (view [(assoc ask :reply "root")] {:thread "root"}))) "in a thread too")
+    (testing "a group knows an assistant by its name"
+      (let [named (assoc ask :text "Var, can you help @Kim?")]
+        (is (nil? (view [named])))
+        (is (= agent (:agent (view [named] {} {"q" "a"}))))
+        (is (nil? (view [named] {:agents [(assoc agent :ask "room")]} {"q" "a"})))))
+    (is (nil? (view [(assoc ask :text "Who knows?")] {:agents [(assoc agent :answers "decides")]})) "it was asked of nobody")
+    (doseq [change [{:own-post? true} {:may {:edit true}} {:assignment "bot"} {:deleted true} {:reply "x"}]]
+      (is (nil? (view [(merge ask change)]))))))
+
 (deftest personal-routing-requires-one-contextual-assistant
   (let [agent {:handle "@var" :active true :policy "contextual"}
         pick (fn [agents draft]
