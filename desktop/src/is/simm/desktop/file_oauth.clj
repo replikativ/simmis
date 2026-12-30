@@ -14,7 +14,7 @@
   (let [base {:provider provider :permission permission :label label :description description}
         exchange #(http/exchange! token-url (assoc % :client_id client-id :client_secret client-secret))
         verify (fn [address {:keys [access_token refresh_token expires_in token_type] :as result} valid?]
-                 (check (and (valid?) (token? access_token) (pos-int? expires_in)
+                 (check (and (token? access_token) (pos-int? expires_in)
                              (= "bearer" (some-> token_type str/lower-case))
                              (or (nil? refresh_token) (token? refresh_token))))
                  (cond-> (verify! address result valid?)
@@ -43,7 +43,8 @@
                          :open! (fn [credential valid?]
                                   (check (valid?))
                                   (try
-                                    (verify address (exchange {:grant_type "refresh_token" :refresh_token credential}) valid?)
+                                    (verify address (exchange {:grant_type "refresh_token" :refresh_token credential
+                                                               :scope (str/join " " scopes)}) valid?)
                                     (catch clojure.lang.ExceptionInfo e
                                       (if (#{:identity :scope-changed :invalid-grant} (:reason (ex-data e)))
                                         {:retired? true}

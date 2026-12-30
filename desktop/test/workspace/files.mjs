@@ -19,7 +19,9 @@ export async function files(provider) {
                   form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/dropbox'
                 : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
         return json({error:'invalid_grant'}, 400);
-      return json({scope:'account_info.read files.metadata.read files.content.read', account_id:'dbid:ada',
+      const scope = 'account_info.read files.metadata.read files.content.read';
+      if (!first && form.has('scope') && form.get('scope') !== scope) return json({error:'invalid_scope'}, 400);
+      return json({...(first || form.has('scope') ? {scope} : {}), ...(first ? {account_id:'dbid:ada'} : {}),
                    access_token:'fixture', token_type:'bearer', expires_in:3600,
                    ...(first ? {refresh_token:'fixture-refresh'} : {})});
     }

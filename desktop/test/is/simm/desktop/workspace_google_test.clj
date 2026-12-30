@@ -870,9 +870,21 @@
                                                {:status 200 :body (json/write-value-as-bytes
                                                                    {:email_verified true :email email :account_id "dbid:ada"})})]
                    ((:open! entry) "credential" (constantly true))))]
+    (let [live (atom true)]
+      (with-redefs [http/exchange! (fn [& _] (reset! live false) (assoc reply :scope "account_info.read"))
+                    http/request! (fn [& _] (is false "No account lookup after sign-out"))]
+        (is (:retired? ((:open! entry) "credential" #(deref live))))))
     (is (:retired? (verify reply "wrong@example.invalid")))
     (is (:retired? (verify (assoc reply :account_id "dbid:other") "ada@example.invalid")))
     (is (:retired? (verify (update reply :scope str " files.content.write") "ada@example.invalid"))))
+  (let [folder {:id "id:team" (keyword ".tag") "folder" :name "Team"
+                :path_lower "/team" :path_display "/Team" :sharing_info {:shared_folder_id "1"}}
+        request (fn [path _]
+                  (if (= path "/2/files/get_metadata") (assoc folder :status 200)
+                    {:status 200 :entries [folder] :has_more false}))
+        source (dropbox/transport request nil)]
+    (is (empty? (:choices ((:browse! source) {:root true} nil))))
+    (is (thrown? Exception ((:mirror! source) {:folder "id:team"} nil))))
   (let [visible (atom true)
         file {(keyword ".tag") "file" :id "id:plan" :name "plan" :path_lower "/plan"
               :path_display "/plan" :rev "1" :size 3 :is_downloadable true}
