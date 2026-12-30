@@ -155,7 +155,7 @@
         items (scan)
         by-id (into {} (map (juxt :id identity)) items)]
     (check (every? #(= drive (:drive %)) items) :changed)
-    {:rows (mapv #(-> (select-keys % [:id :name :version :skipped :max-bytes :folders])
+    {:rows (mapv #(-> (select-keys % [:id :name :version :skipped :max-bytes :folders :mime :export])
                       (update :folders (fn [folders] (mapv :name folders)))) items)
      :download! #(bytes! fetch (by-id (:id %)))
      :finish! (fn []

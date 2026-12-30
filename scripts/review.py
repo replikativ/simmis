@@ -70,6 +70,23 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "share-mirror-v1":
+        for name in ("room", "room-id", "readers", "account", "label", "head"):
+            field(name, review[name])
+        for row in review["files"]:
+            field("File", row)
+        print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
+        return "Type SHARE to allow this room to read these files", "SHARE"
+    if review["action"] == "file-proposal-v1":
+        for name in ("provider", "address", "mirror", "head", "location", "file", "path", "version", "before", "after"):
+            field(name, review[name])
+        print("Download this reviewed proposal only. Nothing changes at the provider.", file=tty)
+        return "Type EXPORT to release the proposal for download", "EXPORT"
+    if review["action"] == "mirror-sync-v1":
+        for name in ("provider", "address", "label", "selection", "minutes", "days"):
+            field(name, review[name])
+        print("Refresh this private mirror after sign-out and restart. New versions end prior room access.", file=tty)
+        return "Type SCHEDULE to enable automatic refresh", "SCHEDULE"
     if review["action"] == "file-mirror-v1":
         for name in ("provider", "address", "label", "selection"):
             field(name, review[name])
@@ -199,7 +216,7 @@ def receive(server, tty, keyboard, pair=None):
         print("Simmis person", json.dumps(prompt["person"]), file=tty)
         question, expected = show(tty, prompt["review"])
         expires = prompt["expires"]
-        if pair is not None:
+        if pair is not None or review["action"] in {"share-mirror-v1", "file-proposal-v1"}:
             expires = min(expires, review["valid-until"])
         remaining = expires / 1000 - time.time()
         if remaining <= 0 or not expected:

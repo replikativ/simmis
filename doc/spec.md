@@ -44,7 +44,7 @@ a simulation. These four principles keep the whole simple:
 | Instance | One running Simmis with its people, rooms and admins |
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
-| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
+| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). A shared mirror gives a room read access to one approved external version (R18). |
 | Conversation | A room thread or a group of messages at a source. Showing mail together with a room keeps their audiences separate (E7–E9, E14). A Telegram group shares the main chat (E11). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
@@ -260,10 +260,13 @@ added there.
   and chooses each location in Settings. Bind
   each choice to the owner and current permission. Saving a selection
   downloads no files. Removing it ends access through that mirror.
-  The owner confirms each refresh as in R16. Keep
+  The owner confirms each manual refresh as in R16, or a schedule under R19. Keep
   encrypted versions in a separate Geschichte repository. Publish a complete
   inventory with explicit skips and its checkpoint together. Interrupted
-  work cannot replace the head. Follow file IDs across renames and remove
+  work cannot replace the head. A newly authorized attempt may reuse complete
+  encrypted downloads only for the same grant, selection, file, representation
+  and revision after rechecking the current source. Drop stale work on
+  removal, restriction or reversion. Follow file IDs across renames and remove
   missing or restricted content from the current tree. Check the session,
   grant and source again for each preview. Never serve a previous revision
   or fall back to cached data on failure. Disconnect closes the mirror.
@@ -272,7 +275,8 @@ added there.
   a permission closes every selection under it, including pending previews,
   while other accounts stay available. Leaving Settings clears previews.
   Reconnecting starts a separate history. Encrypted data stays on the host.
-  No room, Git, agent, simulation or write access. Keeping an independent
+  Only a separate R18 attachment can give a room access. No Git, agent,
+  simulation or write access. Keeping an independent
   copy still requires R12. Google Drive, Dropbox and OneDrive work with
   personal connections. Dropbox checks current visibility even when
   its change cursor is quiet. OneDrive checks the configured directory
@@ -283,6 +287,7 @@ added there.
   again on each use. A folder refresh must stay within its selected subtree and
   reject an incomplete listing or a change during transfer.
   `workspace_google_test/selected-sharepoint-libraries-follow-user-access`,
+  `workspace_google_test/google-drive-through-local-service`,
   `workspace_google_test/onedrive-through-local-service`,
   `workspace_google_test/graph-downloads-follow-one-private-link`,
   `workspace_google_test/dropbox-oauth-through-local-service`,
@@ -293,9 +298,62 @@ added there.
   `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
   `session_test/private-file-previews-leave-with-settings`,
   `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
+  `workspace_google_test/resumable-private-mirrors-check-every-reused-revision`,
+  `workspace_google_test/larger-mirror-inventories-stay-bounded`,
+  `workspace_google_test/mirror-metadata-checks-run-in-bounded-groups`,
+  `workspace_google_test/unreadable-scratch-is-replaced-before-staging`,
   `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
   `workspace_google_test/file-services-follow-the-same-private-history`,
   `workspace_google_test/connected-import-makes-a-draft`
+
+* **R18** After a private refresh, the owner can review one version for
+  a room they own. Show the room, fixed readers, mirror name and included
+  files. Confirm with the same password or paired terminal as R16. A new
+  approval creates a read-only Memory attachment. Keep only its opaque
+  reference in the organization. Never register the private repository as
+  a room filesystem. Exclude skipped files, credentials and provider IDs.
+  Room Settings lists opaque attachments. Before disclosing names or text,
+  check the exact room path, fixed audience, active grant, selection,
+  approved head and current source. Check access again before delivery.
+  Allow only the bounded R17 preview. Clear it on leaving the room settings
+  or after one minute. Withdrawal, a roster or ownership change, a new
+  mirror version, removing the selection, disconnecting or restarting ends
+  access. Restoring membership cannot restore approval. Readers can copy
+  what they see. Sharing grants no history, Git, agent, simulation or write
+  access. The private mirror remains independently usable.
+  `organization_test/selected-mirror-reference`,
+  `workspace_google_test/sharing-a-checked-mirror-with-one-room`,
+  `workspace_google_test/a-mirror-listing-checks-each-disclosed-name`,
+  `workspace_google_test/instance-connectors-isolate-people`,
+  `session_test/shared-file-previews-leave-with-the-room`
+
+* **R19** A person can approve automatic private refreshes for one saved
+  mirror through R16. Check every 15 minutes for seven days, including
+  after sign-out or restart. Keep the instruction and progress encrypted.
+  Show the owner when the next attempt is due, the last successful refresh
+  and any failure. Pause scheduling if stored approvals cannot be read.
+  Do not replace an unreadable roster. Recheck the selection and grant while reading
+  and before publishing. Withdrawal during a refresh prevents publication.
+  Expiry, disconnection, suspension or removal ends the schedule. Never
+  reuse it after reconnection. A new version remains private and ends
+  approval for the previous one under R18. No scheduled write back.
+  `workspace_google_test/schedule-storage-recovery-and-independent-workers`,
+  `workspace_google_test/approved-mirror-refresh-resumes-and-cancels`,
+  `workspace_google_test/instance-connectors-isolate-people`
+
+* **R20** The owner of a private mirror can review a proposed replacement
+  for one complete UTF-8 text or Markdown file. Bind the immutable review to
+  that person, selection, current grant, Geschichte head, provider file ID,
+  revision, path and exact text. Identify the file by ID during review.
+  Preserve LF or CRLF and exclude mixed line endings. Show both versions. A review
+  expires after one minute and can be confirmed once, using R16. Recheck
+  access and the source after confirmation. Only then offer a local document
+  containing the target and proposed replacement. The document carries no
+  permission. Neither the proposal nor approval changes the mirror, a room
+  or the provider. Never use a truncated preview, binary or converted export.
+  `workspace_google_test/only-complete-plain-files-offer-a-replacement`,
+  `workspace_google_test/folder-pickers-follow-provider-identities`,
+  `workspace_google_test/instance-connectors-isolate-people`
 
 ## Pages and blocks
 
@@ -893,6 +951,10 @@ is called a simulation in Simmis becomes a use of these.
   A Run can also render supplied model and scene text with declared asset bytes
   through the same trial and camera. It receives the picture and digests for
   the scene, supplied frames, declared media and PNG without a file write or model call.
+  A failed trial reports the phase and, when available, the line in the rules.
+  A stack overflow is reported as `StackOverflowError` even when the JVM adds a diagnostic.
+  `world_tools_test/a-trial-says-what-is-wrong-and-where`,
+  `worlds_test/a-trial-identifies-stack-overflow-with-or-without-a-jvm-message`
   The trial returns its last three public frames, or fewer when unavailable.
   When the summary shortens a map, it records the omitted count as text
   so an agent can save and read the summary as EDN. The frames keep the full view.
@@ -1080,7 +1142,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
-| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

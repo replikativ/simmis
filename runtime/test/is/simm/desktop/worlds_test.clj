@@ -305,6 +305,13 @@
                   "(System/nanoTime)" "(slurp \"/etc/hosts\")"]]
       (is (thrown? Exception (rules call)) call))))
 
+(deftest a-trial-identifies-stack-overflow-with-or-without-a-jvm-message
+  (let [overflow (StackOverflowError. "Delayed StackOverflowError due to ReservedStackAccess annotated method")]
+    (doseq [error [(StackOverflowError.) overflow (ex-info "Wrapped failure" {} overflow)]]
+      (with-redefs [store/pack (fn [_] (throw error))]
+        (is (= [:init "StackOverflowError"]
+               ((juxt :in :message) (:failure (worlds/trial rules {:seconds 1})))))))))
+
 (deftest a-large-trial-summary-can-be-read-back-as-edn
   (let [model "(defn init [_] {})
                (defn step [s _ _] s)
