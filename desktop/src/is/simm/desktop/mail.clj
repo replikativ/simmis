@@ -44,12 +44,16 @@
     (assoc (select-keys source [:address :folder :provider :account :window])
            :selection (str id) :generation generation :revision (some-> revision str) :connected? (boolean connected?))))
 
+(defn delivery-ready? [{:keys [ready?] :as account}]
+  (and account (or (nil? ready?) (ready?))))
+
 (defn settings [{:keys [mail organization gmail-connector mail-sync delivery]} actor]
   (when-let [sources (get-in mail [:sources actor])]
     (mapv (fn [source]
             (let [item (offer @organization actor source)
                   item (if-let [account (and (:connected? item) (get delivery [actor (:selection item)]))]
                          (assoc item :delivery (cond-> (assoc @(:state account) :via (:via account))
+                                                 (not (delivery-ready? account)) (assoc :needs-connection? true)
                                                  (some-> account :busy deref) (assoc :outcome :sending)))
                          item)
                   item (if-let [status (and (:connected? item) (:status mail-sync))]
@@ -80,19 +84,20 @@
      :capabilities [:conversations :search :attachments] :provider provider
      :permission "read" :read-only? true :private? true}))
 
-(defn- private-head [{:keys [snapshot reply-head]} {:keys [thread preview]}]
+(defn- private-head [{:keys [snapshot reply-head]} {:keys [thread preview]} account]
   ;; Only an open private thread can observe rehearsals. In particular a
   ;; reply must not change a room preview or the copied messages themselves.
-  (let [head (:head snapshot)]
-    (if-let [version (when-not preview (get reply-head thread))]
-      [head version]
-      head)))
+  (let [version (when-not preview (get reply-head thread))]
+    (cond-> (:head snapshot)
+      version (vector version)
+      (and account thread (not preview)) (vector (boolean (delivery-ready? account))))))
 
-(defn snapshot-revisions [mail actor browsers]
+(defn snapshot-revisions [{:keys [mail delivery]} actor browsers]
   (let [cache @(:cache mail)]
     (into {} (for [[pane request] (take 3 (when (map? browsers) browsers))
                    :when (:conversations? request)]
-               [pane (private-head (get cache [actor (:memory request)]) request)]))))
+               [pane (private-head (get cache [actor (:memory request)]) request
+                                   (get delivery [actor (:memory request)]))]))))
 
 (defn- preview [db actor offer snapshot {:keys [memory generation thread preview revision query] :as request} previous]
   ;; Scope comes from the host offer, never a union of folders with matching addresses.
@@ -128,6 +133,7 @@
         cache (:cache mail)
         k [actor memory]
         entry (get @cache k)
+        account (get (:delivery host) k)
         snapshot (:snapshot entry)]
     (if-not (and (not (.isShutdown ^ScheduledExecutorService (:worker mail)))
                  connected? (true? (:conversations? request)) (pos-int? generation) (= generation (:generation offer))
@@ -147,12 +153,12 @@
                 (cond-> result
                   (and (:readers result) (contains? (:reviewers host) actor))
                   (assoc :can-review? (<= (count (:messages result)) fmt/max-messages))))
-              (and snapshot (= previous (private-head entry request))) {:unchanged? true}
+              (and snapshot (= previous (private-head entry request account))) {:unchanged? true}
               :else
               (let [{:keys [messages] :as result} (page snapshot request)]
                 (if (seq messages)
-                  (assoc result :head (private-head entry request) :reply-from (:address offer)
-                         :send-via (get-in host [:delivery [actor memory] :via])
+                  (assoc result :head (private-head entry request account) :reply-from (:address offer)
+                         :send-via (when (delivery-ready? account) (:via account))
                          :replies (select-keys (:replies entry) (map :id messages)))
                   result))))))))
 

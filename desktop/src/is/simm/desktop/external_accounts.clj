@@ -26,7 +26,7 @@
 
 (defn service
   "Each trusted adapter offers one permission with a versioned :binding,
-   a browser sign-in (:begin, :complete!) and :open! for verified use.
+   a browser sign-in (:begin, :callback-state, :complete!) and :open! for verified use.
    Network calls and human decisions never hold the host fence."
   [{:keys [fence organization reviewers origin organization-id wake!] :as host}
    root key offers]
@@ -58,13 +58,13 @@
                                                        g))
                       result ((:open! entry) credential valid?)]
                   (locking fence
-                    (check (valid?))
-                    ;; A definitive change retires this revision. A transport
-                    ;; failure can be retried without another approval.
-                    (when (or (:retired? result) (not= subject (:subject result)))
+                    ;; Retirement belongs to the grant even if its caller
+                    ;; just left. Never retire a replacement revision.
+                    (when (and (= rev (:revision (grant entry)))
+                               (or (:retired? result) (not= subject (:subject result))))
                       ((:save! entry) nil)
-                      (wake! (:person entry))
-                      (check false))
+                      (wake! (:person entry)))
+                    (check (valid?))
                     (:transport result))))
               (settings [actor]
                 (locking fence
@@ -105,7 +105,9 @@
                         (locking fence
                           (when (seq cookie)
                             (some (fn [[actor attempt]]
-                                    (when (= cookie (:cookie attempt))
+                                    ;; A late redirect carries the newest browser cookie.
+                                    (when (and (= cookie (:cookie attempt))
+                                               (= (:state attempt) ((get-in attempt [:entry :callback-state]) query)))
                                       (swap! pending update actor dissoc :cookie :challenge)
                                       [actor attempt]))
                                   @pending)))
