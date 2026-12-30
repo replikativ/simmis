@@ -7,21 +7,15 @@
             [dvergr.benchmarks.rss :as benchmark]
             [dvergr.catalog.workspace :as workspace]
             [dvergr.chat.agent :as chat-agent]
-            [dvergr.discourse :as discourse]
             [dvergr.model.chat :as model-chat]
             [dvergr.model.providers :as providers]
-            [dvergr.room.store.datahike :as store]
-            [dvergr.runtime.ctx :as ctx]
+            [is.simm.simulation.world-fixture :as fixture]
             [is.simm.simulation.coding.rss :as rss])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
 (defn- with-room [config id f]
-  (let [conn (db/connect config)]
-    (try
-      (let [room (discourse/make-room {:id id :ctx (ctx/world) :store (store/make conn)})]
-        (try (f room) (finally (discourse/close-room! room))))
-      (finally (db/release conn)))))
+  (fixture/with-experiment config id (fn [room _] (f room))))
 
 (defn- review-scripted-edit [source expected-reward]
   (let [dir (Files/createTempDirectory "simmis-rss-" (make-array FileAttribute 0))
@@ -43,23 +37,16 @@
                     :usage {:input-tokens 5 :output-tokens 5}}))]
     (db/create-database cfg)
     (try
-      (let [repo (atom nil)
-            id (try
-                 (with-room cfg :owner
-                   (fn [room]
-                     (reset! repo (workspace/open-memory-workspace! room))
-                     (workspace/seed! room {"/README" "Coding fixture"})
-                     (with-redefs [providers/ensure-initialized! (constantly nil)
-                                   chat-agent/messages->api-format (fn [messages _ _] messages)
-                                   model-chat/chat chat]
-                       (let [id (rss/evaluate! room team :control {})]
-                         (is (= #{:db} (versioning/branches @repo))
-                             "the attempt discarded its workspace branch before returning the scorecard")
-                         id))))
-                 (finally
-                   (when-let [conn @repo]
-                     (let [repo-cfg (:config @conn)]
-                       (try (db/release conn) (finally (db/delete-database repo-cfg)))))))]
+      (let [id (fixture/with-experiment cfg :owner
+                 (fn [room repo]
+                   (workspace/seed! room {"/README" "Coding fixture"})
+                   (with-redefs [providers/ensure-initialized! (constantly nil)
+                                 chat-agent/messages->api-format (fn [messages _ _] messages)
+                                 model-chat/chat chat]
+                     (let [id (rss/evaluate! room team :control {})]
+                       (is (= #{:db} (versioning/branches repo))
+                           "the attempt discarded its workspace branch before returning the scorecard")
+                       id))))]
         (is (= 2 @calls))
         (is (uuid? id))
         (is (nil? (with-room cfg :another #(rss/review % id))))

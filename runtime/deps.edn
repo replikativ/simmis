@@ -10,7 +10,7 @@
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
         org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
-                               :git/sha "2706320cced231e0873fa3f6110b423bb0c31fdd"
+                               :git/sha "18e951b4bbfbf0bc7bdba89c31fa840530cd6f9a"
                                :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
         org.replikativ/spindel {:git/url "https://github.com/replikativ/spindel.git"
                                 :git/sha "63be33508fce3c10271676b29409d54cc0fc61a8"}
