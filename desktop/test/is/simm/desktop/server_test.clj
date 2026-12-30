@@ -1155,6 +1155,21 @@
                                           (assoc (call :review) :to "bob@example.invalid" :text "Hi Sam")))))
                 send! #(mail-delivery/change! %1 actor (constantly true) %2)]
             (is (some? (organization/mail-connection @organization owner id)))
+            (testing "An open thread follows access changes and uncertain attempts stay recoverable"
+              (let [available (atom true)
+                    managed (-> host
+                                (assoc-in [:mail :sources actor 0 :delivery] {:via :gmail :connection true})
+                                (assoc :external-accounts {:revision (fn [_] (when @available "grant"))}))
+                    managed (assoc managed :delivery (mail-delivery/service managed))
+                    thread (mail/observe managed actor request nil)]
+                (is (= :gmail (:send-via thread)))
+                (reset! available false)
+                (is (:needs-connection? (status managed)))
+                (let [updated (mail/observe managed actor request (:head thread))]
+                  (is (not (:unchanged? updated)))
+                  (is (nil? (:send-via updated))))
+                (reset! (get-in managed [:delivery k :state]) {:outcome :unknown :attempt "old"})
+                (is (= :unknown (:outcome (status managed))))))
             (draft!)
             (is (= :declined (:error (send! host (call :send)))))
             (reset! answer (fn [{:keys [id review]}]
@@ -1308,6 +1323,30 @@
       (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
       (str/split (slurp (.getInputStream socket)) #"\r\n\r\n" 2))))
 
+(deftest bad-account-setup-cannot-strand-room-workers
+  (let [startup (future
+                  (try
+                    (server/serve! {:telegram-stores {:create identity}
+                                    :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+                                    :account-offers [{:person "unpaired"}]} 0 identity)
+                    (catch clojure.lang.ExceptionInfo _ :rejected)))]
+    (try (is (= :rejected (deref startup 5000 :timeout)))
+         (finally (future-cancel startup)))))
+
+(deftest permanent-and-transient-refresh-errors
+  (let [adapter (#'connection/account-offer
+                 {:person (str (random-uuid)) :address (:address sample-mail)
+                  :permission :mail-read :client-id "test" :client-secret "private"})
+        status (atom 503)
+        open! #((:open! adapter) "example" (constantly true))]
+    (with-redefs [connection/exchange!
+                  (fn [_]
+                    (#'connection/check-exchange! @status true
+                     (java.io.ByteArrayInputStream. (json/write-value-as-bytes {:error "invalid_grant"}))))]
+      (is (thrown? Exception (open!)))
+      (reset! status 400)
+      (is (= {:retired? true} (open!))))))
+
 (deftest private-external-permissions
   (let [answer (atom (constantly "")) calls (atom []) saved (atom nil)
         response (atom (assoc google-response :refresh_token "private-refresh"))
@@ -1357,6 +1396,7 @@
             (is (= :denied (:error (action port owner (assoc data :scope "extra")))))
             (let [old (start) attempt (start)]
               (is (str/includes? (finish old) "/connections/failed"))
+              (is (str/includes? (finish [(first attempt) (second old)]) "/connections/failed"))
               (is (empty? @calls))
               (is (str/includes? (finish attempt) "/connections/connected"))
               (is (str/includes? (finish attempt) "/connections/failed"))
@@ -1393,11 +1433,15 @@
       (with-mail-organization config owner (random-uuid)
         (fn [host _]
           (let [host (assoc host :organization-id (random-uuid) :origin "https://desk.invalid" :wake! identity)
-                adapter {:person actor :provider :example :address "Team 73" :binding 1
+                retired (atom false)
+                adapter {:person actor :provider :example :address "Team 73" :binding 1 :callback-state identity
                          :begin (fn [_ state] {:url state})
                          :complete! (fn [_ state _ query _]
                                       (when (= state query) {:subject "73" :credential "example"}))
-                         :open! (fn [_ _] {:subject "73" :transport :local})}
+                         :open! (fn [_ _]
+                                  (if @retired
+                                    (do (reset! live false) {:retired? true})
+                                    {:subject "73" :transport :local}))}
                 offers [(assoc adapter :permission :read) (assoc adapter :permission :post)]
                 {:keys [change! finish! settings revision transport]} (external/service host root key offers)
                 start #(change! actor (fn [] @live) {:id (:id (nth (settings actor) %)) :action :connect})
@@ -1421,6 +1465,11 @@
               (is (finish (start 0)))
               (is (thrown? Exception (remove!)))
               (is (not= (:revision read) (revision target)))
+              (reset! retired true)
+              (is (thrown? Exception (transport target (revision target) #(deref live))))
+              (is (nil? (revision target)) "Cancellation cannot preserve a retired grant")
+              (reset! live true)
+              (is (finish (start 0)))
               (let [changed (external/service host root key (assoc-in offers [0 :binding] 2))]
                 (is (nil? ((:revision changed) target)))
                 (is (nil? ((:revision (external/service host root key offers)) target))))))))
@@ -1454,7 +1503,7 @@
           (let [h (assoc host :origin "https://desk.invalid" :wake! identity
                          :organization-id (random-uuid) :mail-root root :mail-key key)
                 adapter {:person actor :address (:address sample-mail) :provider :google :permission :mail-read
-                         :binding ["test"] :begin (fn [_ state] {:url state})
+                         :binding ["test"] :callback-state identity :begin (fn [_ state] {:url state})
                          :complete! (fn [_ expected _ query valid?]
                                       (when (and (valid?) (= expected query))
                                         {:subject google-account :credential "private-value"}))

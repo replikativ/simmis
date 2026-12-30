@@ -534,7 +534,7 @@
                           :room-pages (controlled-mail/room-pages host signed-in data)
                           :external (connections/projections host signed-in data)
                           :private (when (:mail host)
-                                     (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))))
+                                     (mail/snapshot-revisions host signed-in (:browsers data)))))
         cut (volatile! nil)
         run (fn [actor mcp]
               (case uri
@@ -886,6 +886,9 @@
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
     (let [host (assoc host :build (build) :reviewing (atom #{}) :clients (atom {}) :links (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
+          host (assoc host :external-accounts
+                      (external/service (assoc host :wake! #(some-> (get @(:streams host) %) channel/invalidate!))
+                                        (:private-root host) (:credential-key host) (:account-offers host)))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
@@ -896,9 +899,6 @@
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
           host (connections/start! host executor)
-          host (assoc host :external-accounts
-                      (external/service (assoc host :wake! #(some-> (get @(:streams host) %) channel/invalidate!))
-                                        (:private-root host) (:credential-key host) (:account-offers host)))
           host (mail-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
           host (cond-> host
