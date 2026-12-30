@@ -137,7 +137,7 @@
                            request (select-keys data [:id :revision :head :file])]
                        (check (and (string? head) (string? file)
                                    (= #{:action :id :revision :head :file :memory :path} (set (keys (dissoc data :confirm))))))
-                       (draft/copy! host actor
+                       (draft/copy! host actor item
                          #(and (live?) (= head (get @heads (:id item)))
                                (some #{item} ((:selections external-accounts) actor)))
                          #(checked-preview! actor live? item request) data))

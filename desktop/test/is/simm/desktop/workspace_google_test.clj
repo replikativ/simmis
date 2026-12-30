@@ -1637,7 +1637,8 @@
               (let [memory (str (random-uuid))
                     command #(post "/command" token (merge {:command (str (random-uuid))} %))]
                 (is (:receipt (command {:op :create-memory :title "Private plans" :command memory})))
-                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox")]
+                (is (:receipt (command {:op :create-memory :title "Private plans"})))
+                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox" memory)]
                   (is (zero? exit) err))
                 (let [view (post "/observe" token {})
                       {:keys [tip id]} (first (filter #(= memory (:memory %)) (:proposals view)))
@@ -1650,6 +1651,14 @@
                   (is (:error (act request)) "Unaccepted draft cannot be published")
                   (is (:receipt (decide "proposed")))
                   (is (:receipt (decide "accepted")))
+                  (let [pending (act request)
+                        room (get-in (command {:op :create-room :title "Finance"}) [:receipt :id])
+                        link #(command {:op :link-memory :memory memory :destination room :mode %})]
+                    (is (:change-id pending))
+                    (is (:receipt (link "attach")))
+                    (is (:receipt (link "detach")))
+                    (is (:error (act {:action :merge-proposal :change-id (:change-id pending)
+                                      :confirm "correct horse"})) "Temporary room access invalidates the proposal"))
                   (let [review (act request)]
                     (is (= memory (get-in review [:proposal :source :memory])))
                     (is (= :synced (:publication (act {:action :merge-proposal :change-id (:change-id review)

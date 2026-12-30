@@ -654,7 +654,7 @@
     publication
     (el/p {:role "status"}
       (case publication
-        :synced "Merged and synced. The provider returned the accepted text."
+        :synced "Merged and synced. The provider returned the accepted file."
         :conflict "Merged locally. The provider file changed or refused the update. Check the current file before proposing again."
         "Merged locally. Sync unverified. Refresh to check before making another proposal."))
     exported
@@ -670,8 +670,8 @@
         (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
         (when-let [drive (get-in proposal [:location :drive])]
           (el/p {} (str "Drive ID " drive)))
-        (when-let [{:keys [title path revision]} (:source proposal)]
-          (el/p {} (str "From " title " · " path " · " revision)))
+        (when-let [{:keys [title memory path revision]} (:source proposal)]
+          (el/p {} (str "From " title " (" memory ") · " path " · " revision)))
         (if-let [filename (:filename proposal)]
           (el/div {}
             (el/p {} (str "Replacement · " filename " · The destination keeps its name."))
@@ -725,7 +725,11 @@
                       (send! (confirmation event (assoc target :action :copy-draft))))))}
         (el/label {} "Private Memory"
           (el/element :select {:name "memory" :aria-label "Private Memory" :required true}
-            (mapv (fn [{:keys [title id]}] (el/element :option {:key id :value id} title)) memories)))
+            (let [counts (frequencies (map :title memories))]
+              (mapv (fn [{:keys [title id]}]
+                      (el/element :option {:key id :value id}
+                        (if (> (counts title) 1) (str title " · " id) title)))
+                    memories))))
         (el/label {} "File path in Memory"
           (el/input {:name "path" :required true :maxlength 512
                      :ref (fn [^js node] (when node (set! (.-defaultValue node) filename)))}))

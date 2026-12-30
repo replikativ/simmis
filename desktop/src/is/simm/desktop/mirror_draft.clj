@@ -26,17 +26,20 @@
     (check (and (bytes? bytes) (<= (alength ^bytes bytes) files/max-bytes) (not (large/pointer bytes))))
     bytes))
 
-(defn copy! [host actor current? preview! {:keys [memory path confirm head]}]
-  (let [target (basis host actor memory path)
+(defn copy! [host actor {:keys [target label selection id]} current? preview! {:keys [memory path confirm head]}]
+  (let [source (select-keys target [:provider :address])
+        target (basis host actor memory path)
         {:keys [original name size]} (preview!)
         _ (check original)
         valid! #(check (and (current?) (= target (basis host actor memory path))))
         decision (review/personal! host actor confirm
                    #(do (valid!)
-                        {:display {:action "mirror-draft-v1" :origin (:path original)
+                        {:display (assoc source :action "mirror-draft-v1"
+                                   :label label :selection selection :mirror id
+                                   :origin (:path original)
                                    :file (:id original) :version (:version original) :size size
                                    :destination (get-in target [:destination :title])
-                                   :memory memory :path path :basis (:basis target)}}) identity)]
+                                   :memory memory :path path :basis (:basis target))}) identity)]
     (if (:error decision)
       decision
       (let [verified (preview!)

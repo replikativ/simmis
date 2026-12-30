@@ -50,7 +50,10 @@ async function run() {
       await button('Notes / plan.txt · Synced').click();
       await page.locator('pre').filter({hasText:/^Team plan$/}).waitFor();
       await page.getByText('Work in a Memory', {exact:true}).click();
-      await page.locator('select[name=memory]').selectOption({label:'Private plans'});
+      const memory = page.getByLabel('Private Memory', {exact:true});
+      const choices = await memory.locator('option').allTextContents();
+      assert.equal(new Set(choices.filter(label => label.startsWith('Private plans · '))).size, 2);
+      await memory.selectOption({label:'Private plans · ' + process.argv[4]});
       await confirm('Copy to new draft');
       await button('Open file draft').waitFor();
       await confirm('Refresh private mirror');

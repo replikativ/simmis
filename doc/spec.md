@@ -394,7 +394,9 @@ added there.
   destination and basis before writing through R12 and C6. Disconnecting
   cannot recall the copy. Only the accepted head of such a Memory may
   supply a replacement to R21. Review the source Memory, path and revision.
-  A change in source authority or revision invalidates that decision.
+  A change in source authority or revision invalidates that decision,
+  even if temporary room access has already ended.
+  `organization_test/private-import-destinations`,
   `workspace_google_test/merge-and-sync-from-settings`
 
 ## Pages and blocks

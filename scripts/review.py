@@ -101,7 +101,8 @@ def show(tty, review):
         print("Encrypted versions stay on this host after disconnect. Only the current files can be previewed.", file=tty)
         return "Type MIRROR to keep these private versions", "MIRROR"
     if review["action"] == "mirror-draft-v1":
-        for name in ("origin", "file", "version", "size", "destination", "memory", "path", "basis"):
+        for name in ("provider", "address", "label", "mirror", "selection", "origin", "file",
+                     "version", "size", "destination", "memory", "path", "basis"):
             field(name, review[name])
         print("This independent draft survives disconnect and can be shared later.", file=tty)
         return "Type COPY to create the draft", "COPY"

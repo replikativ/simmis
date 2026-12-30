@@ -331,6 +331,9 @@ To publish, open the mirror file again, choose the Memory and path and
 select **Review accepted file for sync**. Check the source revision and
 destination before **Merge and sync**. This last decision is personal.
 Sharing a Memory or accepting a draft never grants account access.
+If two Memories have the same name, use the ID next to the name to
+identify the destination. Sharing the Memory with a room expires a
+pending review, even if you detach it again. Start a fresh review.
 
 ### Share one version with a room
 
