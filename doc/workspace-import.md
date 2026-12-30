@@ -253,7 +253,9 @@ from the earlier alpha re-downloads its files to bind each to its revision.
 The pilot allows 2,500 entries, a 2 MiB inventory, 1 GiB of selected content
 and five minutes per attempt including review. Provider listing limits
 still apply. The complete listing and final check must fit in each attempt.
-Individual download limits are the same as for imports. The host stages
+For Microsoft drives, direct metadata checks run up to eight at a time.
+Room reviews have one minute for source checks. Choose a smaller folder
+if repeated attempts time out. Individual download limits match imports. The host stages
 one file at a time. Those limits
 do not bound total disk usage. The host retains encrypted Geschichte history
 and can retain interrupted staging data. Protect the host key and profile.

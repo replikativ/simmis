@@ -1336,7 +1336,7 @@
       (is (= [["a" "1"] ["b" "1"]] @reads))
       (reset! stop :revoked)
       (is (thrown? Exception (refresh)))
-      (is (= ["a"] @checks))
+      (is (= ["a" "b"] (sort @checks)))
       (is (= [nil nil] (state)))
       (reset! stop nil)
       (reset! reads [])
@@ -1372,7 +1372,46 @@
   (let [row (fn [i] {:id (str i) :name (str i) :folders [] :max-bytes 1 :version "1"})
         rows (mapv row (range 2500))
         large (mapv #(assoc (row %) :max-bytes files/max-bytes) (range 64))]
+    (let [empty-name [(assoc (row 0) :name "")]
+          room (- 2097152 (alength ^bytes (#'mirror/encode empty-name)))
+          exact [(assoc (row 0) :name (.repeat "a" room))]]
+      (is (= 2097152 (alength ^bytes (#'mirror/encode exact))))
+      (is (thrown? Exception (#'mirror/inventory exact))))
     (is (= 2500 (count (#'mirror/inventory rows))))
     (is (thrown? Exception (#'mirror/inventory (conj rows (row 2500)))))
     (is (= 64 (count (#'mirror/inventory large))))
     (is (thrown? Exception (#'mirror/inventory (conj large (row 64)))))))
+
+(deftest mirror-metadata-checks-run-in-bounded-groups
+  (let [barrier (java.util.concurrent.CyclicBarrier. 8)
+        seen (atom [])
+        verify! (fn [row]
+                  (swap! seen conj row)
+                  (.await barrier 5 java.util.concurrent.TimeUnit/SECONDS))]
+    (#'mirror/verify-rows! verify! (constantly true) (range 16))
+    (is (= (range 8) (sort (take 8 @seen))))
+    (is (= (range 8 16) (sort (drop 8 @seen))))))
+
+(deftest unreadable-scratch-is-replaced-before-staging
+  (let [root (.toFile (Files/createTempDirectory "scratch" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        stop (atom true)
+        reads (atom 0)
+        scan (fn [_]
+               {:rows [{:id "a" :name "a" :folders [] :version "1" :max-bytes 3}]
+                :download! (fn [_] (swap! reads inc) (.getBytes "one" "UTF-8"))
+                :finish! #(if @stop (throw (ex-info "Interrupted" {})) {:token "ok"})})
+        live! (constantly true)
+        refresh #(mirror/refresh! host :test scan live!)
+        write! repo/write!]
+    (try
+      (is (thrown? Exception (refresh)))
+      (reset! stop false)
+      (let [result (with-redefs [repo/read-entry (fn [& _] (throw (ex-info "Missing blob" {})))
+                                 repo/write! (fn [conn path data]
+                                               (is (nil? (get (repo/worktree conn) path)))
+                                               (write! conn path data {}))]
+                     (refresh))]
+        (is (= 2 @reads))
+        (is (= "one" (:text (mirror/preview host :test scan live! (:head result) "a")))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

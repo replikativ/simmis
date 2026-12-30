@@ -293,6 +293,8 @@ added there.
   `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
   `workspace_google_test/resumable-private-mirrors-check-every-reused-revision`,
   `workspace_google_test/larger-mirror-inventories-stay-bounded`,
+  `workspace_google_test/mirror-metadata-checks-run-in-bounded-groups`,
+  `workspace_google_test/unreadable-scratch-is-replaced-before-staging`,
   `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
   `workspace_google_test/file-services-follow-the-same-private-history`,
   `workspace_google_test/connected-import-makes-a-draft`
