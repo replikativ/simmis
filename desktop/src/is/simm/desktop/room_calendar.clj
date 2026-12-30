@@ -270,7 +270,7 @@
                   (if (contains? data :account)
                     (personal-change! actor live? data)
                     (team-change! actor live? data)))
-       :version (fn [room] (locking fence (mapv visible (paths room))))
+       :version (fn [room] (locking fence (into [] (keep visible) (paths room))))
        :events (partial events nil)
        :desktop-events events
        :service (reify java.io.Closeable

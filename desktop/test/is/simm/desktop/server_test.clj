@@ -1584,17 +1584,26 @@
     (with-server
       (fn [post port]
         (let [ada (login post)
-              eve (:token (post "/login" nil {:email "other@example.invalid" :password "second admin"}))
+              invite (post "/command" ada {:op :add-person :command (str (random-uuid))
+                                           :role "admin" :name "Eve" :email "other@example.invalid"})
+              eve (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
               room (home post ada)
               scope {:op :calendar :room room}
-              choice #(first (get-in (post "/observe" ada {}) [:settings :calendars room]))
-              account #(first (get-in (post "/observe" ada {}) [:settings :personal :external-accounts]))
-              connect! #(proxy-request port "/connections"
+              choices #(get-in (post "/observe" ada {}) [:settings :calendars room])
+              choice #(first (choices))
+              accounts #(get-in (post "/observe" ada {}) [:settings :personal :external-accounts])
+              account! #(proxy-request port "/connections"
                           (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada) %)
-              [headers body] (connect! {:action :connect :id (:id (account)) :address "ada@example.invalid" :confirm "correct horse"})
-              cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))]
-          (is (str/includes? (first (proxy-request port (str "/connections/callback/example?" (:url (edn/read-string body)))
-                                      (str "Cookie: " cookie) nil)) "/connections/connected"))
+              connect! (fn [address]
+                         (let [template (first (filter :add? (accounts)))
+                               [headers body] (account! {:action :connect :id (:id template)
+                                                        :address address :confirm "correct horse"})
+                               cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))]
+                           (is (str/includes? (first (proxy-request port
+                                                      (str "/connections/callback/example?" (:url (edn/read-string body)))
+                                                      (str "Cookie: " cookie) nil)) "/connections/connected"))))]
+          (is (and (string? eve) (some? (home post eve)) (not= room (home post eve))))
+          (connect! "ada@example.invalid")
           (is (:password? (choice)))
           (is (nil? (view post ada scope)))
           (is (nil? (get-in (post "/observe" eve {}) [:settings :calendars])))
@@ -1621,7 +1630,23 @@
               (is (= ["Personal appointment"] (mapv :title (:events (view post ada request)))))
               (is (nil? (view post eve request))))
             (is (nil? (:schedule (post "/command" ada scope))))
-            (is (:changed (edn/read-string (second (connect! (assoc (select-keys (account) [:id :revision]) :action :remove))))))
+            (connect! "work@example.invalid")
+            (let [work (first (filter #(= "work@example.invalid" (:address %)) (choices)))
+                  remove! (fn [offer]
+                            (is (:changed (edn/read-string
+                                           (second (account! {:action :remove :id (:account offer)
+                                                              :revision (:revision offer)}))))))]
+              (is (:changed (post "/room-calendar" ada
+                              (assoc (select-keys work [:account :revision]) :room room :confirm "correct horse"))))
+              (let [listing (post "/observe" ada {})]
+                (when-not (every? :observed (get-in listing [:settings :calendars room]))
+                  (post "/observe" ada {:cursor (:cursor listing)})))
+              (let [events (:events (view post ada scope))]
+                (is (= #{"ada@example.invalid" "work@example.invalid"} (set (map :calendar-label events))))
+                (is (= 2 (count (distinct (map :id events))))))
+              (remove! data)
+              (is (= ["work@example.invalid"] (mapv :calendar-label (:events (view post ada scope)))))
+              (remove! work))
             (is (nil? (choice)))
             (is (nil? (view post ada scope)))
             (is (:error (post "/room-calendar" ada start))))))
@@ -1638,9 +1663,9 @@
                   {:address address
                    :personal-calendar "primary" :binding 1 :callback-state identity
                    :begin (fn [_ state] {:url state})
-                   :complete! (fn [& _] {:subject "ada" :credential "private"})
+                   :complete! (fn [& _] {:subject address :credential "private"})
                    :open! (fn [_ _]
-                            {:subject "ada"
+                            {:subject address
                              :transport (fn [selection now]
                                           (deliver opened selection)
                                           {:observed now :from (- now 864000000) :until (+ now 864000000)
