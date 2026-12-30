@@ -212,8 +212,9 @@ the coordinator. A general two-argument merge remains available.
 ### Two writers in one Memory
 
 A merge can move the parent of a sibling fork, even if the two writers changed
-different files. Before hiring the second writer, record **all** the small text
-files it depends on, including the files it may create. For example, the writer
+different files. A reviewable diff alone cannot guarantee the merge. Check
+the settlement even after a fresh inspection. Before hiring either writer, record **all** the small text
+files each depends on, including the files it may create. For example, the writer
 reads Inputs.md and produces Summary.md.
 
 ```clojure

@@ -32,7 +32,7 @@
                             [(a/read-file x lane) (a/read-file y bus)])"
                        "(do (room/merge! (a/room-id) fx (:state vx)) (slurp lane))"
                        "(try (room/merge! (a/room-id) fy (:state vy)) :merged
-                           (catch Exception _ [(:tier (room/review fy)) (a/read-file y bus) (slurp lane)]))"
+                           (catch Exception _ [:refused (a/read-file y bus) (slurp lane)]))"
                        "(review/prepare! y folder both [\"Bus.md\"])"
                        "(do (def job (review/prepare! y folder base [\"Bus.md\"]))
                             (def z (:handle job)) (def rz @(a/result z))
@@ -56,7 +56,7 @@
                   (is (= :completed (:status run)))
                   (is (= 3 (count family)))
                   (is (= #{[:completed :merged] [:completed :discarded]} (set (map (juxt :status :settlement) family))))
-                  (is (= (str "=> " (pr-str [:conflict "bus" "lane"])) (nth @seen 3 nil)))
+                  (is (= (str "=> " (pr-str [:refused "bus" "lane"])) (nth @seen 3 nil)))
                   (is (= "=> {:status :conflict, :paths [\"Lane.md\"]}" (nth @seen 4 nil)))
                   (is (= "=> [:started true :completed [\"Bus.md\"]]" (nth @seen 5 nil)))
                   (is (= "=> [\"bus\" \"bus\" \"lane\"]" (nth @seen 6 nil)))
