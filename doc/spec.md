@@ -475,8 +475,10 @@ file would be exported from, so every part of the tree has a place in the text:
 * **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
   exactly as it was. `files_test/structural-edits`
 * **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
-  block is known only by its place in one version of the page. After a save, block selection waits
-  for the page with the saved text and its positions. `files_test/items-and-sections-are-blocks`
+  block is known only by its place in one version of the page. The index can reuse a row for
+  unchanged text or a link at the same position on the same page. Its key cannot be used to
+  address a block. After a save, block selection waits for the saved text and its positions.
+  `files_test/items-and-sections-are-blocks`, `files_test/local-keys-for-unchanged-spans`
 * **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
   earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
 * **B6** An identity is there once in a Memory. Text that repeats it is refused.
@@ -1242,6 +1244,34 @@ What makes a simulation something that others can build on:
   `world_tools_test/preview-the-opening-frame-before-any-step`,
   `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
 
+## Concurrency and publication
+
+* **O9** Work in one room can use a Memory also attached to another. The Memory orders
+  changes to its contents. The room orders its own journal and messages. Neither alone
+  can order a change with the loss of a right in the organization (R3, R4).
+  For a direct text save the host takes a file slot before opening the Memory. It checks
+  the session, actor and route under the host fence. Outside that fence it plans the
+  files, Markdown and search changes from one database value. Other rooms can post.
+  Planning creates no branch, writes no payload and publishes no facts.
+  Before staging, the host checks the same authority again under the fence. A retry of
+  the same request returns its receipt first. Otherwise a different Datahike checkpoint,
+  even at the same file revision, makes the plan stale. Keep the fence and the Memory
+  monitor through staging and publication. A failed publication can leave staged files
+  for the next writer to discard. Only publication advances the file revision and records
+  its indexes and receipt together.
+  `save_test/publishing-a-save`, `server_test/signing-out-while-a-save-is-prepared`.
+  The response uses the authority check at publication. A later change before sending
+  can withhold a receipt, so the client keeps the command id for a retry.
+  `server_test/unrelated-directory-change-cannot-mask-a-save`.
+  The server shares four slots between these preparations and large uploads. When all
+  are in use it answers busy. **Gap:** storage writes, file arrangements, Office edits
+  and room posts can still hold the instance lock.
+
+Enter the host fence before the live Memory monitor when both are needed. Never wait
+for the fence while holding that monitor. A private workspace uses its own connection.
+Finish its writes before entering the fence. A Spindel scheduling turn is neither a
+permission nor a transaction.
+
 ## Operating an instance
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
@@ -1298,6 +1328,10 @@ What makes a simulation something that others can build on:
   cannot turn a completed call into a retry. Count pending dispatcher submissions until entry.
   Report kernel pressure separately for the instance and machine pool, and slot occupancy
   and refusals from Ableger's admission state. `server_test/instance-and-machine-pressure`.
+  At selected request stages, time waiting for the instance lock separately from holding
+  it. Count the outer acquisition once even on failure. Report after release, with fixed
+  stage names. A reporting error cannot change the result of a command.
+  `server_test/admission-measurement-preserves-the-outcome`, `server_test/request-measurements`.
 * **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
@@ -1332,7 +1366,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Operation feedback | `command_status/view` shows the current command. `ui.feedback/attention` derives links to unresolved work from authorized views and `command_status/indicator` opens them (V5). `mirror_store/attention` reads only receipt counts for the owner's view. | |
 | Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
-| Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
+| Changing files in a Memory | `files/publish-batch!` and `files/plan-text` share one publication path (O9). `branches/accept!` publishes an accepted proposal. | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |

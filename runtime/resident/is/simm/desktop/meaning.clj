@@ -39,12 +39,17 @@
         settings (dissoc (lesart/settings (keys (filter (comp #{33188 33261} :mode val) tree)) text) :unreadable)]
     (into [code/clojure] (map #(versioned settings %)) (lesart/readers (assoc settings :formats formats)))))
 
+(defn readers-at-head [conn]
+  (if-let [id (:geschichte.commit/id (repo/head-commit conn))]
+    (readers (repo/source-view conn id))
+    (readers {:tree {}})))
+
 (defn index!
   "Bring the index of main up to date, and return the readers it is made with.
    Reads nothing again unless something is missing."
   [conn]
   (let [{:geschichte.commit/keys [id]} (repo/head-commit conn)
-        readers (readers (if id (repo/source-view conn id) {:tree {}}))]
+        readers (readers-at-head conn)]
     (when id
       (let [{:code.ref/keys [commit] indexed :code.ref/readers} (d/entity @conn [:code.ref/name repo/default-branch])]
         (when-not (and (= id (:geschichte.commit/id commit))

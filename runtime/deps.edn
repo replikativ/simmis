@@ -15,7 +15,9 @@
         org.replikativ/yggdrasil {:mvn/version "0.5.70"}
         org.replikativ/datahike {:mvn/version "0.8.2083"
                                  :exclusions [is.simm/partial-cps]}
-        org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
+        org.replikativ/geschichte {:git/url "https://github.com/replikativ/geschichte.git"
+                                   :git/sha "9b6b2055ae933b6fcb62d60514f869d78b0d46dd"
+                                   :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.9"}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}

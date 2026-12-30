@@ -1,6 +1,6 @@
 (ns is.simm.desktop.files
   "One dedicated Geschichte main branch per Memory. The host admits a path
-   and holds its policy fence until publication. This store owns its entire
+   and orders publication with policy changes. Each workspace owns its entire
    working tree and index. Readers see only published commits."
   (:require [clojure.java.io :as io]
             [clojure.set :as set]
@@ -571,22 +571,44 @@
 (defn- publish [db plan row facts]
   (into (conj (repo/prepared-commit-tx db plan) row) facts))
 
-(defn- prepare! [conn author message writes]
+(defn- plan-files [conn author message writes]
   ;; This store owns the working tree and index. Whatever an interrupted
   ;; preparation has left in them is undone, also on an unborn branch.
-  (try (repo/prepare-files conn writes {:author author :message message :discard-changes? true})
+  (try (repo/plan-files conn writes {:author author :message message :discard-changes? true})
        (catch clojure.lang.ExceptionInfo e
          (check (not= :geschichte.tree/path-conflict (:type (ex-data e))) :conflict)
          (throw e))))
 
-(defn publish-batch!
-  "The one way to change a Memory in place. `plan!` gets the Memory as it is and
-   returns `[files facts]`: content by path, nil where a file goes, and what else
-   to record in the same transaction. A command that was published before returns
-   its first receipt and plans nothing. `:onto` is a later revision than the basis
-   of the command, for a plan that compares every file itself. The caller holds
-   the fence of its policy."
-  [conn actor {:keys [command basis path] :as cmd} plan! & {:keys [message onto]}]
+(defn- file-facts [db sources index extra]
+  (let [docs (into {} (for [[p text] sources
+                            :let [content (get-in index [p :content])]]
+                        (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
+        text #(when-not (bytes? %) %)
+        named (remove (comp binary? key))
+        rows (managed/changes db (update-vals (into {} sources) text) #(contains? index %))]
+    (-> (into (vec rows) extra)
+        (into (kg/changes db (into {} (comp named (map (fn [[p [t content]]] [p [(text t) content]]))) docs)))
+        (into (finder/changes db (update-vals (into {} named sources) text))))))
+
+(defn- commit-batch! [conn stage! row writes readers facts]
+  (let [plan (try (stage! conn)
+                  (catch clojure.lang.ExceptionInfo e
+                    (check (not= ::repo/stale-preparation (:type (ex-data e))) :stale)
+                    (throw e)))
+        target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
+        semantic (when (:commit plan)
+                   (or (code/commit-tx @conn plan writes {:readers readers})
+                       (throw (ex-info "Memory index needs repair" {:reason :unavailable}))))
+        facts (cond-> (into facts semantic)
+                (not= target (:head plan)) (conj {:kg/cut (str target)}))]
+    (d/transact conn [[:db.fn/call publish plan (assoc row :file-save/revision target) facts]])
+    (meaning/index! conn)
+    target))
+
+(defn- plan-batch
+  "Compute the projection from one snapshot. The returned function requires
+   current authority and checks for a winning receipt before it stages."
+  [db actor {:keys [command basis path] :as cmd} plan! message onto]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
   (let [basis (or onto basis)
@@ -598,66 +620,72 @@
                               (when-not (and (::large (meta cmd)) (:create-only cmd)) basis) path
                               (cond (::large (meta cmd)) [:large (::large (meta cmd)) (:create-only cmd)]
                                     (:base64 cmd) [:upload (:base64 cmd) (:create-only cmd)]
-                                    :else (:text cmd))]))]
-    (locking conn
-      (let [revision
-            (if-let [prior (d/entity @conn [:file-save/id id])]
-              (do (check (= digest (:file-save/digest prior)) :conflict)
-                  (:file-save/revision prior))
-              (do (check (= basis (head conn)) :stale)
-                  (when (:create-only cmd)
-                    (check (or (= basis "empty") (nil? (get (repo/tree-at conn (parse-uuid basis)) path))) :conflict))
-                  (let [snapshot (atom @conn)
-                        [sources recorded] (plan! snapshot)
-                        sources (with-attributes snapshot basis sources (= :arrange-files (:op cmd)))
-                        writes (into {}
-                                     (for [[p value] sources]
-                                       [p (cond
-                                            (and (nil? value) (= :arrange-files (:op cmd)))
-                                            (do (check-path! p) nil)
-                                            (or (binary? p) (bytes? value))
-                                            (do (binary-path! p) (binary-bytes p value))
-                                            :else (write-bytes p value))]))
-                        message (or message (str "Save " path))
-                        readers (meaning/index! conn)
-                        ;; Somebody else can have made what this person answers for.
-                        plan (prepare! conn (or (::author (meta cmd)) (author conn actor)) message writes)
-                        target (or (get-in plan [:commit :geschichte.commit/id]) (:head plan))
-                        row {:file-save/id id :file-save/actor actor
-                             :file-save/digest digest :file-save/revision target}
-                        index (repo/index-tree conn)
-                        semantic (when (:commit plan)
-                                   (or (code/commit-tx @conn plan writes {:readers readers})
-                                       (throw (ex-info "Memory index needs repair" {:reason :unavailable}))))
-                        docs (into {} (for [[p text] sources
-                                           :let [content (get-in index [p :content])]]
-                                       (do (check (if text content (nil? content)) :unavailable) [p [text content]])))
-                        ;; Links and search know the text of a file. One that no
-                        ;; longer has any leaves them.
-                        text #(when-not (bytes? %) %)
-                        named (remove (comp binary? key))
-                        rows (managed/changes @snapshot (update-vals (into {} sources) text) #(contains? index %))
-                        facts (into (into (into (vec rows) recorded)
-                                          (kg/changes @snapshot
-                                                      (into {} (comp named (map (fn [[p [t content]]] [p [(text t) content]]))) docs)))
-                                    (finder/changes @snapshot (update-vals (into {} named sources) text)))]
-                    (check (= basis (or (some-> (:head plan) str) "empty")) :stale)
-                    (d/transact conn [[:db.fn/call publish plan row
-                                       (cond-> (into facts semantic)
-                                         (not= target (:head plan)) (conj {:kg/cut (str target)}))]])
-                    ;; The commit may have changed how files are called.
-                    (meaning/index! conn)
-                    target)))]
-        {:receipt (cond-> {:command command :revision (str revision)}
-                    path (assoc :path path))}))))
+                                    (:inline cmd) [:inline (:text cmd)]
+                                    :else (:text cmd))]))
+        receipt (fn [revision]
+                  {:receipt (cond-> {:command command :revision (str revision)}
+                              path (assoc :path path))})
+        recorded (fn [db]
+                   (when-let [prior (d/entity db [:file-save/id id])]
+                     (check (= digest (:file-save/digest prior)) :conflict)
+                     (receipt (:file-save/revision prior))))
+        snapshot (atom db)]
+    (if (recorded db)
+      (fn [conn] (or (recorded @conn) (check false :stale)))
+      (do
+        (check (= basis (head snapshot)) :stale)
+        (when (:create-only cmd)
+          (check (or (= basis "empty") (nil? (get (repo/tree-at snapshot (parse-uuid basis)) path))) :conflict))
+        (let [[sources extra] (plan! snapshot)
+              sources (with-attributes snapshot basis sources (= :arrange-files (:op cmd)))
+              writes (into {}
+                           (for [[p value] sources]
+                             [p (cond
+                                  (and (nil? value) (= :arrange-files (:op cmd))) (do (check-path! p) nil)
+                                  (or (binary? p) (bytes? value)) (do (binary-path! p) (binary-bytes p value))
+                                  :else (write-bytes p value))]))
+              {:keys [index stage!]} (plan-files snapshot (or (::author (meta cmd)) (author snapshot actor))
+                                                (or message (str "Save " path)) writes)
+              readers (meaning/readers-at-head snapshot)
+              facts (file-facts db sources index extra)
+              row {:file-save/id id :file-save/actor actor :file-save/digest digest}]
+          (fn [conn]
+            (or (recorded @conn)
+                (receipt (commit-batch! conn stage! row writes readers facts)))))))))
+
+(defn publish-batch!
+  "The one way to change a Memory in place. `plan!` gets the Memory as it is and
+   returns `[files facts]`: content by path, nil where a file goes, and what else
+   to record in the same transaction. A command that was published before returns
+   its first receipt and plans nothing. `:onto` is a later revision than the basis
+   of the command, for a plan that compares every file itself. The caller holds
+   the policy fence for live changes or owns a private workspace and checks
+   permission before publishing it."
+  [conn actor cmd plan! & {:keys [message onto]}]
+  (locking conn
+    ((plan-batch @conn actor cmd plan! message onto) conn)))
+
+(defn- source-plan [db actor {:keys [path text] :as cmd} refuse!]
+  (check (utf8? text) :invalid)
+  (check (not (large/pointer (.getBytes ^String text StandardCharsets/UTF_8))) :invalid)
+  (plan-batch db actor cmd (fn [snapshot] (when refuse! (refuse! snapshot)) [{path text}]) nil nil))
 
 (defn commit-source!
   "Save a file as text. `refuse!` may look at the Memory first, and throws."
-  [conn actor {:keys [path text] :as cmd} & [refuse!]]
-  (check (utf8? text) :invalid)
-  ;; That would be read as the large file that it stands for.
-  (check (not (large/pointer (.getBytes ^String text StandardCharsets/UTF_8))) :invalid)
-  (publish-batch! conn actor cmd (fn [snapshot] (when refuse! (refuse! snapshot)) [{path text}])))
+  [conn actor cmd & [refuse!]]
+  (locking conn ((source-plan @conn actor cmd refuse!) conn)))
+
+(defn plan-text
+  "Prepare a direct text save. Invoke the result under policy then Memory lock."
+  [db actor {:keys [path basis text] :as cmd}]
+  (check-path! path)
+  (check (not (or (managed/reserved? path) (:create-only cmd) (::large (meta cmd))
+                  (some #(contains? cmd %) [:base64 :edits :correction]))) :invalid)
+  (source-plan db actor cmd
+               (when (:inline cmd)
+                 (fn [snapshot]
+                   (check (kg/markdown? path) :invalid)
+                   (outline/check-inline! (source snapshot path basis) text)))))
 
 (defn- decode-upload [encoded]
   (check (string? encoded) :invalid)
@@ -687,18 +715,11 @@
         (publish-batch! conn actor cmd
           (fn [snapshot]
             [{path (package/correct (file-bytes snapshot path basis) correction (:replacement correction))}])))
-    (let [upload? (contains? cmd :base64)
-        _ (check (and (not= upload? (contains? cmd :text))
-                      (or upload? (not (:create-only cmd)))
-                      (not (and upload? (:inline cmd)))) :invalid)
-        raw (when upload? (decode-upload (:base64 cmd)))]
-    (if (or (binary? path) (and raw (nil? (decode raw))))
-      (do (check upload? :invalid)
-          (publish-batch! conn actor cmd (fn [_] [{path raw}])))
-      (let [text (if raw (decode raw) (:text cmd))]
-        (commit-source!
-         conn actor (assoc cmd :text text)
-         (fn [snapshot]
-           (when (:inline cmd)
-             (check (kg/markdown? path) :invalid)
-             (outline/check-inline! (source snapshot path basis) text)))))))))))
+    (if (contains? cmd :text)
+      (locking conn ((plan-text @conn actor cmd) conn))
+      (do
+        (check (not (:inline cmd)) :invalid)
+        (let [raw (decode-upload (:base64 cmd))]
+          (if-let [text (when-not (binary? path) (decode raw))]
+            (commit-source! conn actor (assoc cmd :text text))
+            (publish-batch! conn actor cmd (fn [_] [{path raw}]))))))))))

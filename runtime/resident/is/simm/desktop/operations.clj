@@ -699,14 +699,21 @@
     :save-file (files/save! conn actor (dissoc cmd :op))
     (collections/write! conn actor cmd)))
 
-(defn- file-operation! [host actor {:keys [op room memory generation revision path command proposal] :as cmd}]
-  (let [{:keys [catalog scope]} (directory-view host actor)
-        action (if (#{:file-history :files :file-receipt :wiki :knowledge :code :book-report :create-book} op) :read :decide)
-        basis (if room
-                (memory/admit catalog scope room [memory :main] action)
+(defn- file-basis! [host actor {:keys [room memory generation]} action]
+  (let [basis (if room
+                (let [{:keys [catalog scope]} (directory-view host actor)]
+                  (memory/admit catalog scope room [memory :main] action))
                 (do (require! (access/memory-can? host actor :manage memory) :denied)
-                    {:generation directory/owned-generation}))]
+                    (let [db @(:organization host)]
+                      {:generation directory/owned-generation
+                       :epoch (organization/epoch db (access/id actor))
+                       :ownership (organization/ownership db (access/id memory))})))]
     (require! (= generation (:generation basis)) :stale)
+    basis))
+
+(defn- file-operation! [host actor {:keys [op room memory generation revision path command proposal] :as cmd}]
+  (let [action (if (#{:file-history :files :file-receipt :wiki :knowledge :code :book-report :create-book} op) :read :decide)]
+    (file-basis! host actor cmd action)
     ;; It cannot be undone, so only the owner starts a book.
     (when (= op :create-book) (require! (access/memory-can? host actor :manage memory) :denied))
     (when (and (= op :arrange-files) (#{"hide" "show"} (:kind cmd)))
@@ -721,7 +728,7 @@
         (let [target (room-host host room)
               authorize! (fn []
                            (locking (:fence host)
-                             (require! (and target (= memory (native catalog room))
+                             (require! (and target (= memory (native (:catalog (directory-view host actor)) room))
                                             (can? target actor :admin)) :denied)))]
           (authorize!)
           (notebook/submit!
@@ -1514,12 +1521,15 @@
             (link-history host actor op args reply)
             reply))))))
 
+(defn- text-save? [op args]
+  (and (= op :save-file) (map? args) (nil? (:proposal args)) (contains? args :text)))
+
 (defn slow?
-  "Whether a command reads or merges whole trees, or commits to a branch. Call it
-   outside the fence, which it enters by itself to check what the person may do
-   and to publish."
+  "Call these commands outside the fence. They enter it themselves to check
+   what the person may do and to publish."
   [op args]
-  (or (#{:simulation-job :draft-trial} op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
+  (or (text-save? op args)
+      (#{:simulation-job :draft-trial} op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
       (and (some? (:proposal args)) (contains? contract/file-ops op) (not= :file-receipt op))))
 
 (defn prepare-views!
@@ -1612,11 +1622,65 @@
                                               :alternatives alternatives))))
     reply))
 
-(defn- proposal-operation! [host actor op args]
+(defn with-file-slot
+  "Bound work done outside the fence on behalf of HTTP clients. Embedded
+   callers without a pool control their own concurrency. Never wait here."
+  [{:keys [^java.util.concurrent.Semaphore uploads]} f]
+  (cond
+    (nil? uploads) (f)
+    (not (.tryAcquire uploads)) {:error :busy}
+    :else (try (f) (finally (.release uploads)))))
+
+(def ^:dynamic *published!*
+  "The request's response check may take its cut here, under the same fence
+   as the last authorization. Never carry this hook into background work."
+  nil)
+
+(defn with-admission!
+  "Measure the outer acquisition only. Reporting runs after release, even
+   on failure, and cannot turn a committed command into a retry."
+  [{:keys [fence measure-fence!]} stage f]
+  (if (and measure-fence! (not (Thread/holdsLock fence)))
+    (let [entered (volatile! nil)
+          finished (volatile! nil)
+          start (System/nanoTime)]
+      (try
+        (locking fence
+          (vreset! entered (System/nanoTime))
+          (try (f) (finally (vreset! finished (System/nanoTime)))))
+        (finally
+          (when-let [end @finished]
+            (try (measure-fence! stage (- @entered start) (- end @entered))
+                 (catch Exception _ nil))))))
+    (locking fence (f))))
+
+(defn- save-text! [{:keys [file-conn current-session? notify!] :as host} actor args]
+  (with-file-slot host
+    (fn []
+      (let [admit! (fn []
+                     (require! (and (or (nil? current-session?) (current-session?))
+                                    (can? host actor :signed-in)) :denied)
+                     (file-basis! host actor args :decide))
+            grant (with-admission! host :save-check admit!)
+            live (file-conn (:memory args))
+            publish! (files/plan-text @live actor args)]
+        (with-admission! host :save-publish
+          (fn []
+            (require! (= grant (admit!)) :stale)
+            (require! (not (large/full? (:organization host))) :space)
+            (let [result (locking live (publish! live))]
+              (notify!)
+              (when *published!* (*published!*))
+              result)))))))
+
+(defn- slow-operation! [host actor op args]
   (try
     (let [[_ _ props required] (get (catalog) op)]
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
+        :save-file (if (text-save? op args)
+                     (save-text! host actor args)
+                     (draft-operation! host actor op args))
         :draft-trial (draft-trial! host actor args)
         :simulation-job (simulation-job! host actor args)
         :read-proposal
@@ -1632,7 +1696,8 @@
         (draft-operation! host actor op args)))
     (catch Exception e
       (or (some->> (not-empty (select-keys (ex-data e) [:reason :problem])) (#(set/rename-keys % {:reason :error})))
-          (do (log/error ::proposal-failed "A proposal command failed" {:op op :error (ex-message e)})
+          (do (log/error ::operation-failed "An operation failed"
+                         {:op op :reason (or (organization/reason e) (class e))})
               {:error :unavailable})))))
 
 (defn invoke! [host actor op args]
@@ -1640,7 +1705,7 @@
     (not (and (map? args) (get (catalog) op) (can? host actor :signed-in))) {:error :denied}
     (and (some #{:command} (last (get (catalog) op))) (not (contract/always-ops op)) (large/full? (:organization host))) {:error :space}
     (contract/organization-ops op) (organize! host actor op args)
-    (slow? op args) (proposal-operation! host actor op args)
+    (slow? op args) (slow-operation! host actor op args)
     (and (#{:receipt :recover} op) (nil? (:room args)))
     (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
       (recover! host actor op args)

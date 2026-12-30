@@ -188,6 +188,9 @@
                (= (:epoch session) (epoch host actor)) (ops/can? host actor :signed-in))
       session)))
 
+(defn- session-host [host token actor]
+  (assoc host :current-session? #(= actor (:actor (active host token)))))
+
 (defn- call-membership [{:keys [lookup organization]} actor room]
   (when-let [desk (and (access/id room) (lookup room))]
     (when (access/can? desk actor :read)
@@ -208,7 +211,7 @@
       (do (swap! sessions (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
                                          (str "Bearer " token)
                                          {:actor actor :until (+ now session-ms) :epoch (epoch host actor)
-                                          :mcp (mcp/session host actor)})))
+                                          :mcp (mcp/session (session-host host (str "Bearer " token) actor) actor)})))
           {:token token :actor actor :name name})
       {:error :login})))
 
@@ -489,16 +492,16 @@
           (send-large! exchange found {"Content-Type" mime "Cache-Control" "no-store"}))
       (reply! exchange 404 {}))))
 
-(defn- receive-file! [{:keys [uploads] :as host} ^HttpExchange exchange ticket]
+(defn- receive-file! [host ^HttpExchange exchange ticket]
   (let [{:keys [token upload size]} (once! host ticket :upload)
         actor (when upload (:actor (active host token)))]
     (cond
       (nil? actor) (reply! exchange 404 {})
       (not= (str size) (.getFirst (.getRequestHeaders exchange) "Content-Length")) (reply! exchange 400 {:error :invalid})
-      (not (.tryAcquire ^java.util.concurrent.Semaphore uploads)) (reply! exchange 200 {:error :busy})
-      :else (try (reply! exchange 200 (ops/upload! host actor upload (.getRequestBody exchange) size
-                                                         #(= actor (:actor (active host token)))))
-                 (finally (.release ^java.util.concurrent.Semaphore uploads))))))
+      :else (reply! exchange 200
+                    (ops/with-file-slot host
+                      (fn [] (ops/upload! host actor upload (.getRequestBody exchange) size
+                                         #(= actor (:actor (active host token))))))))))
 
 (defn- take-file! [host ^HttpExchange exchange ticket]
   (let [{:keys [token file]} (once! host ticket :file)
@@ -586,7 +589,7 @@
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (if (= :discuss-conversation (:op data))
                              (controlled-mail/discuss! host actor (dissoc data :op))
-                             (ops/invoke! host actor (:op data) (dissoc data :op)))
+                             (ops/invoke! (session-host host token actor) actor (:op data) (dissoc data :op)))
                 "/mcp" (mcp/handle! mcp data)
                 {:error :invalid}))
         respond (fn [result]
@@ -600,17 +603,17 @@
                         [mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
                                       ["application/octet-stream" (:download result)]
                                       (encode exchange result))]
-                    (case (locking fence
-                            (if limited?
-                              (if-let [{:keys [path]} (client/current host token)]
-                                (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
-                                  :changed :ok)
-                                :expired)
-                              (cond (not (active host token)) :expired
-                                    (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
-                                         (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
-                                    (and @cut (not= @cut (version))) :changed
-                                    :else :ok)))
+                    (case (ops/with-admission! host :response
+                            #(if limited?
+                               (if-let [{:keys [path]} (client/current host token)]
+                                 (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
+                                   :changed :ok)
+                                 :expired)
+                               (cond (not (active host token)) :expired
+                                     (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
+                                          (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
+                                     (and @cut (not= @cut (version))) :changed
+                                     :else :ok)))
                       :ok (respond! exchange 200 mime body)
                       :changed (reply! exchange 200
                                        (if (= uri "/mcp")
@@ -689,10 +692,10 @@
         (connections/prepare! host signed-in data)
         (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
         (respond
-          (locking fence
-            (when-let [{:keys [actor]} (active host token)]
-              (vreset! cut (version))
-              (snapshot host actor data cursor @cut)))))
+          (ops/with-admission! host :observe
+            #(when-let [{:keys [actor]} (active host token)]
+               (vreset! cut (version))
+               (snapshot host actor data cursor @cut)))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host
@@ -708,18 +711,23 @@
         (when-let [{:keys [actor mcp]} (locking fence
                                          (vreset! cut (version))
                                          (active host token))]
-          (run actor mcp)))
+          (binding [ops/*published!* #(vreset! cut (version))]
+            (run actor mcp))))
       :else
       (respond
         (ops/with-room-openings!
           (fn []
-            (locking fence
-              (when-let [{:keys [actor mcp]} (active host token)]
-                ;; Time alone can expire a schedule while the journal is being read.
-                (when calendar? (vreset! cut (version)))
-                (let [result (run actor mcp)]
-                  (when-not @cut (vreset! cut (version)))
-                  result))))
+            (ops/with-admission! host
+              (case uri
+                "/command" (case (:op data) :post :post :workspace :workspace :command)
+                "/mcp" :mcp
+                :other)
+              #(when-let [{:keys [actor mcp]} (active host token)]
+                 ;; Time alone can expire a schedule while the journal is being read.
+                 (when calendar? (vreset! cut (version)))
+                 (let [result (run actor mcp)]
+                   (when-not @cut (vreset! cut (version)))
+                   result))))
           (if (= uri "/mcp")
             {:jsonrpc "2.0" :id (:id data) :error {:code -32000 :message "Room unavailable"}}
             {:error :unavailable}))))))
@@ -1163,6 +1171,7 @@
                                   :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
+                                  :measure-fence! (when metrics-token health/measure-fence!)
                                   :health (health/service path {:diagnostic-stats (:stats observer)
                                                                :machine-group (:machine-group machines)
                                                                :pool-stats (:pool-stats machines)
