@@ -15,6 +15,15 @@
       {:state (atom (or (read!) {})) :write! write! :busy (atom false)})
     (catch Exception _ {:state (atom {:outcome :locked})})))
 
+(defn- grants [host actor {:keys [sync delivery] :as offer}]
+  (into {}
+        (for [[key permission] (cond-> {}
+                                (= sync {:connection true}) (assoc :reader :mail-read)
+                                (= delivery {:via :gmail :connection true}) (assoc :send-gmail! :mail-send))
+              :let [target (google/mail-target actor offer permission)]]
+          [key [target (when-let [revision (get-in host [:external-accounts :revision])]
+                         (revision target))]])))
+
 (defn service [{:keys [mail reviewers] :as host}]
   (let [open (memoize #(account host %1 %2))]
     (into {}
@@ -29,7 +38,8 @@
                                         (and (string? credential-file) (not= credential-file (:credential-file sync))
                                              (= #{:via :credential-file} (set (keys delivery))))))
                                (and (= via :smtp) (string? credential-file) (= #{:via :credential-file :host :port} (set (keys delivery))))))]
-            [[actor (str id)] (assoc (open actor address) :via via :offer offer)]))))
+            [[actor (str id)] (assoc (open actor address) :via via :offer offer
+                                     :ready? #(every? second (vals (grants host actor offer))))]))))
 
 (defn- save! [host actor {:keys [state write!]} result]
   (try
@@ -47,15 +57,6 @@
     (let [{:keys [messages replies observed]} (mail/observe host actor request nil)]
       {:target (some #(when (= message (:id %)) %) messages)
        :reply (get replies message) :origin {:observed observed}})))
-
-(defn- grants [host actor {:keys [sync delivery] :as offer}]
-  (into {}
-        (for [[key permission] (cond-> {}
-                                (= sync {:connection true}) (assoc :reader :mail-read)
-                                (= delivery {:via :gmail :connection true}) (assoc :send-gmail! :mail-send))
-              :let [target (google/mail-target actor offer permission)]]
-          [key [target (when-let [revision (get-in host [:external-accounts :revision])]
-                         (revision target))]])))
 
 (defn- plan [host actor active? {:keys [action basis] :as data}
              {:keys [state busy via offer]}]

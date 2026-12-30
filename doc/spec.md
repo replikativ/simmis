@@ -214,7 +214,11 @@ added there.
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
   A private mail sync (R13) can use a matching read connection by separate approval.
   Each real reply (E9) still needs its own review and separate sending permission.
-  `server_test/private-external-permissions`, `server_test/connected-mail-sync`
+  A definitive provider rejection ends that permission even if the person has
+  left the check. A temporary outage allows a retry. An open conversation offers
+  sending only while the required connections are available.
+  `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
+  `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
 
 ## Pages and blocks
 

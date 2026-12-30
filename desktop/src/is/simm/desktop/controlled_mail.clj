@@ -459,7 +459,7 @@
             (cond-> (select-keys item [:messages :owner? :valid-until])
               (org/can? db person :contribute [:room (parse-uuid room)]) (assoc :can-suggest? true)
               suggestion (assoc :suggestion suggestion)
-              account (assoc :sender {:from (get-in account [:offer :address]) :via (:via account)
+              (mail/delivery-ready? account) (assoc :sender {:from (get-in account [:offer :address]) :via (:via account)
                                       :outcome (if (some-> account :busy deref) :sending (:outcome @(:state account)))}))))
         (let [items (->> approved
                          (filter (fn [[_ {:keys [audience]}]] (= room (str (:room audience)))))
