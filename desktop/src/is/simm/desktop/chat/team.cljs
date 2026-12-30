@@ -256,6 +256,7 @@
         rows (external/interleaved state chat (:older workspace))
         from-group? (set (get-in state [:external :from-group]))
         unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
+        refused (when-not root (session/refused (assoc workspace :chat raw-chat)))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
         (el/div {}
@@ -382,6 +383,7 @@
                             (models/additions state dispatch! model-run)))
                         (models/stream state id)
                         (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
+                        (when (and (= id (:id refused)) (not= id (:id unanswered))) (models/allow state dispatch! refused))
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
                           (when (:edit may)

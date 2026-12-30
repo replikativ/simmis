@@ -253,7 +253,7 @@
 (def ^:private refusals
   {:no-credit "The owner of the room has no credit left, so nobody could answer."
    :room-spent "The room has spent its limit for this month, so nobody could answer."
-   :denied "You cannot ask this assistant. The owner of the room decides who may, in Room settings."})
+   :denied "You cannot ask this assistant yet. The owner of the room sees your question there and can allow it."})
 
 (defn- plainly [s] (-> (java.text.Normalizer/normalize s java.text.Normalizer$Form/NFD) (str/replace #"\p{M}+" "") str/lower-case))
 
