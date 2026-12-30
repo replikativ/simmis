@@ -838,7 +838,9 @@
     (is (= local (session/forget-sources local)))))
 
 (deftest private-file-previews-leave-with-settings
-  (doseq [reply [{:pending true} {:text "confidential"}]]
+  (is (= 300000 (session/mirror-timeout-ms {:page "folder"})))
+  (is (= 60000 (session/mirror-timeout-ms {:head "revision" :text "confidential"})))
+  (doseq [reply [{:pending true} {:page "folder"} {:text "confidential"}]]
     (let [shown {:layout (layout/step (layout/initial) [:open :settings])
                  :enquiries {:mirror-reply reply}}
           step #(session/change-layout %1 layout/step %2)

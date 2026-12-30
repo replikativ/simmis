@@ -4,7 +4,6 @@
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.drive-import :as drive]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.file-sources :as sources]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.git-exchange :as git]
             [is.simm.desktop.google-read :as google]
@@ -144,7 +143,7 @@
                                     (cond-> (file-row id)
                                       (= id "big") (assoc :size (str files/max-bytes))
                                       (and @changed? (= id "b") (seq @downloads)) (assoc :version "2")))))))]
-               (drive/transport "fixture" #(deref live?)))
+               (:import! (drive/transport "fixture" #(deref live?))))
         selection {:files ["a" "b" "big"]}
         {:keys [batches read!]} (scan selection)]
     (is (= [["a" "b"] ["big"]] (mapv #(mapv :id %) batches)))
@@ -183,15 +182,3 @@
     (reset! busy? true)
     (is (thrown? Exception ((:finish! plan))))
     (is (= 1 @starts))))
-
-(deftest labels-do-not-own-private-history
-  (let [connection {:person (str (random-uuid)) :provider :google :address "ada@example.invalid"}
-        config {:label "Plans" :connection connection :selection {:folders ["team"]}}
-        host {:account-offers [(assoc connection :permission :drive-read :accepts-mirror? drive/accepts?)]
-              :external-accounts {:current (constantly {:revision "connected"})}}
-        id (fn [config]
-             (let [service (sources/service host [config] :accepts-mirror? (constantly {}) nil)]
-               (:id (first ((:settings service) (:person connection))))))]
-    (is (seq (id config)))
-    (is (= (id config) (id (assoc config :label "Next quarter"))))
-    (is (not= (id config) (id (assoc config :selection {:folders ["other"]}))))))

@@ -3,6 +3,11 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as panes]))
 
+(defn mirror-timeout-ms [reply]
+  ;; The folder form stays open for the life of the host page. File
+  ;; listings and content have a shorter preview window.
+  (if (:page reply) 300000 60000))
+
 (defn forget-sources [state]
   (cond-> (update state :enquiries dissoc :room-mail :external :mirror-reply)
     (get-in state [:enquiries :activity :data :schedule])
