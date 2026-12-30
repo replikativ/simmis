@@ -19,6 +19,7 @@
             [is.simm.desktop.run-family :as family]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call budget fixture join! native texts decide!]]
             [is.simm.desktop.steps :as steps]
+            [is.simm.desktop.speaker :as speaker]
             [is.simm.room-query :as room-query]
             [is.simm.rooms.journal :as journal]
             [jsonista.core :as json]))
@@ -625,19 +626,46 @@
 
 (deftest failed-boundaries-preserve-the-error-without-logging-its-contents
   (let [id (uuid)
-        failure (ex-info "private provider message" {:token "private value"})
+        failure (ex-info "private provider message" {:reason :private :token "private value"})
         fail (fn [& _] (throw failure))
+        turn {:run id :status :completed :response (uuid)}
+        host {:state (atom {:turns {id turn}}) :room-id (uuid)}
         events (atom [])
-        host {:state (atom {:turns {id {:run id :status :completed}}}) :room-id (uuid)}]
+        result! #(#'turn/result! host id {})
+        publish! #(#'turn/publish! host turn)]
     (binding [trove/*log-fn* (fn [_ _ level kind event]
-                                        (swap! events conj [level kind @event]))]
-      (with-redefs-fn {#'turn/record-result! fail}
-        #(is (identical? failure (try (#'turn/result! host id {}) (catch Throwable t t)))))
-      (with-redefs-fn {#'turn/entitled? (constantly true) #'turn/request! fail}
-        #(is (identical? failure (try (#'turn/publish! host (get-in @(:state host) [:turns id]))
-                                      (catch Throwable t t)))))
-      (with-redefs [allowance/settle! fail] (allowance/try-settle! host)))
-    (is (= [[:error ::turn/result-failed] [:error ::turn/publication-failed] [:warn ::allowance/settle-deferred]]
-           (mapv #(subvec % 0 2) @events)))
-    (is (= [id id] (mapv #(get-in % [2 :data :run]) (take 2 @events))))
-    (is (not (str/includes? (pr-str @events) "private")))))
+                               (swap! events conj [level kind @event]))]
+      (with-redefs-fn {#'turn/entitled? (constantly true) #'turn/request! (constantly {})
+                       #'d/messages (constantly []) #'turn/reconcile (constantly {})
+                       #'d/reply (constantly {}) #'speaker/ensure-post! (constantly {})}
+        (fn []
+          (doseq [[f op kind stage] [[result! #'d/messages ::turn/result-failed :evidence]
+                                     [result! #'turn/reconcile ::turn/result-failed :receipt]
+                                     [result! #'journal/record! ::turn/result-failed :record-result]
+                                     [publish! #'turn/request! ::turn/publication-failed :request]
+                                     [publish! #'d/reply ::turn/publication-failed :reply]
+                                     [publish! #'speaker/ensure-post! ::turn/publication-failed :post]
+                                     [publish! #'journal/record! ::turn/publication-failed :acknowledge]]]
+            (testing (name stage)
+              (reset! events [])
+              (with-redefs-fn {op fail}
+                #(is (identical? failure (try (f) (catch Throwable t t)))))
+              (is (= [[:error kind {:run id :stage stage :reason :unknown :exception "clojure.lang.ExceptionInfo"}]]
+                     (mapv (fn [[level event data]] [level event (:data data)]) @events)))
+              (is (not (str/includes? (pr-str @events) "private")))))))
+      (reset! events [])
+      (with-redefs [allowance/settle! fail] (allowance/try-settle! host))
+      (is (= [[:warn ::allowance/settle-deferred]] (mapv #(subvec % 0 2) @events)))
+      (is (not (str/includes? (pr-str @events) "private"))))))
+
+(deftest failed-program-transfers-report-once
+  (doseq [[stage kind status] [[:restore ::turn/restore-failed :failed]
+                               [:checkpoint ::turn/checkpoint-failed :interrupted]]]
+    (let [events (atom [])]
+      (binding [trove/*log-fn* (fn [_ _ _ event data]
+                                 (swap! events conj [event (:stage (:data @data)) (:reason (:data @data))]))]
+        (with-redefs-fn {#'turn/work! (fn [_ _ _ stage!]
+                                        (stage! stage)
+                                        (throw (java.io.IOException. "private")))}
+          #(is (= status (:status (#'turn/perform! {} {:run (uuid)} nil)))))
+        (is (= [[kind stage :io]] @events))))))

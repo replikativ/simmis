@@ -227,7 +227,18 @@ One Run can produce several events. In Docker logs, search for the suffix (for e
 `::publication-failed`) alongside the namespace. The log includes the Run id.
 A failure to publish can follow a successful model call. Check the Run receipt in room Activity
 before asking the agent again. For `result-failed` or `unsettled`, verify recovery and charges first.
-An `execution-failed` warning alone cannot identify a provider issue.
+Use the stage in the log to decide what to verify.
+
+| Stage | What to check |
+|---|---|
+| `restore` | The agent was not hired. Check the previous program checkpoint. |
+| `checkpoint` | The Run completed. Check which programs were saved before starting another Run. |
+| `evidence`, `receipt`, `record-result` | Check tool evidence, settlement or the result journal respectively. A missing acknowledgement can follow a successful write. |
+| `request`, `reply` | Check the original request and reply construction. This attempt did not reach insertion. |
+| `post`, `acknowledge` | Insertion is uncertain at `post`. At `acknowledge` the reply was already ensured. Reconcile the message and journal before retrying. |
+
+A reason of `unknown` means no recognized typed cause was available. An `execution-failed`
+warning alone cannot identify a provider issue.
 
 `ScheduleTrouble` fires after three minutes of a reported fault or a fixed schedule running over
 two minutes late. Check `simmis_schedule_faults` and `simmis_schedule_lag_seconds` in Grafana.

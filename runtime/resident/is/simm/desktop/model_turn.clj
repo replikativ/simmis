@@ -266,22 +266,34 @@
   [host turn]
   (access/asks? host (:actor turn) (:agent turn)))
 
+(defn- diagnostic [run stage e]
+  ;; No provider text, user data or open-ended reason from ex-data.
+  {:run run :stage stage :exception (.getName (class e))
+   :reason (or (#{:stale :denied :missing :conflict :busy :limit} (:reason (ex-data e)))
+               (cond (instance? java.util.concurrent.TimeoutException e) :timeout
+                     (instance? java.net.SocketTimeoutException e) :timeout
+                     (instance? java.io.IOException e) :io
+                     :else :unknown))})
+
 (defn- checked!
-  "Report a failure at the boundary that observed it. Preserve the original
-   throwable for recovery. Neither its message nor its data belongs in the log."
-  [kind run f]
+  "Preserve the original throwable for recovery. Report only the failed step."
+  [kind run stage message f]
   (try (f)
        (catch Throwable e
-         (log/error kind "Run operation failed" {:run run :exception (.getName (class e))})
+         (log/error kind message (diagnostic run stage e))
          (throw e))))
 
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
   (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
-    (checked! ::publication-failed run
-      #(let [parent (request! control turn)
-             reply (d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)})]
-         (speaker/ensure-post! control (assoc reply :id (parse-uuid response)))
-         (journal/record! host fold {:op :model-published :run run})))))
+    (let [step (partial checked! ::publication-failed run)
+          parent (step :request "Could not establish the request for a completed Run"
+                       #(request! control turn))
+          reply (step :reply "Could not construct the reply for a completed Run"
+                      #(d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)}))]
+      (step :post "Reply insertion uncertain. Reconcile by message id before retrying"
+            #(speaker/ensure-post! control (assoc reply :id (parse-uuid response))))
+      (step :acknowledge "Reply present, publication acknowledgement uncertain. Reconcile the journal"
+            #(journal/record! host fold {:op :model-published :run run})))))
 
 (defn- reconcile
   "A Run can finish before the answer reaches the journal. Report the
@@ -290,19 +302,20 @@
   (let [facts (harness/receipt room id)]
     (merge {:settled? false} result (statement/plain (dissoc facts :run)))))
 
-(defn- record-result! [{:keys [state control] :as host} id result]
-  (let [run-id (parse-uuid id)
+(defn- result! [{:keys [state control] :as host} id result]
+  (let [step (partial checked! ::result-failed id)
+        run-id (parse-uuid id)
         turn (get-in @state [:turns id])
-        events (tool-events turn (d/messages control {:run-ids #{run-id} :limit 32}))
-        receipt (cond-> (reconcile control run-id result)
-                  (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events))
-        receipt (cond-> receipt
-                  (and (= :credit (steps/failure receipt)) (:limited? (allowance/funds host)))
-                  (assoc :room-limit? true))]
-    (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))})))
-
-(defn- result! [{:keys [state] :as host} id result]
-  (checked! ::result-failed id #(record-result! host id result))
+        events (step :evidence "Could not read tool evidence for the Run result"
+                     #(tool-events turn (d/messages control {:run-ids #{run-id} :limit 32})))
+        receipt (step :receipt "Could not reconcile the Run receipt. Check settlement before retrying"
+                      #(let [receipt (reconcile control run-id result)]
+                         (cond-> receipt
+                           (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events)
+                           (and (= :credit (steps/failure receipt)) (:limited? (allowance/funds host)))
+                           (assoc :room-limit? true))))]
+    (step :record-result "Result acknowledgement uncertain. Reconcile the journal before retrying"
+          #(journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))})))
   (let [turn (get-in @state [:turns id])]
     (when-not (:settled? turn)
       (log/warn ::unsettled "Run settlement unconfirmed" {:run id}))
@@ -509,7 +522,7 @@
           (notify!)
           (str/join "\n\n" (map :text notes)))))))
 
-(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? hiring!]
+(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? stage!]
   (let [id (parse-uuid (:run turn))]
     (request! control turn)
     (let [[system & conversation] (context/messages host turn)
@@ -518,7 +531,10 @@
       (swap! suggestions assoc id nil)
       (requests/open! id)
       (try
-        (when-not (context/separate? turn) (checked! ::restore-failed id #(programs/go-on! host w endpoint)))
+        (when-not (context/separate? turn)
+          (stage! :restore)
+          (programs/go-on! host w endpoint)
+          (stage! :prepare))
         (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
@@ -527,7 +543,7 @@
               definition (if workflow
                            (context/workflow-agent turn (memory-fs/seeded-file w seed (:path workflow)))
                            (context/agent-def turn (context/prompt host w system (:memory-authority turn))))
-              _ (hiring!)
+              _ (stage! :hire)
               handle (sp/with-world (:ctx control)
                        ;; One journaled identity for admission, the Run and its wallet.
                        (program/hire-prepared-in!
@@ -550,7 +566,9 @@
                   (harness/abandon-automatic! control id))
                 ;; Like its files and its REPL session, what it left running is there for the next Run.
                 (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
-                  (checked! ::checkpoint-failed id #(programs/hand-over! host id w endpoint)))
+                  (stage! :checkpoint)
+                  (programs/hand-over! host id w endpoint)
+                  (stage! :hire))
                 (let [reply (merge (outcome result (get @suggestions id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
@@ -585,17 +603,24 @@
   "Do the work of a Run. What goes wrong before the hire is a failure like any
    other: nothing was sent that needs recovery, and other Runs can go on."
   [host turn stop?]
-  (let [hiring? (volatile! false)]
-    (try (let [outcome (work! host turn stop? #(vreset! hiring? true))]
+  (let [stage (volatile! :prepare)]
+    (try (let [outcome (work! host turn stop? #(vreset! stage %))]
            ;; A provider can return free text. Keep the cause unspecified.
            (when (= :error (steps/failure outcome))
              (log/warn ::execution-failed "Run execution failed" {:run (:run turn)}))
            outcome)
          (catch Exception e
-           (when @hiring? (throw e))
-           (log/warn ::not-started "A Run could not start" {:run (:run turn) :exception (.getName (class e))})
-           ;; `:invalid` would say that the answer was too long.
-           {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
+           (let [data (diagnostic (:run turn) @stage e)]
+             (case @stage
+               :hire (throw e)
+               :checkpoint
+               (do (log/error ::checkpoint-failed "Run completed, program handover uncertain. Check recovery before retrying" data)
+                   {:status :interrupted :usage-incomplete? true})
+               (do (if (= :restore @stage)
+                     (log/error ::restore-failed "Could not restore programs before hiring the agent" data)
+                     (log/warn ::not-started "A Run could not start" data))
+                   ;; `:invalid` would say that the answer was too long.
+                   {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason data)) :unavailable)})))))))
 
 (defn- request-repair!
   "A follow-up is a fresh room command. Recovery never replays paid work."
