@@ -1546,7 +1546,18 @@
               (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) today room "review")]
                 (is (zero? exit) err)
                 (is (nil? (schedule post ada)))))
-            (is (:changed (start))))))
+            (is (:changed (start)))
+            (let [home (:id (first (filter :personal? (:directory (post "/observe" ada {})))))
+                  offer (get-in (post "/observe" ada {}) [:settings :calendars home 0])
+                  private (assoc (select-keys offer [:revision :account]) :room home)]
+              (is (false? (:password? offer)))
+              (reset! answer (constantly ""))
+              (is (= :declined (:error (change ada (assoc private :confirm "correct horse")))))
+              (reset! answer (fn [{:keys [review id]}]
+                               (is (= ["personal-calendar-v1" home "primary" "Scheduling"]
+                                      ((juxt :action :room-id :calendar :address) review)))
+                               id))
+              (is (:changed (change ada private)))))))
       {:origin "https://desk.invalid" :authority "desk.invalid"
        :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :organization-id (random-uuid) :review-setup (paired answer)
@@ -1554,15 +1565,87 @@
                                          "Support" {:calendar "support" :titles? true :connection (account conn)}}})
        :account-setup (fn [conn]
                         [(assoc (account conn) :permission :calendar-read :binding 1
-                                :accepts-calendar? #{"planning" "support"} :callback-state identity
+                                :accepts-calendar? #{"planning" "support"} :personal-calendar "primary" :callback-state identity
                                 :begin (fn [_ state] {:url state})
                                 :complete! (fn [& _] {:subject "team" :credential "private"})
                                 :open! (fn [_ _] {:subject "team" :transport transport}))])
        :again (fn [post _]
                 (let [ada (login post)]
                   (is (:revision (settings post ada)))
+                  (is (not-any? :sharing (mapcat val (get-in (post "/observe" ada {}) [:settings :calendars]))))
                   (is (nil? (:sharing (settings post ada))))
                   (is (nil? (schedule post ada)))))})))
+
+(deftest personal-calendar-belongs-to-my-assistants
+  (let [opened (promise)
+        login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+        home #(some (fn [r] (when (:personal? r) (:id r))) (:directory (%1 "/observe" %2 {})))
+        view #(get-in (%1 "/observe" %2 {:activity %3}) [:activity :data :schedule])]
+    (with-server
+      (fn [post port]
+        (let [ada (login post)
+              eve (:token (post "/login" nil {:email "other@example.invalid" :password "second admin"}))
+              room (home post ada)
+              scope {:op :calendar :room room}
+              choice #(first (get-in (post "/observe" ada {}) [:settings :calendars room]))
+              account #(first (get-in (post "/observe" ada {}) [:settings :personal :external-accounts]))
+              connect! #(proxy-request port "/connections"
+                          (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada) %)
+              [headers body] (connect! {:action :connect :id (:id (account)) :address "ada@example.invalid" :confirm "correct horse"})
+              cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))]
+          (is (str/includes? (first (proxy-request port (str "/connections/callback/example?" (:url (edn/read-string body)))
+                                      (str "Cookie: " cookie) nil)) "/connections/connected"))
+          (is (:password? (choice)))
+          (is (nil? (view post ada scope)))
+          (is (nil? (get-in (post "/observe" eve {}) [:settings :calendars])))
+          (let [data (assoc (select-keys (choice) [:account :revision]) :room room)
+                start (assoc data :confirm "correct horse")]
+            (is (= :login (:error (post "/room-calendar" ada data))))
+            (is (:error (post "/room-calendar" ada (assoc start :room (home post eve)))))
+            (is (:error (post "/room-calendar" eve (assoc start :confirm "second admin"))))
+            (is (:error (post "/room-calendar" ada (assoc start :calendar "other"))))
+            (is (not (realized? opened)))
+            (if (Boolean/getBoolean "simmis.test.room-mail")
+              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
+                (is (zero? exit) err)
+                (is (nil? (view post ada scope))))
+              (do (is (:changed (post "/room-calendar" ada start)))
+                  (is (some? (deref opened 5000 nil)))
+                  (is (:changed (post "/room-calendar" ada (assoc (dissoc data :revision) :stop (:sharing (choice))))))))
+            (is (= {:private? true :calendar "primary" :titles? true} (deref opened 5000 nil)))
+            (is (:changed (post "/room-calendar" ada start)))
+            (let [listing (post "/observe" ada {})]
+              (when-not (get-in listing [:settings :calendars room 0 :observed])
+                (post "/observe" ada {:cursor (:cursor listing)})))
+            (doseq [request [scope {:op :calendar-overview :rooms [room]}]]
+              (is (= ["Personal appointment"] (mapv :title (:events (view post ada request)))))
+              (is (nil? (view post eve request))))
+            (is (nil? (:schedule (post "/command" ada scope))))
+            (is (:changed (edn/read-string (second (connect! (assoc (select-keys (account) [:id :revision]) :action :remove))))))
+            (is (nil? (choice)))
+            (is (nil? (view post ada scope)))
+            (is (:error (post "/room-calendar" ada start))))))
+      {:origin "https://desk.invalid" :authority "desk.invalid"
+       :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+       :organization-id (random-uuid)
+       :account-setup
+       (fn [conn]
+         (let [base {:person (str (:id (organization/account @conn "ada@example.invalid")))
+                     :provider :example :permission :calendar-read :label "Example" :description "Calendar"}]
+           [(assoc base :for-address
+              (fn [address]
+                (merge base
+                  {:address address
+                   :personal-calendar "primary" :binding 1 :callback-state identity
+                   :begin (fn [_ state] {:url state})
+                   :complete! (fn [& _] {:subject "ada" :credential "private"})
+                   :open! (fn [_ _]
+                            {:subject "ada"
+                             :transport (fn [selection now]
+                                          (deliver opened selection)
+                                          {:observed now :from (- now 864000000) :until (+ now 864000000)
+                                           :events [{:id "one" :title "Personal appointment"
+                                                     :from now :until (+ now 60000)}]})})})))]))})))
 
 (deftest private-external-permissions
   (let [answer (atom (constantly "")) calls (atom []) saved (atom nil)

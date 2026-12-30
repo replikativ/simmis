@@ -14,6 +14,30 @@ async function run() {
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     const button = name => page.getByRole('button', {name, exact:true});
+    if (target === 'private') {
+      const settings = async () => {
+        await page.getByRole('link', {name:'My assistants', exact:true}).click();
+        await button('Room settings').first().click();
+      };
+      await settings();
+      const card = page.locator('.memory-links').filter({hasText:'Personal calendar · ada@example.invalid'});
+      await card.getByLabel('Confirm your Simmis password').fill('correct horse');
+      await card.getByRole('button', {name:'Show my calendar'}).click();
+      await button('Stop personal calendar').waitFor();
+      await page.getByRole('link', {name:'Timelines', exact:true}).click();
+      const agenda = page.locator('.calendar-agenda');
+      await agenda.getByText('Personal appointment', {exact:true}).waitFor();
+      await agenda.getByRole('heading', {name:'Calendar events'}).waitFor();
+      await agenda.getByRole('button', {name:'My assistants', exact:true}).click();
+      await page.getByLabel('Timeline source').waitFor();
+      assert.equal(await page.getByLabel('History room').inputValue(), room);
+      await agenda.getByText('Personal appointment', {exact:true}).waitFor();
+      await settings();
+      await button('Stop personal calendar').click();
+      await button('Show my calendar').waitFor();
+      assert.deepEqual(errors, []);
+      return;
+    }
     const design = page.locator('.memory-links').filter({has:page.getByRole('heading', {name:'Team calendar · Design team'})});
     const share = design.getByRole('button', {name:'Share calendar in Timelines'});
     const settings = async () => {

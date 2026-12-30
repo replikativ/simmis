@@ -3,6 +3,13 @@
 Use test data and review [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 and verification requirements before using real accounts.
 
+## Personal calendars
+
+Enable [calendar access](external-accounts.md) for the instance. Each person
+chooses whether to show their own primary calendar in
+[My assistants](desktop.md#calendar). No room configuration is needed.
+The team calendar settings below apply only to shared calendars.
+
 ## A calendar for a room
 
 A room can show several secondary team calendars. Everyone who can read that room,

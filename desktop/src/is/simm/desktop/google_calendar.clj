@@ -52,7 +52,9 @@
 (defn transport [token valid?]
   (let [fetch (google/calendar-reader token valid?)]
     (fn [selection now]
-      (google/check (team-calendar? (:calendar selection)) :invalid)
+      (google/check (if (:private? selection)
+                      (= "primary" (:calendar selection))
+                      (team-calendar? (:calendar selection))) :invalid)
       (observe fetch selection now))))
 
 (defn from-file [{:keys [token-file] :as selection} now]

@@ -52,10 +52,11 @@ It requires the verified email and checks the provider account ID again on renew
 | --- | --- | --- |
 | `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
 | `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
-| `:calendar-read` | `calendar.events.readonly` | Access check and separately approved team calendar in Timelines |
+| `:calendar-read` | `calendar.events.readonly` | Approve a personal calendar in My assistants or a team calendar in Timelines |
 | `:drive-read` | `drive.readonly` | Browse drives and folders, refresh a private mirror or review a draft import |
 
 Calendar and Drive permissions can cover more than one calendar or folder.
+Each person can show their own [primary calendar](desktop.md#calendar).
 The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
 to offer. The person must own the room and approve sharing there separately.
 For [private mirrors](workspace-import.md#private-file-mirrors), the owner
