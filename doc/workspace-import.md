@@ -267,8 +267,35 @@ across renames and recheck its subtree before publishing. A folder refresh
 does not read the entire drive. On loss of access, previews fail closed.
 
 [Google, Microsoft and Dropbox](external-accounts.md) support account sign-in.
-The Dropbox and Graph fixtures exercise code exchange, renewal, identity
+The Drive, Dropbox and Graph fixtures exercise code exchange, renewal, identity
 checks and downloads through the production adapters. Use test accounts to
 verify your deployment. The test transports cannot be selected
 from the browser or host configuration. Scheduled refresh, history browsing,
 controlled sharing and revision-bound reads for Runs remain planned.
+
+### Verify Drive on a test deployment
+
+Run this check with disposable data before enabling an instance for work.
+Record the build, timestamp and pass or failure for each step. Keep account
+addresses, consent links, tokens, file IDs and file contents out of logs.
+
+1. Configure [Drive read access](external-accounts.md#enable-connectors-for-the-instance)
+   and register the exact HTTPS Google callback. Use a test Workspace account
+   with a small folder containing one plain text file.
+2. In a fresh browser session connect the account. Check the Google consent
+   screen for the intended app, account and read permission. After returning
+   to Settings, use **Check connection**. A second Simmis user should see
+   no account or mirror belonging to the first.
+3. Save that folder, approve its first refresh and preview the file. Restart
+   the host with the same key. Confirm that **Check connection** succeeds
+   without new consent. Refresh the saved mirror and leave the list open.
+4. Change the test file in Drive. After the change is visible in the API,
+   the old preview must fail. Refresh and check the new text. Repeat with
+   a shared drive if the deployment offers one.
+5. Revoke the test app at Google. Check that refreshing and opening the file
+   fail. Disconnect locally if still listed. Reconnecting must start without
+   the prior selections. Retained encrypted history remains on the test host.
+
+The loopback test covers token exchange and renewal, identity, the service
+probe, browsing, version changes and previews. It cannot establish that the
+public proxy, consent screen, provider policy or a specific tenant will work.

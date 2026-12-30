@@ -276,6 +276,7 @@ added there.
   again on each use. A folder refresh must stay within its selected subtree and
   reject an incomplete listing or a change during transfer.
   `workspace_google_test/selected-sharepoint-libraries-follow-user-access`,
+  `workspace_google_test/google-drive-through-local-service`,
   `workspace_google_test/onedrive-through-local-service`,
   `workspace_google_test/graph-downloads-follow-one-private-link`,
   `workspace_google_test/dropbox-oauth-through-local-service`,

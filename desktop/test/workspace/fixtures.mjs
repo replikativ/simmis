@@ -51,12 +51,33 @@ async function drive() {
   const sub = {...folder('plans', 'Plans'), parents:['team']};
   const file = id => ({id, name:'meeting.txt', parents:['plans'], mimeType:'text/plain',
     size:'3', version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const {pathname, searchParams: q} = new URL(req.url, 'http://127.0.0.1');
+    if (pathname === '/token' && req.method === 'POST') {
+      let raw = '';
+      for await (const part of req) raw += part;
+      const form = new URLSearchParams(raw);
+      const first = form.get('grant_type') === 'authorization_code';
+      if (form.get('client_id') !== 'test' || form.get('client_secret') !== 'fixture-secret')
+        return res.writeHead(401).end();
+      if (first ? form.get('code') !== 'test' || !/^[A-Za-z0-9_-]{43}$/.test(form.get('code_verifier')) ||
+                  form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/google'
+                : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
+        return res.writeHead(400, {'Content-Type':'application/json'}).end(JSON.stringify({error:'invalid_grant'}));
+      return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({
+        access_token:'fixture', expires_in:3600, token_type:'Bearer',
+        scope:'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.readonly',
+        ...(first ? {refresh_token:'fixture-refresh'} : {})
+      }));
+    }
     const account = req.headers.authorization;
-    if (req.method !== 'GET' || !['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account) ||
-        (pathname !== '/drive/v3/drives' && q.get('supportsAllDrives') !== 'true')) return res.writeHead(403).end();
+    if (req.method !== 'GET' || !['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account)) return res.writeHead(403).end();
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    if (account === 'Bearer fixture' && pathname === '/v1/userinfo')
+      return json({iss:'https://accounts.google.com', sub:'fixture', email:'ada@example.invalid', email_verified:true});
+    if (account === 'Bearer fixture' && pathname === '/drive/v3/files/root' && q.get('fields') === 'id')
+      return json({id:root.id});
+    if (pathname !== '/drive/v3/drives' && q.get('supportsAllDrives') !== 'true') return res.writeHead(403).end();
     if (pathname === '/drive/v3/drives') {
       if (q.get('pageToken') === 'opaque-page') return json({drives:[{id:'shared',name:'Logistics'}]});
       const drives = account === 'Bearer east' ? [{id:'east',name:'East'}] : [];

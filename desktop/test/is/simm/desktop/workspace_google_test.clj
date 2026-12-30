@@ -1017,3 +1017,27 @@
           (is (empty? (:choices (browse nil nil))))
           (is (thrown? Exception (read!)))
           (is (thrown? Exception (mirror/refresh! host :test scan live))))))))
+
+(deftest google-drive-through-local-service
+  (with-provider "drive"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"oauth2.googleapis.com"})]
+        (let [source (signed-in-source (connection/client {:permission :drive-read :client-id "test"
+                                                           :client-secret "fixture-secret"}))
+              browse (:browse! source)
+              root-choice (get-in (browse nil nil) [:choices 0 :selection])
+              folder (get-in (browse root-choice nil) [:choices 0 :selection])
+              scan (partial (:mirror! source) folder)
+              host (mirror-host root)
+              live (constantly true)
+              refresh #(mirror/refresh! host :drive scan live)
+              read! #(mirror/preview host :drive scan live (:head %) "notes")
+              first-copy (refresh)]
+          (is (= {:my-drive true} root-choice))
+          (is (= {:folders ["plans"]} folder))
+          (is (= "one" (:text (read! first-copy))))
+          (advance!)
+          (is (thrown? Exception (read! first-copy)))
+          (let [second-copy (refresh)]
+            (is (not= (:head first-copy) (:head second-copy)))
+            (is (= "two" (:text (read! second-copy))))))))))
