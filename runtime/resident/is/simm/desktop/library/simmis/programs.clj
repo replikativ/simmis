@@ -29,7 +29,7 @@
 
 (defn run
   "Run {:dir \"/memories/<id>\" :argv [\"blender\" \"--version\"] :inputs [] :outputs []}. Check :status, :exit and :unchanged. Inspect with (simmis.library/source 'simmis.programs).
-   :argv names one executable in the room machine. Optional :in supplies text.
+   Start :argv with the executable. For shell command machine cat /tmp/result use [\"cat\" \"/tmp/result\"]. Optional :in supplies text.
    The files are observations, not a limit on access. Room capacity is shared.
    A failed command can leave files. A zero exit does not validate their contents."
   [{:keys [dir argv in inputs outputs] :or {inputs [] outputs []} :as job}]

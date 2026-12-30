@@ -424,8 +424,10 @@ Other agents share them. They do not measure one command's peak or cost.
 An empty `:network` means offline. Check `:packages?` and `:hosts` in that map
 before planning a download.
 
-`programs/run` passes the vector as individual arguments to `machine` in the
-existing workspace. Use the ordinary shell for pipelines and package installation.
+Start `:argv` with the executable. For example, to read a file inside the
+machine, use `:argv ["cat" "/tmp/result"]`. In the shell the same command is
+`machine cat /tmp/result`. `programs/run` adds the `machine` prefix for you and
+passes each argument literally. Use the shell for pipelines and package installation.
 The optional `:in` supplies text on standard input. Keep it with your recipe if
 needed for replay. The result omits that text. An unavailable machine returns
 `:unavailable`. Missing inputs return `:missing-input` before execution. Check `:exit`, `:out` and `:err`
