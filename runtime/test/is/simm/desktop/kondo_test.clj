@@ -64,6 +64,7 @@
     (is (= '([memory name]) (get-in (signatures 'simmis.memory) ["history" :arglists])))
     (is (= '([raw]) (get-in (signatures 'simmis.office) ["workbook" :arglists])))
     (is (some #{'[w h columns tiles]} (get-in (signatures 'simmis.art) ["sheet" :arglists])))
+    (is (= '([raw quality]) (get-in (signatures 'simmis.art) ["jpeg" :arglists])))
     (is (= '([rules code options]) (get-in (signatures 'simmis.scene) ["render" :arglists])))
     (is (= '([code source]) (get-in (signatures 'simmis.scene) ["assets" :arglists])))
     (is (= '([code]) (get-in (signatures 'simmis.camera) ["asset-plan" :arglists])))

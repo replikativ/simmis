@@ -72,6 +72,30 @@
     (is (= [0xff0000 0x00ff00 0x00ff00 0x0000ff] (pixels picture 0 0) (pixels sheet 4 4)))
     (is (= (:sha256 picture) (:sha256 (art/inspect (:png picture)))))))
 
+(deftest a-run-can-encode-an-opaque-texture
+  (let [ctx (sandbox/create-base-ctx)
+        _ (library/inject! ctx nil)
+        {:keys [jpeg source quality] :as result}
+        (:value (sandbox/eval-code ctx "(require '[simmis.art :as art])
+                                         (art/jpeg (:png (art/compose 20 12 [[:rect \"#ff0000\" 0 0 20 12]] {})) 91)"))
+        raw (:png (art/compose 20 12 [[:rect "#ff0000" 0 0 20 12]] {}))]
+    (is (= (art/inspect raw) source))
+    (is (= 91 quality))
+    (is (= (art/inspect jpeg) (dissoc result :jpeg :source :quality)))
+    (is (= ["image/jpeg" 20 12] ((juxt :mime :width :height) result)))
+    (is (= (:sha256 result) (:sha256 (art/jpeg raw 91))))
+    (let [pixel (.getRGB (ImageIO/read (ByteArrayInputStream. jpeg)) 10 6)]
+      (is (< 245 (bit-and 255 (bit-shift-right pixel 16))))
+      (is (< (bit-and 255 pixel) 10)))
+    (doseq [q [nil "90" 0 101 0.95]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"quality" (art/jpeg raw q))))
+    (doseq [alpha ["00" "fe"]]
+      (let [layer [:rect (str "#113355" alpha) 0 0 1 1]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"opaque" (art/jpeg (:png (art/compose 1 1 [layer] {})) 95)))))
+    (is (thrown? clojure.lang.ExceptionInfo (art/jpeg "file.png" 80)))
+    (with-redefs [is.simm.desktop.scene-assets/max-size (alength raw)]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"JPEG exceeds" (art/jpeg raw 90))))))
+
 (deftest jpeg-and-input-bounds
   (let [out (java.io.ByteArrayOutputStream.)
         _ (ImageIO/write (java.awt.image.BufferedImage. 20 10 java.awt.image.BufferedImage/TYPE_INT_RGB) "jpeg" out)

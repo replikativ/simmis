@@ -6,7 +6,7 @@
            [java.awt.geom Ellipse2D$Double Path2D$Double Rectangle2D$Double]
            [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream ByteArrayOutputStream]
-           [javax.imageio ImageIO ImageReader]
+           [javax.imageio IIOImage ImageIO ImageReader ImageWriter ImageWriteParam]
            [javax.imageio.stream MemoryCacheImageInputStream MemoryCacheImageOutputStream]))
 
 (defn- check [ok message]
@@ -40,6 +40,39 @@
   "Decode PNG, JPEG or simple WebP bytes. Return dimensions, MIME type, byte count and SHA-256."
   [raw]
   (dissoc (decode raw 8388608) :image))
+
+(defn jpeg
+  "Encode opaque still-image bytes at integer quality 1–100. Returns :jpeg bytes,
+   :quality, :source metadata and the same output fields as inspect. Keep the original."
+  [raw quality]
+  (check (and (integer? quality) (<= 1 quality 100)) "JPEG quality must be an integer from 1 to 100")
+  (let [{:keys [^BufferedImage image width height] :as source} (decode raw 8388608)
+        rgb (BufferedImage. width height BufferedImage/TYPE_INT_RGB)
+        row (int-array width)
+        out (ByteArrayOutputStream.)]
+    ;; An opaque composition may still have an alpha channel. Check actual
+    ;; pixels while converting to sRGB and never silently flatten a cutout.
+    (dotimes [y height]
+      (.getRGB image 0 y width 1 row 0 width)
+      (dotimes [x width]
+        (check (= -1 (bit-shift-right (aget row x) 24))
+               "JPEG needs opaque pixels. Keep PNG or compose over a solid background."))
+      (.setRGB rgb 0 y width 1 row 0 width))
+    (let [^ImageWriter writer (first (iterator-seq (ImageIO/getImageWritersByFormatName "jpeg")))]
+      (check writer "No JPEG writer")
+      (try
+        (with-open [stream (MemoryCacheImageOutputStream. out)]
+          (.setOutput writer stream)
+          (let [params (doto (.getDefaultWriteParam writer)
+                         (.setCompressionMode ImageWriteParam/MODE_EXPLICIT)
+                         (.setCompressionQuality (float (/ quality 100.0))))]
+            (.write writer nil (IIOImage. rgb nil nil) params)))
+        (finally (.dispose writer))))
+    (check (<= (.size out) assets/max-size) "JPEG exceeds the scene file limit")
+    (let [result (.toByteArray out)]
+      {:jpeg result :quality quality :source (dissoc source :image)
+       :width width :height height :mime "image/jpeg" :bytes (alength result)
+       :sha256 (assets/sha256 result)})))
 
 (defn- inputs [sources]
   (check (and (map? sources) (<= (count sources) 16)
@@ -168,4 +201,4 @@
                                              [name r])) tiles))]
        (assoc (encode image inputs) :regions regions)))))
 
-(def functions {'sheet #'sheet 'inspect #'inspect 'compose #'compose})
+(def functions {'sheet #'sheet 'inspect #'inspect 'compose #'compose 'jpeg #'jpeg})
