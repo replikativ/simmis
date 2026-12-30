@@ -4,6 +4,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [is.simm.desktop.connector-http :as http]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.google-calendar :as calendar]
             [is.simm.desktop.drive-import :as drive]
@@ -11,48 +12,13 @@
             [is.simm.desktop.private-store :as private]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
             [is.simm.desktop.trusted-review :as review]
-            [is.simm.desktop.organization :as org]
-            [jsonista.core :as json])
-  (:import [java.net HttpURLConnection URI URLDecoder]
-           [java.nio.charset StandardCharsets]
-           [java.security MessageDigest SecureRandom]
-           [java.util Base64]
-           [java.util.concurrent ScheduledExecutorService TimeUnit]))
+            [is.simm.desktop.organization :as org])
+  (:import [java.util.concurrent ScheduledExecutorService TimeUnit]))
 
 (def ^:private scopes ["openid" "email" "https://www.googleapis.com/auth/gmail.readonly"])
 
-(defn- form [params]
-  (str/join "&" (for [[k v] params] (str (name k) "=" (google/encode v)))))
-
-(defn- check-exchange! [status refresh? error-stream]
-  (when (and refresh? (= 400 status) error-stream)
-    (with-open [in ^java.io.InputStream error-stream]
-      (let [body (.readNBytes in 16385)]
-        (when (and (<= (alength body) 16384)
-                   (= "invalid_grant" (:error (json/read-value body json/keyword-keys-object-mapper))))
-          (throw (ex-info "Google authorization ended" {:reason :invalid-grant}))))))
-  (check (= 200 status)))
-
 (defn- exchange! [params]
-  (let [^HttpURLConnection conn (.openConnection (.toURL (URI. "https://oauth2.googleapis.com/token")))
-        bytes (.getBytes ^String (form params) StandardCharsets/UTF_8)]
-    (try
-      (doto conn
-        (.setInstanceFollowRedirects false)
-        (.setUseCaches false)
-        (.setConnectTimeout 10000)
-        (.setReadTimeout 10000)
-        (.setRequestMethod "POST")
-        (.setRequestProperty "Content-Type" "application/x-www-form-urlencoded")
-        (.setDoOutput true)
-        (.setFixedLengthStreamingMode (alength bytes)))
-      (with-open [out (.getOutputStream conn)] (.write out bytes))
-      (check-exchange! (.getResponseCode conn) (= "refresh_token" (:grant_type params)) (.getErrorStream conn))
-      (with-open [in (.getInputStream conn)]
-        (let [body (.readNBytes in 16385)]
-          (check (<= (alength body) 16384))
-          (json/read-value body json/keyword-keys-object-mapper)))
-      (finally (.disconnect conn)))))
+  (http/exchange! "https://oauth2.googleapis.com/token" params))
 
 (defn configuration [origin file]
   (when file
@@ -66,30 +32,12 @@
        :refresh! (requiring-resolve 'is.simm.desktop.mail-import/refresh-gmail!)
        :verify! (requiring-resolve 'is.simm.desktop.mail-import/verify-gmail)})))
 
-(defn- base64 [^bytes bytes]
-  (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) bytes))
-
-(defn- pkce []
-  (let [bytes (byte-array 32)]
-    (.nextBytes (SecureRandom.) bytes)
-    (base64 bytes)))
-
 (defn- authorize [client-id redirect state verifier required access]
   (str "https://accounts.google.com/o/oauth2/v2/auth?"
-       (form {:client_id client-id :redirect_uri redirect :response_type "code"
+       (http/form {:client_id client-id :redirect_uri redirect :response_type "code"
               :scope (str/join " " required) :access_type access :include_granted_scopes "false"
               :prompt "select_account consent" :state state :code_challenge_method "S256"
-              :code_challenge (base64 (.digest (MessageDigest/getInstance "SHA-256")
-                                               (.getBytes ^String verifier StandardCharsets/US_ASCII)))})))
-
-(defn- parameters [query]
-  (check (and (string? query) (<= (count query) 8192)))
-  (reduce (fn [m field]
-            (let [[k v] (map #(URLDecoder/decode ^String % StandardCharsets/UTF_8)
-                             (str/split field #"=" 2))]
-              (check (and v (not (contains? m k))))
-              (assoc m k v)))
-          {} (str/split query #"&")))
+              :code_challenge (http/challenge verifier)})))
 
 (defn- checked-token [required {:keys [access_token expires_in scope token_type refresh_token]}]
   ;; Use the exchange response, never scopes supplied in a browser redirect.
@@ -154,7 +102,7 @@
                   :connect
                   (let [state (str (random-uuid))
                         cookie (str (random-uuid))
-                        verifier (pkce)
+                        verifier (http/pkce)
                         close! #(remove! key)]
                     (check (nil? (:grant prior)))
                     (doseq [[[who _ :as k] entry] @entries :when (and (= actor who) (not (:grant entry)))]
@@ -175,7 +123,7 @@
                       [key attempt])))))
             (finish! [cookie query]
               (try
-                (let [{:strs [code state error iss]} (parameters query)
+                (let [{:strs [code state error iss]} (http/parameters query)
                       [key {:keys [verifier source]}] (claim! cookie state)
                       pending? #(= state (:state (lookup key)))
                       start (now)]
@@ -303,11 +251,11 @@
     (assoc details :address address :binding [client-id required]
            :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
            :begin (fn [redirect state]
-                    (let [verifier (pkce)]
+                    (let [verifier (http/pkce)]
                       {:url (authorize client-id redirect state verifier required "offline") :challenge verifier}))
-           :callback-state #(get (parameters %) "state")
+           :callback-state #(get (http/parameters %) "state")
            :complete! (fn [redirect expected verifier query valid?]
-                        (let [{:strs [code state error iss]} (parameters query)]
+                        (let [{:strs [code state error iss]} (http/parameters query)]
                           (check (and (= expected state) (not error) (seq code)
                                       (or (nil? iss) (= iss "https://accounts.google.com")) (valid?)))
                           (let [{:keys [refresh_token] :as response}
