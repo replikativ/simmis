@@ -16,10 +16,10 @@ export default function freight(world) {
     </style>
     <small>Vancouver · synthetic warehouse day</small>
     <h1>Will all the pallets fit?</h1>
-    <div id="controls"><label>Inbound truck<select id="arrival">
+    <div id="controls"><label>Inbound truck<select id="arrival" disabled>
       <option value="before">Before dispatch</option><option value="after">After dispatch</option>
       <option value="sample">Sample from model</option>
-    </select></label><label>Pallet positions<input type="number" id="capacity" min="0" max="100"></label></div>
+    </select></label><label>Pallet positions<input type="number" id="capacity" disabled></label></div>
     <div id="chart"></div><strong id="decision"></strong>
     <p>Six pallets arrive and six leave. The daily estimate checks only opening and closing.
     The event estimate also checks the intermediate load. Gold marks capacity.</p>
@@ -31,11 +31,18 @@ export default function freight(world) {
       world.send({type:'capacity', value:e.target.valueAsNumber});
   };
   let previous;
-  world.onFrame(({state:s}) => {
+  world.onFrame(({state:s, live, interface:description}) => {
     if (!s?.positions) return;
-    const key = JSON.stringify(s);
+    const capacity = description?.inputs?.find(field => field.id === 'capacity');
+    const key = JSON.stringify([live, capacity, s]);
     if (key === previous) return;
     previous = key;
+    el('arrival').disabled = live === false;
+    el('capacity').disabled = live === false || !capacity;
+    if (capacity) {
+      el('capacity').min = capacity.min;
+      el('capacity').max = capacity.max;
+    }
     el('arrival').value = s.arrival;
     el('capacity').value = s.capacity;
     const names = ['Opening', s.early ? 'After receiving' : 'After dispatch', 'Closing'];

@@ -24,6 +24,41 @@ simulation. It moves while somebody watches. For an example copy
 | Menu | Goes to the original or one of up to 50 copies, by people or agents. Each moves only while somebody looks at it. |
 | **Keep**, name and **Delete** | Appear in a copy. A copy that nobody opens for 30 days is deleted, unless somebody keeps it. Deleting takes it away from everybody at once and cannot be undone. |
 
+## Inputs and custom controls
+
+Open **Inputs** to edit a value, then **Apply** or **Reset** that field. The
+current value comes from the displayed tick. Other people can change it
+while you edit. Apply sends one input to everyone on this live copy, even
+when paused. Continue to process queued inputs. A recorded input can have
+no effect if the rules decline it. Check the current value before retrying.
+History is read only. A copy starts with its own values.
+
+For example, the [receiving day](../examples/worlds/freight.model.clj)
+derives limits from the study and also has a [custom dashboard](../examples/worlds/freight.scene.js).
+Here is the minimal pattern for one field.
+
+```clojure
+(def simmis-interface
+  {:inputs [{:id :capacity :label "Pallet positions" :type :integer :min 0 :max 100}]})
+
+(defn init [_] {:capacity 10})
+(defn step [s inputs _]
+  (reduce (fn [s {:keys [type value]}]
+            (if (and (= type "capacity") (integer? value) (<= 0 value 100))
+              (assoc s :capacity value) s)) s inputs))
+(defn view [s] s)
+```
+
+The generated field, a scene calling `world.send({type:"capacity", value:14})`
+and a trial with `[{"at":0,"value":{"type":"capacity","value":14}}]` all
+give the same request to the rules. Live inputs also carry the viewer's name.
+Changing the file starts another simulation. Changing the value is an event
+in this one. Neither operation changes a real warehouse.
+
+The [model guide](../runtime/resident/is/simm/desktop/worlds.md) lists the
+field types. A scene is free to draw a loading dock, accept a drag or send
+more complex events. See [how views compose](presentation.md).
+
 ## Local media and lighting
 
 For a shelter and paving texture in `town.assets/`, put these declarations

@@ -8,7 +8,9 @@
   [type value]
   (if (= "boolean" type) (get {"true" "Yes" "false" "No"} (str value) value) value))
 
-(defn- control [{:keys [label type required choices many targets]} value disabled? change! candidates]
+(defn control
+  "A single field. The caller owns the text being edited and decides when to submit."
+  [{:keys [label type required choices many targets min max]} value disabled? change! candidates]
   (let [options (case type "boolean" ["true" "false"] "choice" choices nil)
         required? (and required (not many))
         input! #(change! (.. % -target -value))]
@@ -22,13 +24,15 @@
                 (el/element :option {:key id :value id :selected (= id value)}
                   (str title " · " (subs id 0 6)))) (take 100 targets)))
       options
-      (el/element :select {:aria-label label :required required? :disabled disabled? :on-input input!}
+      ;; The selected attribute initializes options. After a user edit only
+      ;; the select's live value reliably follows a reset or a newer reading.
+      (el/element :select {:aria-label label :value value :required required? :disabled disabled? :on-input input!}
         (el/element :option {:value "" :selected (empty? value)} "Choose…")
-        (mapv #(el/element :option {:key % :value % :selected (= value %)} (shown type %)) options))
+        (mapv #(el/element :option {:key (str %) :value (str %) :selected (= value (str %))} (shown type (str %))) options))
       :else
       (el/input {:aria-label label :required required? :disabled disabled? :on-input input!
                  :type (case type ("integer" "decimal") "number" "date" "date" "text")
-                 :step (when (= type "decimal") "any")
+                 :min min :max max :step (when (= type "decimal") "any")
                  :maxlength 2000 :value value
                  :list (when (#{"ref" "file"} type) candidates)
                  :placeholder (when (#{"ref" "file"} type) "Path in this Memory")}))))

@@ -2718,12 +2718,21 @@ async function creditAndBooks(page) {
           {:metrics {:near {:label "Near" :unit "s" :decimals 1}
                      :far {:label "Setback" :unit "s" :decimals 1}
                      :played {:label "Played" :format :boolean :group "Controls"}}
-           :summary [:far :played] :compare [:near :far]})
-        (defn init [_] {:played 0})
-        (defn step [s inputs _] (if (seq inputs) {:played 1} s))
+           :summary [:far :played] :compare [:near :far]
+           :inputs [{:id :wait :type :integer :label "Wait in seconds" :min 0 :max 30}
+                    {:id :bay :type :choice :label "Stop" :choices [0 1]}
+                    {:id :open :type :boolean :label "Open"}]})
+        (defn init [_] {:played 0 :wait 5 :bay 1 :open true})
+        (defn step [s inputs _]
+          (reduce (fn [s {:keys [play type value]}]
+                    (cond play (assoc s :played 1)
+                          (and (= type "wait") (integer? value)) (assoc s :wait value)
+                          (and (= type "bay") (integer? value)) (assoc s :bay value)
+                          (and (= type "open") (boolean? value)) (assoc s :open value)
+                          :else s)) s inputs))
         (defn view [s]
-          {:metrics (cond-> {:far 4.5 :played (:played s) "Other" 153.39999999999998}
-                      (zero? (:played s)) (assoc :near 16.299999999999997))})`);
+          (assoc s :metrics (cond-> {:far 4.5 :played (:played s) "Other" 153.39999999999998}
+                              (zero? (:played s)) (assoc :near 16.299999999999997))))`);
       save(base+'.assets/marker.glb', 'Ready');
       save(base+'.scene.js', `// @asset marker.glb
         export default async function(world){
@@ -2754,18 +2763,45 @@ async function creditAndBooks(page) {
       const diagnostics = bar.locator('.scene-diagnostics');
       await diagnostics.locator('summary').click();
       await diagnostics.getByText(/Loaded Ready/).waitFor();
+      const inputs = bar.locator('.scene-inputs');
+      await inputs.locator('summary').click();
+      const wait = inputs.getByRole('spinbutton',{name:'Wait in seconds'});
+      const apply = inputs.getByRole('button',{name:'Apply Wait in seconds'});
+      await wait.fill('31');
+      assert.ok(await apply.isDisabled());
+      await wait.fill('12');
       const slider = bar.getByLabel('Look back');
       await slider.evaluate(el => {el.value=el.min; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));});
       const live = bar.getByRole('button',{name:'Live',exact:true});
       await live.waitFor();
+      assert.ok(await wait.isDisabled());
+      assert.equal(await wait.inputValue(), '5');
       assert.ok(await bar.getByRole('button',{name:'Pause',exact:true}).isDisabled());
       const press = () => page.frameLocator('.scene-frame').getByText('Ready',{exact:true}).click();
       await press();
       await diagnostics.getByText(/Viewing history/).waitFor();
       await live.click();
       await live.waitFor({state:'hidden'});
+      assert.equal(await wait.inputValue(), '12');
       await press();
       await diagnostics.getByText(/input 1 recorded/).waitFor();
+      assert.equal(await wait.inputValue(), '12');
+      await inputs.getByText('Current · 5').waitFor();
+      await apply.click();
+      await inputs.getByText('Current · 12').waitFor();
+      await inputs.getByText('Input 2 recorded').waitFor();
+      await inputs.getByRole('combobox',{name:'Stop'}).selectOption('0');
+      await inputs.getByRole('button',{name:'Apply Stop'}).click();
+      await inputs.getByText('Current · 0').waitFor();
+      assert.equal(await inputs.getByRole('combobox',{name:'Stop'}).inputValue(),'0');
+      await inputs.getByRole('combobox',{name:'Open'}).selectOption('false');
+      await inputs.getByRole('button',{name:'Apply Open'}).click();
+      await inputs.getByText('Current · No').waitFor();
+      assert.equal(await inputs.getByRole('combobox',{name:'Open'}).inputValue(),'false');
+      await press();
+      await diagnostics.getByText(/input 5 recorded/).waitFor();
+      await inputs.getByText('Input 4 recorded').waitFor();
+      await inputs.locator('summary').click();
       await summary.getByText('Yes',{exact:true}).waitFor();
       // With one member of the pair absent, show the other as an ordinary measure.
       assert.equal(await results.locator('.scene-compare').count(),0);
@@ -2784,6 +2820,8 @@ async function creditAndBooks(page) {
       await page.getByRole('button',{name:'Playtest · '+base+'.scene.js',exact:true}).click();
       await page.frameLocator('.review-playtest .scene-frame').getByText('Changed').waitFor();
       await page.locator('.review-playtest .scene-highlights').getByText('No',{exact:true}).waitFor();
+      await page.locator('.review-playtest .scene-inputs summary').click();
+      assert.equal(await page.locator('.review-playtest .scene-inputs input').inputValue(), '5');
       console.log('Scene media, full screen and a playtest changing only a scene asset passed');
       assert.deepEqual(errors, []);
       return;

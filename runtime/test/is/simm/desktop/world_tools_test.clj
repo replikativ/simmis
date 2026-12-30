@@ -69,6 +69,40 @@
         (is (= :load (:in failure)))
         (is (str/includes? (:message failure) "simmis-interface"))))))
 
+(deftest an-input-is-the-same-event-in-a-run-and-a-batch
+  (let [ctx (sandbox/create-base-ctx)
+        program (rules "(defn step [s inputs _]
+                          (reduce (fn [s {:keys [type value]}]
+                                    (if (and (= type \"n\") (integer? value) (<= 0 value 10))
+                                      (assoc s :n value) s)) s inputs))"
+                       "(defn view [s] (assoc s :metrics s))")
+        field {:id :n :type :integer :label "Number" :min 0 :max 10}
+        model #(str program "\n(def simmis-interface {:inputs " (pr-str %) "})")
+        text (model [field {:id :bay :label "Stop" :type :choice :choices [0 1]}
+                     {:id :ratio :label "Share" :type :decimal :min 0.0 :max 1}
+                     {:id :open :label "Open" :type :boolean}])
+        event {:at 0 :value {:type "n" :value 0}}
+        _ (library/inject! ctx nil)
+        {:keys [value error]} (sandbox/eval-code ctx
+                                (str "(require '[simmis.simulation :as sim])"
+                                     "(sim/trial " (pr-str text) " {:seconds 1 :inputs "
+                                     (pr-str (json/write-value-as-string [event])) "})"))
+        frame (json/read-value (peek (:frames value)))]
+    (is (nil? error))
+    (is (= ["n" "bay" "ratio" "open"] (mapv :id (get-in value [:interface :inputs]))
+           (mapv #(get % "id") (get-in frame ["interface" "inputs"]))))
+    (is (= (:model-id value) (get frame "modelId")))
+    (is (= 0 (get-in frame ["state" "n"])))
+    (is (= {"n" 0.0} (:metrics (worlds/verified-sample text 7 1 [event]))
+           (worlds/sample program 7 1 [event])))
+    (is (= {"n" 1.0} (worlds/sample text 7 1 [(assoc-in event [:value :value] 11)])))
+    (doseq [bad [[] [field (assoc field :id "n")] (vec (repeat 17 field))
+                 [(assoc field :max 0)] [(assoc field :max 9007199254740992)]
+                 [(assoc field :type :decimal :max ##Inf)] [(assoc field :on-click "no")]
+                 [{:id :n :label "N" :type :choice :choices [1 "1"]}]
+                 [{:id :n :label "N" :type :choice :choices ["a" "a"]}]]]
+      (is (= :load (get-in (worlds/trial (model bad) {:seconds 1}) [:failure :in]))))))
+
 (deftest a-trial-says-what-is-wrong-and-where
   (let [failure #(:failure (worlds/trial % {:seconds 5}))]
     (is (= [:load 4] ((juxt :in :line) (failure (rules "(defn step [s i c]" "  (foo s))")))))

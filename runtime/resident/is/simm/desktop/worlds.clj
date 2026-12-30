@@ -95,7 +95,8 @@
                             #(study/compare-view comparisons (view %))
                             view))}
       definition (assoc :study definition)
-      interface (assoc :interface interface))))
+      interface (assoc :interface interface)
+      (:inputs interface) (assoc :model-id (str (hasch/uuid text))))))
 
 (def ^:private transition
   {:initial {:world nil} :derived [] :inputs [:inputs :clock]
@@ -274,7 +275,8 @@
                        branches)
        :viewers (mapv (fn [[k v]] {:id k :name (:name v) :at (:at v) :branch (first (looking-at {:branches branches} v))}) viewers)
        :state state}
-      (:interface rules) (assoc :interface (:interface rules)))))
+      (:interface rules) (assoc :interface (:interface rules))
+      (:model-id rules) (assoc :modelId (:model-id rules)))))
 
 (defn- show-all! [{:keys [rules branches viewers] :as world} show!]
   (let [open (filter :state (vals branches))
@@ -521,7 +523,7 @@
    order: an input after a copy goes to that copy. False means that the next
    tick must come first, so do the same again then. A branch that stands still
    keeps the first ones and ignores the rest."
-  [{:keys [worlds]} key viewer {:keys [op value n]}]
+  [{:keys [worlds]} key viewer {:keys [op value n target]}]
   (let [accepted (volatile! true)]
     (swap! worlds
            (fn [all]
@@ -538,6 +540,9 @@
                             ;; A historical frame represents a different state. Only
                             ;; returning live or forking it permits play again.
                             (and look (#{:input :run} op)) w
+                            ;; An edit prepared on another copy or under older rules
+                            ;; must never land on the replacement, even after a wait.
+                            (and (= op :input) target (not= target [branch (get-in w [:rules :model-id])])) w
                             ;; It is still on its way to the disk or from there.
                             (and (or settling? (not (or state failure))) (#{:input :look :run :fork} op)) (wait)
                             :else
@@ -667,6 +672,7 @@
         (try
           (let [rules (interpreter text)
                 _ (when-let [study (:study rules)] (vswap! found assoc :study study :study-id (str (hasch/uuid study))))
+                _ (when-let [interface (:interface rules)] (vswap! found assoc :interface interface))
                 _ (vreset! phase :init)
                 first-state (start rules seed)]
             (loop [state first-state spent 0 slowest 0 seen 0]

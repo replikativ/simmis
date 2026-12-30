@@ -14,6 +14,22 @@
    {:missed {:coarse :daily :fine :event :unit "overflow indicator"
              :omits "Closing inventory can miss a peak between receipt and dispatch."}}})
 
+(defn- quantity [id type label]
+  (let [[lo hi] (get-in simmis-study [:assumptions id :range])]
+    {:id id :type type :label label :min lo :max hi}))
+
+(def simmis-interface
+  {:inputs [{:id :arrival :type :choice :label "Arrival relative to dispatch"
+             :choices ["before" "after" "sample"]}
+            (quantity :capacity :integer "Pallet positions")
+            (quantity :probability :decimal "Probability of receiving first")]
+   :metrics {:daily {:label "Overflow at opening or close" :format :boolean}
+             :event {:label "Overflow during day" :format :boolean}
+             :peak {:label "Peak load" :unit "pallets"}
+             :extra {:label "Extra positions needed"}
+             :missed {:label "Overflow missed" :format :boolean}}
+   :summary [:peak :extra :missed]})
+
 (defn init [{:keys [random]}]
   (reduce-kv (fn [s k a] (assoc s k (:value a)))
              {:draw (random :arrival) :arrival "sample"} (:assumptions simmis-study)))

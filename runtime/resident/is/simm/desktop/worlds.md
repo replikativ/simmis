@@ -59,16 +59,31 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 - `(init {:keys [random]})` gives the first state.
 - `(step state inputs {:keys [dt tick random]})` gives the next one. It runs ten times per simulated second, `dt` is 0.1. `inputs` are the maps that scenes sent since the last step, each with `:by`, the name of the person. Their keys are keywords, their values are JSON. Check them, anybody can send anything.
 - `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn. It goes to everybody ten times per second. Keep full precision in `:metrics`, a map from short names to values. Results shows those for the displayed tick. The scene can read them from `world.frame.state.metrics`. Branch summaries describe the present, even in history.
-- Optionally define `simmis-interface` in the model. The desktop uses it to present Results. The trial includes it as `interface` in the public JSON frames. Check the frame data in the REPL. The camera draws the scene alone, without the desktop's Results or Diagnostics.
+- Optionally define `simmis-interface` in the model with `:inputs`, `:metrics` or both. Read `(:interface (simmis.simulation/trial rules {:seconds 1}))` in the Run REPL, or `world.frame.interface` in a scene. The camera draws the scene alone, without the desktop's Inputs, Results or Diagnostics.
 
 ```clojure
 (def simmis-interface
-  {:metrics {:near {:label "Near" :unit "s" :decimals 1 :group "Bus wait"}
+  {:inputs [{:id :service :type :integer :label "Delivery time (s)" :min 8 :max 55}
+            {:id :bay :type :choice :label "Stop" :choices ["near" "setback"]}]
+   :metrics {:near {:label "Near" :unit "s" :decimals 1 :group "Bus wait"}
              :far {:label "Setback" :unit "s" :decimals 1 :group "Bus wait"}
              :gap {:label "Gap when ready" :format :boolean}}
    :summary [:far :gap]
    :compare [:near :far]})
 ```
+
+  Inputs is an ordered vector of 1–16 fields. Give each a distinct string or
+  simple keyword ID and a plain label (1–80 characters each). Use `:integer`
+  or `:decimal` with inclusive `:min` and `:max`, `:boolean`, or `:choice`
+  with 2–32 distinct short strings or safe integers of one kind in `:choices`.
+  Return the current value under that ID at the top of `view`. An absent
+  value appears as —. There is no default write. Apply sends one ordinary
+  input such as `{:type "service" :value 12}`. Check type and bounds in
+  `step` even when the desktop offers a constrained field. A scene can
+  still send any event. Reuse the same event in a trial or batch, for example
+  `:inputs "[{\"at\":0,\"value\":{\"type\":\"service\",\"value\":12}}]"`.
+  Use the study's range where appropriate. A UI range alone says nothing
+  about prior probability or validity.
 
   Declare 1–32 metrics by string or simple keyword. Names and optional labels, groups
   and units can have up to 80 characters. Use 0–8 decimal places, or `:format :boolean`

@@ -52,8 +52,8 @@
     (<?? S (pubsub/subscribe! client #{ticket} {:strategies {ticket strategy}
                                                :on-handshake-complete (fn [_] (deliver ready true))}))
     {:frames frames :ready ready :close! #(peer/disconnect! client)
-     :act! (fn [op & [value n]]
-             (<?? S (pubsub/publish! client ticket (json/write-value-as-string {:op op :value value :n n}))))}))
+     :act! (fn [op & [value n target]]
+             (<?? S (pubsub/publish! client ticket (json/write-value-as-string {:op op :value value :n n :target target}))))}))
 
 (defn- watch! [name & {:keys [source slow] :or {source {:text rules}}}]
   (let [viewer (str name "-" (random-uuid))
@@ -84,6 +84,19 @@
       (is (< (count @(:frames b)) (count @(:frames a))))
       (is (within 3000 #(< (- (:tick (peek @(:frames a))) (:tick (peek @(:frames b)))) 12))))
     ((:close! a)) ((:close! b))))
+
+(deftest an-edit-stays-with-its-copy-and-model
+  (let [text (str rules "\n(def simmis-interface {:inputs [{:id :i :type :integer :label \"Count\" :min 0 :max 9}]})")
+        {:keys [frames act! close!]} (watch! "Ada" :source {:text text})]
+    (try
+      (let [id (within 5000 #(:modelId (peek @frames)))]
+        (is (string? id))
+        (act! :fork)
+        (act! :input {:i 1} 1 [0 id])
+        (act! :input {:i 2} 2 [1 "old"])
+        (act! :input {:i 3} 3 [1 id])
+        (is (within 5000 #(= [3] (inputs (peek @frames) "Ada")))))
+      (finally (close!)))))
 
 (deftest a-copy-starts-between-two-acts
   (let [a (watch! "Ada") b (watch! "Ben")]

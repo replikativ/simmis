@@ -6,6 +6,7 @@
   (:require [cljs.reader :as edn]
             [clojure.core.async :refer [<! go]]
             [clojure.string :as str]
+            [is.simm.desktop.memory.inputs :as inputs]
             [is.simm.desktop.memory.results :as results]
             [kabel.middleware.cbor :refer [cbor]]
             [kabel.peer :as peer]
@@ -131,19 +132,59 @@
         diagnostics (tag "details" nil "scene-diagnostics")
         status (tag "p" nil) logs (tag "pre" nil)
         received (atom nil) sent (atom nil)
+        controls (tag "details" nil "scene-inputs")
+        fields (tag "div" nil)
+        pending (atom nil) applied (atom nil)
         numbers (tag "div" nil "scene-results") show-results! (results/mount! numbers)
         issue (tag "p" nil "scene-issue")
         ;; What is wrong with the scene stays until it is replaced. The rules report with every tick.
         fault (atom nil)
         problem! (fn [text] (set! (.-textContent issue) (or text "")) (set! (.-hidden issue) (not text)))
-        act! (fn [op & [value n]]
-               (let [text (js/JSON.stringify #js {:op op :value value :n n})]
+        act! (fn [op & [value n target]]
+               (let [text (js/JSON.stringify #js {:op op :value value :n n :target (clj->js target)})]
                  (if (> (count text) 4000)
                    (problem! (reset! fault "The scene sent more than 4000 characters at once."))
                    (when-let [{:keys [send!]} @link] (send! text)))))
+        panel (inputs/mount! fields
+                (fn [target value]
+                  (when (and @link (not @looking) (not @pending))
+                    (let [id (str (random-uuid))]
+                      (reset! pending {:id id :target target :value value :connection @tries
+                                       :until (+ (js/performance.now) 2000)})
+                      (.postMessage port #js {:type "number" :request id})))))
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
-      [(inspect! []
+      [(show-inputs! [^js f]
+         (let [{:keys [target n message]} @applied
+               here? (and f (.-live f) (= target [(.-branch f) (.-modelId f)]))
+               ;; The frame has only the most recent number for each outcome.
+               ;; Keep an observed receipt, never infer one across a gap.
+               receipt (when (and here? n (not message))
+                         (cond
+                           (= n (some-> f .-ignored (aget viewer))) (str "Input " n " skipped")
+                           (= n (some-> f .-seen (aget viewer))) (str "Input " n " recorded")))]
+           (when receipt (swap! applied assoc :message receipt))
+           ((:show! panel) f (some? @pending)
+            (cond
+              @pending "Preparing input…"
+              here? (or message receipt (str "Input " n " unconfirmed · check the current value"))))))
+       (number! [^js m]
+         ;; The scene frame owns the viewer sequence. A reply is useful only
+         ;; for this one local edit, while still viewing the same live copy.
+         (let [{:keys [id value target connection until]} @pending
+               ^js f @now n (.-n m)]
+           (when (and id (= id (.-request m)))
+             (reset! pending nil)
+             (if (and f (.-live f) (= target [(.-branch f) (.-modelId f)])
+                      @link (= connection @tries) (not @looking) (int? n)
+                      (< (js/performance.now) until))
+               (do (act! "input" (clj->js value) n target)
+                   (reset! sent [(.-branch f) n])
+                   (reset! applied {:target target :n n})
+                   ((:submitted! panel) target (:type value)))
+               (reset! applied {:target target :message "Input not sent. Check the selected copy and connection."}))
+             (show-inputs! f))))
+       (inspect! []
          (when (.-open diagnostics)
            (let [^js f @now
                  age (when @received (js/Math.round (- (js/performance.now) @received)))]
@@ -200,19 +241,21 @@
          (set! (.-hidden history) (.-live f))
          (set! (.-disabled run) (not (.-live f)))
          (inspect!)
+         (show-inputs! f)
          (show-results! f))
        (receive! [text]
          (reset! heard @tries)
          (let [^js f (js/JSON.parse text)]
            (cond
-             (nil? (.-tick f)) (problem! (.-failure f))
-             (nil? (.-state f)) (draw! f)
+             (nil? (.-tick f)) (do (reset! now nil) (show-inputs! nil) (problem! (.-failure f)))
+             (nil? (.-state f)) (do (reset! now nil) (draw! f))
              :else (do (reset! now f)
                        (reset! received (js/performance.now))
                        (draw! f)
                        (.postMessage port #js {:type "frame" :frame f})))))
        (again! []
          (when-not @ended
+           (show-inputs! nil)
            (swap! tries inc)
            (problem! "Disconnected. Trying again …")
            (js/setTimeout open! 2000)))
@@ -251,6 +294,7 @@
                  (.catch (fn [_] (when (current?) (again!))))))))
        (dispose! []
          (reset! ended true)
+         ((:stop! panel))
          (js/clearInterval @beat)
          (when-let [{:keys [close!]} @link] (close!))
          (.close port))
@@ -259,10 +303,15 @@
            (not (.-isConnected frame)) (dispose!)
            (not @started) nil
            :else (do (inspect!)
+                     (when-let [{:keys [id until]} @pending]
+                       (when (>= (js/performance.now) until)
+                         (number! #js {:request id})))
                      (when (and (nil? @fault) (> (- (js/performance.now) @answered) 6000))
                        (problem! (reset! fault "The scene does not respond.")))
                      (.postMessage port #js {:type "ping" :diagnostics (.-open diagnostics)}))))]
       (.append history "Viewing history · read only " live)
+      (.append controls (tag "summary" "Inputs") fields)
+      (set! (.-hidden controls) true)
       (set! (.-hidden history) true)
       (.append diagnostics (tag "summary" "Diagnostics") status logs)
       (set! (.-ontoggle diagnostics) #(when (.-open diagnostics) (pulse!)))
@@ -292,6 +341,7 @@
             (fn [e]
               (let [^js m (.-data e)]
                 (case (.-type m)
+                  "number" (number! m)
                   "pong" (do (reset! answered (js/performance.now))
                              (when (and (.-open diagnostics) (js/Array.isArray (.-lines m)))
                                (let [text (str/join "\n" (for [s (take 16 (.-lines m)) :when (string? s)]
@@ -306,7 +356,7 @@
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
       (.replaceChildren bar people which run slider time history fork
-                        (screen-controls frame bar) own numbers issue diagnostics)
+                        (screen-controls frame bar) own controls numbers issue diagnostics)
       (reset! beat (js/setInterval pulse! 2000))
       ;; A playtest waits for the server to return the scene from its pinned version.
       (when-not (or preview (:playtest target)) (start! code nil))
