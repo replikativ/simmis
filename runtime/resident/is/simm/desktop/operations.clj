@@ -1158,8 +1158,12 @@
                               (:job (simulation-job! host (:initiator access)
                                                      (assoc request :room room :memory memory
                                                             :path path :generation generation))))))
-                   (let [snapshot (atom @((:file-conn host) memory))]
-                     {:key [room memory generation path] :text (files/source snapshot path (files/head snapshot))}))))))))
+                   (let [snapshot (atom @((:file-conn host) memory))
+                         revision (files/head snapshot)
+                         db (delay (files/revision-db snapshot revision))]
+                     {:key [room memory generation path] :revision revision
+                      :present? #(some? (files/revision-entry @db %))
+                      :text (files/source snapshot path revision)}))))))))
 
 (defn- programs-of
   "What a live Run of host's rooms may start, and the assignment's Run that it belongs
@@ -1481,7 +1485,7 @@
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
   [op args]
-  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
+  (or (#{:simulation-job :draft-trial} op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
       (and (some? (:proposal args)) (contains? contract/file-ops op) (not= :file-receipt op))))
 
 (defn prepare-views!
@@ -1545,14 +1549,44 @@
         (require! id :invalid)
         (invoke-room! (assoc host ::submission {:proposal id :memory memory}) actor op args)))))
 
+(defn- trial-card [host actor {:keys [room] :as origin}]
+  (when-let [desk (room-host host room)]
+    (when (can? desk actor :read)
+      (steps/trial desk actor origin))))
+
+(defn- draft-trial! [host actor {:keys [room] :as args}]
+  (let [origin (dissoc args :command)
+        allowed! (fn []
+                   (may-draft! host actor args)
+                   (or (trial-card host actor origin) (require! false :denied)))
+        {:keys [action text revision]} (get-in (locking (:fence host) (allowed!)) [:trial :decision])]
+    (git-server/change! host actor
+                        (assoc args :room (draft-room host actor room) :basis revision)
+                        allowed!
+                        (fn [child]
+                          (let [reply (actions/run! child actor
+                                                    {:command (:command args) :basis revision :action action :text text :op :run-action})]
+                            {:reply reply :title (:said reply)
+                             :step (assoc (::actions/step (meta reply)) :origin origin)})))))
+
+(defn- with-trial [host actor reply]
+  ;; The proposal can outlive the reader's right to see the Run.
+  (if-let [origin (get-in reply [:proposal :origin])]
+    (let [{:keys [trial alternatives]} (locking (:fence host) (trial-card host actor origin))]
+      (update reply :proposal #(cond-> (dissoc % :origin)
+                                 trial (assoc :trial (assoc trial :run (:run origin) :room (:room origin))
+                                              :alternatives alternatives))))
+    reply))
+
 (defn- proposal-operation! [host actor op args]
   (try
     (let [[_ _ props required] (get (catalog) op)]
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
+        :draft-trial (draft-trial! host actor args)
         :simulation-job (simulation-job! host actor args)
         :read-proposal
-        (let [{:keys [proposal] :as reply} (git-server/read! host actor args)
+        (let [{:keys [proposal] :as reply} (with-trial host actor (git-server/read! host actor args))
               {:keys [manage-agents? room shown version]} proposal
               offers (when (and manage-agents? room (= (:number shown) version))
                        (assessment/choices (:draft-checks host) room proposal))]

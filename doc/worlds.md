@@ -353,6 +353,36 @@ A world that runs is not a model that is right. Look for the assumptions in the
 rules file, compare its figures with what you measured, and ask for a source of
 each number.
 
+### Save a decision in a draft
+
+Ask the agent to compare packs of 20 and 40 drill bits in the
+[stock model](../examples/worlds/stock.model.clj). This invented week starts with
+four bits. Each second stands for one day with four to six requests. The larger
+pack fills every request. The smaller one costs less. Choose according to the
+goal of the trial.
+
+For this example publish `Stock.model.clj` and the [order action](../examples/actions/order.action.clj)
+at `Actions/order.action.clj` in the same Memory with a tool type and an order
+type with an integer quantity. Use `simmis_simulation` with `from` set to
+`start`, seven seconds and this JSON as the `inputs` string. Repeat with 20 in
+the same Run.
+
+```json
+[{"at":0,"value":{"action":"Actions/order.action.clj","inputs":{"quantity":40}}}]
+```
+
+**Save action in a draft** on the chosen card runs that action in a new draft.
+Only a single input at time zero qualifies. Its named arguments can be strings,
+integers or booleans, up to 2,048 characters of JSON in all. The Memory must
+still be at the revision used for the trial. If it has changed, try again.
+Through MCP use `simmis_draft-trial` with room, memory, generation, run, trial
+(the card’s decision ID) and a fresh command ID. Reuse that command ID on retry.
+
+Review shows the recorded figures to people who can read the Run. The draft
+contains the order alone. No simulated sales or stock changes enter the Memory.
+Propose it for review as usual. Acceptance records the order internally and
+stops if someone already placed it. Nothing goes to a supplier.
+
 ## Run it on a server
 
 | Variable | Value |
