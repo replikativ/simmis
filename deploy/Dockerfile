@@ -35,7 +35,7 @@ COPY runtime/deps.edn runtime/
 COPY starter/deps.edn starter/
 COPY desktop/deps.edn desktop/
 # Everything that the server loads is in the image, and it starts without a network.
-RUN cd desktop && clojure -P -M:server:machines
+RUN cd desktop && clojure -P -M:server:machines && clojure -P -M:server:machines:diagnostics
 # Root of the container has other users than the server, see start.sh. Settings and logins of tools go to /data.
 RUN chmod -R a+rX /root
 ENV CLJ_CONFIG=/root/.clojure CODEX_HOME=/data/codex CLAUDE_CONFIG_DIR=/data/claude XDG_STATE_HOME=/data
@@ -57,12 +57,12 @@ COPY scripts/compile-libraries.sh scripts/
 RUN ./scripts/compile-libraries.sh /opt/libraries server && chmod -R a+rX /opt/libraries
 
 FROM simmis AS dev
-RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines && chmod -R a+rX /root
+RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines && clojure -P -M:server:test:dev:machines:diagnostics && chmod -R a+rX /root
 COPY desktop/package.json desktop/package-lock.json desktop/
 RUN npm ci --prefix desktop
 COPY --from=gvisor /opt/gvisor /opt/gvisor
 COPY . .
-RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines
+RUN cd desktop && clojure -P -M:build && clojure -P -M:server:test:dev:machines && clojure -P -M:server:test:dev:machines:diagnostics
 VOLUME /data
 ENTRYPOINT ["/simmis/deploy/start.sh"]
 
@@ -72,7 +72,7 @@ COPY --from=libraries /opt/libraries /opt/libraries
 ENV CLJ_CONFIG=/opt/libraries
 COPY . .
 # The files that say what to load are newer now, so note again what follows from them
-RUN cd desktop && clojure -P -M:server:machines
+RUN cd desktop && clojure -P -M:server:machines && clojure -P -M:server:machines:diagnostics
 COPY --from=client /simmis/desktop/target desktop/target
 VOLUME /data
 HEALTHCHECK --start-period=5m --interval=30s --timeout=5s CMD ["sh", "-c", "exec curl -sf -o /dev/null http://127.0.0.1:${SIMMIS_DESKTOP_PORT:-47295}/health/live"]

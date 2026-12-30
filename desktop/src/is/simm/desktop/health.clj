@@ -81,7 +81,7 @@
      :quiet (reduce max 0 (for [worker active :let [at (:progress-ns worker)] :when at]
                             (/ (- now at) 1e9)))}))
 
-(defn- samples [path {:keys [sessions streams desks]}]
+(defn- samples [path {:keys [sessions streams desks diagnostic-stats]}]
   (let [[left total] (spare path)
         gauge (fn [name help value] {:name name :type :gauge :help help :labels {} :value value})
         [used limit] (memory)
@@ -94,6 +94,14 @@
                   (gauge :simmis_runs_active "Active top-level model workers, including those waiting for helpers" active)
                   (gauge :simmis_runs_waiting_for_helpers "Active model workers waiting for helpers" waiting)
                   (gauge :simmis_run_silence_seconds "Longest time since a model worker started or reported activity" quiet))
+      diagnostic-stats
+      (into (let [{:keys [alive? queued written dropped failures handler-failures]} (diagnostic-stats)
+                  counter (fn [name help value] (assoc (gauge name help value) :type :counter))]
+              [(gauge :simmis_diagnostics_up "Local diagnostic writer thread running" (if alive? 1 0))
+               (gauge :simmis_diagnostics_queued "Events waiting for the diagnostic writer" queued)
+               (counter :simmis_diagnostics_written_total "Diagnostic records stored" written)
+               (counter :simmis_diagnostics_dropped_total "Records lost to overload or storage failure" dropped)
+               (counter :simmis_diagnostics_failures_total "Failed batches and handler errors" (+ failures handler-failures))]))
       limit (conj (gauge :simmis_memory_used_bytes "Memory of the server and the programs of rooms, without cached files" used)
                   (gauge :simmis_memory_limit_bytes "The most that they may use together" limit)))))
 
@@ -118,6 +126,17 @@
   (let [write! trove/*log-fn*]
     (trove/set-log-fn! (counting write!))
     #(do (trove/set-log-fn! write!) (store/remove-sink! ::measure))))
+
+(defn observe!
+  "Install the diagnostic sink around the optional metrics handler. Unwind in reverse order."
+  [token dir]
+  (let [end! (if token (measure!) (fn []))]
+    (try
+      (let [journal (when (seq dir)
+                      ((requiring-resolve 'is.simm.desktop.diagnostics/start!) dir))]
+        {:stats (:stats journal)
+         :stop! #(try (when journal ((:stop! journal))) (finally (end!)))})
+      (catch Throwable t (end!) (throw t)))))
 
 (defn- same? [^String a ^String b]
   (MessageDigest/isEqual (.getBytes a "UTF-8") (.getBytes b "UTF-8")))

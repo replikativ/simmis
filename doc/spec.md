@@ -952,6 +952,10 @@ What makes a simulation something that others can build on:
   people, files and Runs. **Gap:** Datahike metrics still include database ids.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
   read rooms, repeat actions or spend money.
+* **O8** An instance can keep a local diagnostic journal on a separate volume. The journal
+  receives selected fields from the existing log handler. It excludes message text and arbitrary
+  event data. If enabled, its health and losses appear in the measurements without Run ids.
+  It is best effort and never determines settlement or recovery. `diagnostics_test/independent-journals`.
 
 ## One mechanism for each concern
 

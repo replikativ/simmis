@@ -3,6 +3,30 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      - series: 'simmis_diagnostics_up{instance="a"}'
+        values: '1 0 0 0 1'
+      - series: 'simmis_diagnostics_dropped_total{instance="a"}'
+        values: '0 0 3 3 3'
+      - series: 'simmis_diagnostics_up{instance="b"}'
+        values: '1+0x4'
+      - series: 'simmis_diagnostics_failures_total{instance="b"}'
+        values: '0+0x4'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: DiagnosticLoss, exp_alerts: []}
+      - eval_time: 2m
+        alertname: DiagnosticLoss
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today}
+            exp_annotations: {summary: "Diagnostics are incomplete on a. Check the log volume and writer queue."}
+      - {eval_time: 2m, alertname: DiagnosticWriterStopped, exp_alerts: []}
+      - eval_time: 3m
+        alertname: DiagnosticWriterStopped
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today}
+            exp_annotations: {summary: "The diagnostic writer on a has stopped"}
+      - {eval_time: 4m, alertname: DiagnosticWriterStopped, exp_alerts: []}
+  - interval: 1m
+    input_series:
       - series: 'simmis_disk_free_bytes{instance="remote"}'
         values: '4294967296 2147483648+0x5 2147483647 4294967296'
       - series: 'simmis_rooms_blocked{instance="remote"}'
