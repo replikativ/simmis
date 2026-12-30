@@ -2060,7 +2060,7 @@
                                               "b" (do (deliver entered true)
                                                       (try (deref release 10000 false)
                                                            (catch InterruptedException _
-                                                             (deliver interrupted true)
+                                                             (deliver interrupted (empty? @approvals))
                                                              (google/check false :unavailable)))))))
                                 :verify! (fn [fetch _ _ ids cursor]
                                            (when cursor (fetch (first ids) {} 100))

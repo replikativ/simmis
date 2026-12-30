@@ -38,13 +38,14 @@
               (when-let [timer (:timer @state)] (.cancel ^Future timer false)))
             (close! []
               (cancel-timer!)
-              (let [[before _] (reset-vals! state :closed)]
-                (when-let [task (:task before)] (.cancel ^Future task true)))
-              (swap! (:withdrawals mail) dissoc close!)
-              (let [[before _] (if registry
+              (let [[old _] (reset-vals! state :closed)
+                    [before _] (if registry
                                  (swap-vals! approvals dissoc selection-id)
                                  (reset-vals! approvals {}))
                     removed (if registry [(get before selection-id)] (vals before))]
+                ;; A blocked reader can observe cancellation immediately.
+                (when-let [task (:task old)] (.cancel ^Future task true))
+                (swap! (:withdrawals mail) dissoc close!)
                 (doseq [reader (set (mapcat #(get-in % [:audience :readers]) removed))
                         :while (not (.isShutdown deadlines))]
                   ((:wake! mail) (str reader)))))

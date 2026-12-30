@@ -406,8 +406,8 @@ file would be exported from, so every part of the tree has a place in the text:
   scope even briefly ends the authorization. Unrelated mail does not change
   the room view. A gap in history, failed or late verification, changed
   selection or disconnect also ends that authorization. Start the deadline
-  before the first request. Expiry, withdrawal and mailbox shutdown interrupt
-  the ongoing verification and discard verified text and approvals. Late
+  before the first request. Expiry, withdrawal and mailbox shutdown discard
+  verified text and approvals before interrupting the ongoing verification. Late
   results cannot restore access. An idle selection expires even if a private
   file read is blocked. A later successful check, including after restart,
   needs a new authorization and room decision.
