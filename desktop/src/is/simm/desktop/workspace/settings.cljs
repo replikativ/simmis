@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.memory.git :as git]
+            [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.workspace.navigation :as navigation]
@@ -669,10 +670,18 @@
         (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
         (when-let [drive (get-in proposal [:location :drive])]
           (el/p {} (str "Drive ID " drive)))
-        (el/p {} "Current text")
-        (el/pre {} (:before proposal))
-        (el/p {} "Proposed text")
-        (el/pre {} (:after proposal))
+        (if-let [filename (:filename proposal)]
+          (el/div {}
+            (el/p {} (str "Replacement · " filename " · The destination keeps its name."))
+            (mapv (fn [[label {:keys [bytes sha256]}]]
+                    (el/p {:key label :style {:overflow-wrap "anywhere"}}
+                      (str label " · " bytes " bytes · SHA-256 " sha256)))
+                  [["Current" (:before proposal)] ["Proposed" (:after proposal)]]))
+          (el/div {}
+            (el/p {} "Current text")
+            (el/pre {} (:before proposal))
+            (el/p {} "Proposed text")
+            (el/pre {} (:after proposal))))
         (el/p {} (if merge?
                    (str "Merge into this private mirror, end previous room sharing, replace the file at "
                         (name (:provider proposal)) " for " (:address proposal) " and refresh the mirror.")
@@ -698,6 +707,42 @@
                         :ref (fn [^js node] (when node (set! (.-defaultValue node) text)))}))
         (when publish? (el/button {:type "submit"} "Review for sync"))
         (el/button {:type "submit" :value "download"} (if publish? "Review for download" "Review text change"))))))
+
+(defn- mirror-file [item {:keys [original head attempt local-size accepted-text] :as result} send!]
+  (when original
+    (let [request {:head head :file (:id original)}
+          decide #(send! (merge request {:attempt attempt} %))]
+      (el/div {}
+        (el/strong {} (str (:name result) " · " (:size result) " bytes"))
+        (when-let [text (:text result)] (el/pre {} text))
+        (el/button {:on-click #(decide {:action :download :side :provider})} "Download provider version")
+        (when attempt
+          (el/div {}
+            (el/strong {} (str "Accepted locally · " local-size " bytes"))
+            (when accepted-text (el/pre {} accepted-text))
+            (el/p {} "Download both versions to compare them. Keeping the provider version closes the conflict and retains private history.")
+            (el/button {:on-click #(decide {:action :download :side :local})} "Download local version")
+            (el/button {:on-click #(when (js/confirm "Keep the provider version and close this conflict?")
+                                     (decide {:action :keep-provider}))} "Keep provider version")
+            (when (:publish? item)
+              (el/button {:on-click #(decide {:action :propose :publish? true})} "Review local version for sync"))))
+        (when (:publish? item)
+          (el/element :details {}
+            (el/element :summary {} "Replace with a file")
+            (el/p {} "Choose any file up to 16 MiB. Check its name, size and checksum before merging.")
+            (el/element :input
+              {:type "file" :aria-label "Replacement file"
+               :on-change (fn [event]
+                            (let [input (.-target event) file (aget (.-files input) 0)]
+                              (set! (.-value input) "")
+                              (when file
+                                (if (> (.-size file) 16777216)
+                                  (js/alert "Choose a file up to 16 MiB.")
+                                  (transfer/read-file! file
+                                    (fn [{:keys [base64 path]}]
+                                      (when (.-isConnected input)
+                                        (send! (assoc request :action :propose :publish? true :base64 base64 :filename path))))
+                                    (fn [_] (js/alert "Could not read the selected file.")))))))})))))))
 
 (defn- file-mirrors [offers rooms reply dispatch!]
   (el/section {}
@@ -731,13 +776,8 @@
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))
             (share-version rooms item result send!)
-            (when-let [accepted-text (:accepted-text result)]
-              (el/div {}
-                (el/strong {} "Accepted locally · sync unresolved")
-                (el/pre {} accepted-text)
-                (el/p {} (if (:editable result)
-                           "Compare with the current provider text below. Propose a new change to resolve it."
-                           "You can copy this text. The current provider file cannot be edited here."))))
+            (when (:resolved result) (el/p {:role "status"} "Provider version kept. Refresh to see the current files."))
+            (mirror-file item result send!)
             (mirror-proposal item result send!)
             (when-let [rows (:files result)]
               (el/div {}
@@ -745,7 +785,7 @@
                   (el/p {:role "alert"} (str "Unresolved local changes · " (:unresolved result))))
                 (el/p {:role "status"} (str (if (:updated? result) "New version" "Current provider files")
                                             " · " (count rows) " entries · preview closes in one minute"))
-                (when (:name result)
+                (when (and (:name result) (not (:original result)))
                   (el/div {}
                     (el/strong {} (str (:name result) " · " (:size result) " bytes"))
                     (el/pre {} (or (:text result) "No plain text preview."))))

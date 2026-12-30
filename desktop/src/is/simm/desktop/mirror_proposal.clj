@@ -1,7 +1,8 @@
 (ns is.simm.desktop.mirror-proposal
-  "A short-lived proposal for a private text file. Download and merge
+  "A short-lived proposal for a private file. Download and merge
    are separate decisions. Only merge allows one conditional upload."
   (:require [clojure.string :as str]
+            [is.simm.desktop.files :as files]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.trusted-review :as review]
             [jsonista.core :as json])
@@ -22,16 +23,17 @@
       (merge write-target current))))
 
 (defn- publish! [{:keys [external-accounts] :as host} actor live? current? connected?
-                 {:keys [item request display grant writer]} invalidate! refresh!]
+                 {:keys [item request display grant writer content]} invalidate! refresh!]
   (let [binding [(:id item) grant]
         source ((:transport external-accounts) writer (:revision writer) connected?)
         _ (check (:replace! source))
-        commit (store/accept! host binding display #(check (current?)) #(invalidate! item))
+        replacement (cond-> display content (assoc :content content))
+        commit (store/accept! host binding replacement #(check (current?)) #(invalidate! item))
         ;; From here on the decision is durable. Any interruption, including
         ;; an acknowledgement lost in transit, leaves a read-only recovery.
         result (try
                  (check (connected?))
-                 ((:replace! source) (:selection item) display)
+                 ((:replace! source) (:selection item) replacement)
                  (catch Exception _ :unverified))
         fallback (if (= result :conflict) :conflict :unverified)]
     (try
@@ -55,24 +57,34 @@
               (locking fence
                 (when (= change-id (get-in @pending [actor :change-id]))
                   (swap! pending dissoc actor))))
-            (propose! [actor live? {:keys [target revision] :as item} {:keys [text head file publish?] :as data}]
-              (check (and (= #{:id :revision :head :file :action :text} (set (keys (dissoc data :publish?))))
-                          (or (nil? publish?) (true? publish?))
-                          (replacement? text) (string? file) (string? head)
-                          (= revision (:revision data)) (= head (get @heads (:id item)))))
+            (propose! [actor live? {:keys [target revision] :as item}
+                       {:keys [text head file publish? base64 filename attempt] :as data}]
+              (let [raw? (or (some? base64) (some? attempt))
+                    fields (cond attempt #{:attempt} base64 #{:base64 :filename} :else #{:text})]
+                (check (and (= (into #{:id :revision :head :file :action} fields)
+                               (set (keys (dissoc data :publish?))))
+                            (if raw? (true? publish?) (and (replacement? text) (or (nil? publish?) (true? publish?))))
+                            (string? file) (string? head) (= revision (:revision data)) (= head (get @heads (:id item))))))
               (let [request (select-keys data [:id :revision :head :file])
                     grant ((:current external-accounts) target)
                     write-target (when publish? (writer external-accounts target grant))
                     _ (check (or (not publish?) write-target))
-                    {:keys [editable] before :text} (preview! actor live? item request)
-                    ;; A browser textarea represents CRLF as LF. Restore
-                    ;; the source convention before comparison and approval.
-                    normalized (str/replace text "\r\n" "\n")
-                    replacement (if (and before (str/includes? before "\r\n"))
-                                  (str/replace normalized "\n" "\r\n")
-                                  normalized)
-                    _ (check (and editable (not (str/includes? normalized "\r"))
-                                  (replacement? replacement) (not= before replacement)))
+                    preview (preview! actor live? item request)
+                    content (cond
+                              attempt (do (check (and (= attempt (:attempt preview)) (:local (meta preview))))
+                                          (:local (meta preview)))
+                              base64 (do (check (and (string? filename) (<= 1 (count filename) 255) (string? base64)))
+                                         (.decode (java.util.Base64/getDecoder) ^String base64)))
+                    editable (if content (:original preview) (:editable preview))
+                    before (if content (store/fingerprint (:provider (meta preview))) (:text preview))
+                    normalized (when text (str/replace text "\r\n" "\n"))
+                    replacement (cond content (store/fingerprint content)
+                                      (and before (str/includes? before "\r\n"))
+                                      (str/replace normalized "\n" "\r\n")
+                                      :else normalized)
+                    _ (check (and editable (not= before replacement)
+                                  (if content (<= (alength ^bytes content) files/max-bytes)
+                                      (and (not (str/includes? normalized "\r")) (replacement? replacement)))))
                     change-id (str (random-uuid))
                     until (+ (now) 60000)
                     display (merge (select-keys target [:provider :address])
@@ -80,8 +92,9 @@
                                     :head head :mirror (:id item)
                                     :location (:selection item)
                                     :file file :version (:version editable) :path (:path editable)
-                                    :before before :after replacement})
-                    plan {:writer write-target :display display :request request :item item :head head
+                                    :before before :after replacement}
+                                   (when content {:filename (or filename (last (:path editable)))}))
+                    plan {:content content :writer write-target :display display :request request :item item :head head
                           :change-id change-id :until until :grant grant}]
                 (locking fence
                   (check (valid? actor live? plan))
@@ -105,7 +118,9 @@
                   decision
                   ;; Ask the source again after the human decision, outside
                   ;; the writer fence. Recheck the exact revision and text.
-                  (let [{:keys [editable text]} (preview! actor current? item request)]
+                  (let [preview (preview! actor current? item request)
+                        editable (if (:content plan) (:original preview) (:editable preview))
+                        text (if (:content plan) (store/fingerprint (:provider (meta preview))) (:text preview))]
                     (locking fence
                       (check (and (current?) editable (= (:version display) (:version editable))
                                   (= (:before display) text) (= (:path display) (:path editable)))))

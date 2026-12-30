@@ -539,7 +539,7 @@
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
-        data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
+        data (payload exchange (and (#{"/command" "/mcp" "/file-mirror"} uri) (active host token)))
         calendar-request (case uri "/observe" (:activity data) "/command" data nil)
         calendar? (and (:calendars host) (= :calendar (:op calendar-request)))
         version #(cond-> {:directory (ops/directory-version host)

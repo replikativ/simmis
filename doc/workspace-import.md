@@ -303,6 +303,16 @@ once and refreshes the mirror. No separate upload step is needed.
   changed, you can still copy the accepted text.
   If the file is missing or inaccessible, restore access before trying again.
 
+For other formats, use **Replace with a file**. Choose a file up to
+16 MiB. Check the original path, size and SHA-256 checksums. The uploaded
+file replaces the contents and keeps the provider filename. Converted
+exports cannot be replaced.
+
+For a conflict, download both versions to open them locally. **Keep
+provider version** closes that attempt without a write. **Review local
+version for sync** prepares a fresh conditional replacement. Download a
+local copy first if you want to keep both files.
+
 Test with a disposable folder first. Verify the new contents directly in
 Dropbox and refresh again after restarting Simmis. Change the file in
 Dropbox during review and confirm that the stale proposal cannot overwrite

@@ -1561,7 +1561,27 @@
               (is (= "Keep this too" (:accepted-text file)))
               (is (= 1 (:unresolved file)))
               (is (= :conflict (get-in file [:files 0 :publication]))))
-            (is (= 4 @uploads))))))))
+            (is (= 4 @uploads)))
+          (let [fresh (refresh)
+                request {:head (:head fresh) :file "id:plan" :action :propose
+                         :filename "report.dat" :publish? true :base64 "AP8B/g=="}
+                plan (act request)]
+            (is (= 4 (get-in plan [:proposal :after :bytes])))
+            (is (= :conflict (:publication (intercept (fn [_] {:status 409}) plan))))
+            (let [file (preview (refresh))
+                  choice {:file "id:plan" :head (:head file) :attempt (:attempt file)}
+                  download #(get-in (act (assoc choice :action :download :side %)) [:download :base64])]
+              (is (= "AP8B/g==" (download :local)))
+              (is (= "UmVjb3ZlcmVk" (download :provider)))
+              (is (:error (act (assoc choice :action :keep-provider :attempt "obsolete"))))
+              (is (:resolved (act (assoc choice :action :keep-provider))))
+              (is (:error (act (assoc choice :action :keep-provider))))
+              (is (nil? (download :local)))
+              (is (zero? (:unresolved (refresh)))))
+            (let [result (accept (act (assoc request :head (:head (refresh)))))]
+              (is (= :synced (:publication result)))
+              (is (= "AP8B/g==" (get-in (act {:file "id:plan" :head (:head result)
+                                              :action :download :side :provider}) [:download :base64]))))))))))
 
 (deftest local-recovery-is-independent-of-provider-format
   (let [root (.toFile (Files/createTempDirectory "recovery" (make-array FileAttribute 0)))

@@ -49,6 +49,15 @@ async function run() {
       await page.getByText(/Merged and synced/).waitFor();
       await button('Notes / plan.txt · Synced').click();
       await page.locator('pre').filter({hasText:/^Team plan$/}).waitFor();
+      await page.getByText('Replace with a file', {exact:true}).click();
+      const buffer = Buffer.from([0, 255, 1, 254]);
+      await page.getByLabel('Replacement file').setInputFiles({name:'report.dat', mimeType:'application/octet-stream', buffer});
+      await page.getByText(/Proposed · 4 bytes · SHA-256/).waitFor();
+      await confirm('Merge and sync');
+      await button('Notes / plan.txt · Synced').click();
+      const saved = page.waitForEvent('download');
+      await button('Download provider version').click();
+      assert.deepEqual(require('node:fs').readFileSync(await (await saved).path()), buffer);
       assert.deepEqual(errors, []);
       return;
     }

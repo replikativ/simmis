@@ -80,6 +80,8 @@ def show(tty, review):
     if review["action"] in {"file-proposal-v1", "file-merge-v1"}:
         for name in ("provider", "address", "mirror", "head", "location", "file", "path", "version", "before", "after"):
             field(name, review[name])
+        if "filename" in review:
+            field("Replacement file", review["filename"])
         if review["action"] == "file-merge-v1":
             print("Merge locally, end room sharing, replace this file at the provider and refresh the mirror.", file=tty)
             return "Type MERGE to merge and sync once", "MERGE"

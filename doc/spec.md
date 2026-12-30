@@ -349,7 +349,11 @@ added there.
   `workspace_google_test/folder-pickers-follow-provider-identities`,
   `workspace_google_test/instance-connectors-isolate-people`
 
-* **R21** The owner may choose **Merge and sync** for one R20 proposal.
+* **R21** The owner may choose **Merge and sync** for one R20 proposal or
+  replace a complete provider file of any format within the 16 MiB mirror
+  limit. Never replace a converted export. A whole-file review binds the
+  same target and expiry as R20, showing the replacement name and both byte
+  lengths and SHA-256 digests. The original name stays unchanged.
   Require independent read and write permissions for the same provider
   identity (R16). Bind both to the review. Approval by password or paired
   terminal authorizes one merge, one conditional replacement and a refresh.
@@ -370,8 +374,10 @@ added there.
   | Conflict | The provider refused the update, the file disappeared or became restricted, or a new revision differs from the accepted text. |
 
   Refresh follows the provider and retains an unresolved local commit
-  independently. Show its text only to the owner after checking current
-  access to that file. A new proposal can resolve it. Recheck by reading
+  independently. Let the owner download either version after checking
+  current access. Keep the provider version by closing exactly this
+  attempt, or review the local bytes against the new revision for sync.
+  A new proposal can also resolve it. Recheck by reading
   after a restart or lost response. Never automatically resend a write.
   `workspace_google_test/accepted-mirror-changes-publish-once`,
   `workspace_google_test/local-recovery-is-independent-of-provider-format`,

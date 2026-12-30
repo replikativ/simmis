@@ -12,7 +12,7 @@
 
 (def ^:private refused? #{400 401 403 404 409})
 
-(defn- replace! [rpc headers valid? selection {:keys [file version path after]}]
+(defn- replace! [rpc headers valid? selection {:keys [file version path after content]}]
   ;; Address the reviewed path, so a move between lookup and upload
   ;; fails the strict revision check instead of following the file.
   (let [lookup #(rpc "/2/files/get_metadata" {:path %})
@@ -36,7 +36,7 @@
       (let [{:keys [status body]}
             (http/request! "POST" "https://content.dropboxapi.com/2/files/upload"
                            (assoc headers "Content-Type" "application/octet-stream" "Dropbox-API-Arg" header)
-                           (.getBytes ^String after "UTF-8") 65536)]
+                           (or content (.getBytes ^String after "UTF-8")) 65536)]
         (if (refused? status)
           :conflict
           (let [result (http/json-map body)]

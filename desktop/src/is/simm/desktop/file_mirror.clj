@@ -131,6 +131,21 @@
                       (fn [actor live? item data] (use! actor live? item data true)))
           action (fn [_ actor live? item data]
                    (case (:action data)
+                     (:download :keep-provider)
+                     (let [{:keys [action head file attempt side]} data
+                           request (select-keys data [:id :revision :head :file])
+                           result (change! host actor live? false item request)
+                           current? #(check (and (live?) (= head (get @heads (:id item)))
+                                                 (some #{item} ((:selections external-accounts) actor))))]
+                       (current?)
+                       (check (and (:original result) (= attempt (:attempt result))))
+                       (if (= :keep-provider action)
+                         (store/keep-provider! host [(:id item) ((:current external-accounts) (:target item))]
+                                               head file attempt current?)
+                         (let [bytes (when (#{:local :provider} side) (get (meta result) side))]
+                           (check bytes)
+                           (assoc result :download {:path (str (when (= side :local) "local-") (:name result))
+                                                    :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)}))))
                      :propose ((:propose! proposals) actor live? item data)
                      (:export-proposal :merge-proposal) ((:decide! proposals) actor live? item data)
                      :review-share ((:prepare! shared) actor live? item data)

@@ -460,7 +460,9 @@
                   (send! session x
                          (fn [reply]
                            (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                             (let [result (merge (dissoc pending :pending :id) reply)]
+                             (let [download (when (= op :file-mirror) (:download reply))
+                                   result (merge (dissoc pending :pending :id) (if download (dissoc reply :download) reply))]
+                               (when download (transfer/download! download))
                                (swap! state assoc-in location result)
                                (when (= op :file-mirror)
                                  (js/setTimeout

@@ -64,6 +64,11 @@
 (defn- publish [db plan updates]
   (into (repo/prepared-commit-tx db plan) updates))
 
+(defn fingerprint [^bytes data]
+  {:bytes (alength data)
+   :sha256 (.formatHex (java.util.HexFormat/of)
+                       (.digest (java.security.MessageDigest/getInstance "SHA-256") data))})
+
 (defn accept!
   "Commit the reviewed bytes and the single attempt together. Leave the
    provider cursor at its last observation. A local payload never qualifies
@@ -71,11 +76,16 @@
   [host binding display live! invalidate!]
   (with-store host binding
     (fn [{:keys [conn head seal rows receipts read!]}]
-      (let [{:keys [file version before after]} display
+      (let [{:keys [file version before after content]} display
             row (some #(when (= file (:id %)) %) rows)
             _ (check (and (= (:head display) (str head)) (= version (:version row))
-                          (= 2 (:payload row)) (= before (files/decode (read! row)))))
-            data (.getBytes ^String after "UTF-8")
+                          (= 2 (:payload row)) (not (:export row))
+                          (= before (if content (fingerprint (read! row)) (files/decode (read! row))))))
+            data (or content (.getBytes ^String after "UTF-8"))
+            _ (check (and (<= (alength ^bytes data) files/max-bytes)
+                          (or (nil? content) (= after (fingerprint data)))
+                          (<= (+ (alength ^bytes data) (reduce + 0 (keep :max-bytes (remove #{row} rows))))
+                              (* 1024 1024 1024))))
             local (assoc row :payload (random-uuid) :max-bytes (alength data))
             manifest (mapv #(if (= row %) local %) rows)
             plan (repo/prepare-files conn {(path file) (seal (purpose local) data)
@@ -90,6 +100,17 @@
           (invalidate!)
           (d/transact conn [[:db.fn/call publish plan [(receipts-tx seal (assoc receipts file receipt))]]])
           commit)))))
+
+(defn keep-provider! [host binding revision file attempt live!]
+  (with-store host binding
+    (fn [{:keys [conn head seal receipts]}]
+      (locking (:fence host)
+        (live!)
+        (check (and (= revision (str head)) (string? attempt)
+                    (= attempt (str (get-in receipts [file :commit])))
+                    (#{:conflict :unverified} (get-in receipts [file :state]))))
+        (d/transact conn [(receipts-tx seal (dissoc receipts file))])
+        {:head revision :resolved true}))))
 
 (defn conflict! [host binding file commit]
   (with-store host binding
@@ -251,14 +272,15 @@
               text (when data (files/decode data))
               receipt (when (and owner? row) (get receipts (:id row)))
               local (when (and receipt (not= :synced (:state receipt)))
-                      (String. ^bytes (accepted store receipt) "UTF-8"))]
+                      (accepted store receipt))]
           (check (finish!))
           ;; A listing discloses the paths of siblings as well. A quiet
           ;; provider change feed can lag direct item access checks.
           (verify-rows! verify! live! (remove :skipped rows))
           (locking (:fence host)
             (live!)
-            (cond-> (assoc (if owner? (owner-listing rows receipts) {:files (listing rows)}) :head revision)
+            (with-meta
+              (cond-> (assoc (if owner? (owner-listing rows receipts) {:files (listing rows)}) :head revision)
               row (assoc :name (:name row) :size (alength ^bytes data))
               (and text (<= (count text) 8192) (nil? (:export row))
                    (not (re-find #"\r(?!\n)" text))
@@ -266,8 +288,12 @@
                    (re-find #"(?i)\.(txt|md)$" (:name row)))
               (assoc :editable {:id (:id row) :version (:version row)
                                 :path (conj (:folders row) (:name row))})
-              local (assoc :accepted-text local)
-              text (assoc :text (subs text 0 (min 8192 (count text)))))))))))
+              (and owner? row (nil? (:export row)))
+              (assoc :original {:id (:id row) :version (:version row) :path (conj (:folders row) (:name row))})
+              local (assoc :attempt (str (:commit receipt)) :local-size (alength ^bytes local))
+              (and local (<= (alength ^bytes local) 24576)) (assoc :accepted-text (files/decode local))
+              text (assoc :text (subs text 0 (min 8192 (count text)))))
+              (when owner? {:provider data :local local}))))))))
 
 (defn preview [host binding scan! live! revision id]
   (inspect host binding scan! live! revision #(some (fn [row] (when (= id (:id row)) row)) %) true))

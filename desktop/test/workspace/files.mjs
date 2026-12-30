@@ -49,9 +49,9 @@ export async function files(provider) {
     const folder = step && !siteTest ? 'Archive' : 'Notes';
     const rev = upload != null ? 'written' + revision : step >= 2 && !siteTest ? 'v2' : 'v1';
     if (provider === 'dropbox' && req.method === 'POST') {
-      let raw = '';
-      req.setEncoding('utf8');
-      for await (const part of req) raw += part;
+      const chunks = [];
+      for await (const part of req) chunks.push(part);
+      const raw = Buffer.concat(chunks);
       const file = {'.tag':'file', name:'plan.txt', id:'id:plan', rev, size:Buffer.byteLength(text), is_downloadable:true,
         path_lower:'/' + folder.toLowerCase() + '/plan.txt', path_display:'/' + folder + '/plan.txt'};
       const deleted = name => ({'.tag':'deleted', path_lower:'/' + name});
