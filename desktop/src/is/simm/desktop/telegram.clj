@@ -105,12 +105,13 @@
 
 (defn- heard
   "The state after one message of a person in the group, or nil if nothing changes."
-  [external {:keys [out handle] :as s} id msg edit?]
+  [{:keys [external] :as host} {:keys [out handle] :as s} id msg edit?]
   (let [sender (get-in msg [:from :id]) command (some-> (:text msg) str/trim)
         text (words msg) now ((:now external))]
     (cond
       (= command (str "/forget" handle)) (without external s sender)
       (= command (str "/join" handle)) (when (contains? out sender) (update s :out disj sender))
+      (= command (str "/unlink" handle)) (when (bridge/linked? s sender) (bridge/unlink s #(= sender (key %))))
       (or (contains? out sender) (nil? text) (and command (str/starts-with? command "/"))) nil
       ;; Forwarded words are somebody else's, who linked nothing.
       (and (not edit?) (bridge/linked? s sender) (not (:forward_origin msg))) (bridge/received s msg (said msg) false)
@@ -118,7 +119,7 @@
       edit? (or (shown s id msg text now true) (edited-page external s id msg text)
                 (when (bridge/linked? s sender) (bridge/received s msg (said msg) true)))
       :else (some-> (shown s id msg text now false)
-                    (bridge/unknown-asker msg)
+                    (bridge/unknown-asker host msg)
                     (->> (source/retain external))))))
 
 (defn- newer? [id {:keys [floor last-update]} now]
@@ -143,8 +144,7 @@
                          (and here? (neg-int? (:migrate_to_chat_id msg))) (moved s (:migrate_to_chat_id msg))
                          (not (and msg (human? msg) (pos-int? (:message_id msg)) (pos-int? (:date msg)))) nil
                          (and here? (group? msg)) (when (source/admitted host (get-in s [:audience :owner]))
-                                                    (heard external s update_id msg (some? edited_message)))
-                         (and message (= "private" (get-in msg [:chat :type]))) (bridge/link-requested s msg (now)))]
+                                                    (heard host s update_id msg (some? edited_message))))]
               (source/publish! external (assoc next-state :floor update_id :last-update (now)))
               (notify!)
               true)))))))

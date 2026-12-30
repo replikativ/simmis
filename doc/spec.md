@@ -480,12 +480,12 @@ file would be exported from, so every part of the tree has a place in the text:
   who cannot ask the bot. No assistant, search of Simmis or export reads what came from people
   who have not linked an account.
   `server_test/a-kept-telegram-history`
-* **E16** A person of the room can link their Telegram account by opening a link that only they
-  see in Simmis, in a private chat with the bot. From then on what they write in the group is said by them in the
+* **E16** A person of the room can link their Telegram account by saying which author in the group they are. The group
+  is told, the author can end it there, and a linked account cannot be taken over. From then on what they write in the group is said by them in the
   main chat, with their rights and like every post there read by assistants. That is their
   consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
-  pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
+  pays. A message that waited ten minutes for a busy room starts nothing. Who asks without a linked account is told each time how to link it. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
 * **E17** A file that a linked person sends to the group is saved as theirs in the Memory
   that attachments of the room come from, and named in their message, which waits for it. Whoever connected the group lets

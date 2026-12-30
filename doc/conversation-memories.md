@@ -642,8 +642,9 @@ Nothing that was said before goes there.
 
 #### Write from Telegram as yourself
 
-Open **Telegram · your group** at the top of the room and choose **Link my
-Telegram**. Press Start in the chat with the bot that opens. From then on what you write in
+Write something in the group. In the room, click **This is me** below your message. The bot tells the
+group, so that a mistake is noticed: whoever was linked by somebody else sends `/unlink@YourBot`. Until you
+are linked, the bot answers your questions in the group with a link to the room. From then on what you write in
 the group appears in the room under your name, like a post you wrote there. The
 assistants of the room read it, and you can ask them from the group: write `@var` or
 the name of the bot, which means the first assistant, or answer one of its messages. Who

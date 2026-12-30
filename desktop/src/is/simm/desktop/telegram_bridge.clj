@@ -12,7 +12,6 @@
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.organization :as org]))
 
-(def ^:private code-lasts 600000)
 (def ^:private waits-for-room 600000)
 (def ^:private remembered "How many messages can still be corrected or answered on the other side." 1000)
 
@@ -76,27 +75,44 @@
       (update :inbox (partial mapv #(dissoc % :message :thread)))
       (update :asked (partial mapv #(dissoc % :message :thread)))))
 
-(defn link-requested
-  "Whoever opens the link that Simmis shows them starts a private chat with the bot, and so proves
-   which account is theirs."
-  [{:keys [codes links title] :as s} {:keys [text chat from]} now]
-  (when-let [code (second (re-matches #"/start ([a-z0-9]{32})" (or text "")))]
-    (if-let [[person {:keys [link]}] (some (fn [[person known]] (when (and (= code (:code known)) (< now (:until known))) [person known])) codes)]
-      (-> s (update :codes dissoc person)
-          (assoc :links (assoc (into {} (remove #(= person (:person (val %)))) links) (:id from) link))
-          (update :out #(disj (or % #{}) (:id from)))
-          (tell (:id chat) (str "Your account is linked. What you write in “" title "” now appears in Simmis under your name.")))
-      (tell s (:id chat) "This link has expired. Please open a new one in Simmis."))))
+(defn- told-links
+  "Everybody in the group learns who somebody is in Simmis, so that a wrong link does not last."
+  [{:keys [chat handle] :as s} author name message]
+  (tell s chat (str "“" author "” is now " name " in Simmis. From now on what they write here is said by " name
+                    " there, and the assistants of the room read it and answer them."
+                    "\n\nIf that is not you, " author ", send /unlink" handle ".")
+        {:message message}))
 
-(defn- mention [{:keys [handle]}]
-  (re-pattern (str "(?i)" (java.util.regex.Pattern/quote handle) "(?![a-z0-9_])")))
+(defn linked
+  "The author of this message is a person of the room, as that person says. Nobody can take over an account that is linked."
+  [{:keys [rows links] :as s} link name message]
+  (when-let [{:keys [sender author remote]} (some #(when (= message (:id %)) %) rows)]
+    (when-not (linked? s sender)
+      (-> s (assoc :links (assoc (into {} (remove #(= (:person link) (:person (val %)))) links) sender link))
+          (told-links author name remote)))))
+
+(defn unlink
+  "What was said before stays, and nothing that is still on its way arrives."
+  [s which?]
+  (let [gone (into {} (filter which?) (:links s))]
+    (-> s (update :links #(apply dissoc % (keys gone)))
+        (dropped #(contains? gone (:sender %))))))
+
+(defn- mention "The name of the bot or of an assistant." [{:keys [handle]}]
+  (re-pattern (str "(?i)" (java.util.regex.Pattern/quote handle) "(?![a-z0-9_-])")))
 
 (defn unknown-asker
-  "Tell somebody once why the assistant does not answer them."
-  [{:keys [told chat] :as s} {:keys [text from message_id]}]
-  (if (and text (re-find (mention s) text) (not (contains? told (:id from))))
-    (-> s (update :told (fnil conj #{}) (:id from))
-        (tell chat "Only people of the room can ask me. Open the room in Simmis and choose “Link my Telegram”." {:message message_id}))
+  "Whoever speaks to the assistant and is not known gets told each time what is missing."
+  [{:keys [chat title audience notices] :as s} {:keys [origin] :as host} {:keys [text message_id]}]
+  (if (and text
+           (str/includes? text "@")
+           (some #(re-find (mention %) text) (cons s (ops/assistants host (str (:owner audience)) (str (:room audience)))))
+           ;; One answer is enough for somebody who writes faster than it is sent.
+           (not-any? :unknown? notices))
+    (tell s chat (str "I do not know yet who you are in Simmis, so I cannot answer you. Open the room"
+                      (if origin (str " (" origin "/?workspace=room." (:room audience) ")") (str " “" title "”"))
+                      " and click “This is me” below your message. You do this once.")
+          {:message message_id :unknown? true})
     s))
 
 (defn received
@@ -117,29 +133,29 @@
 
 ;; What people of the room do in Simmis.
 
-(defn change! [{:keys [external organization notify!]} actor {:keys [action seen]}]
+(defn change! [{:keys [external organization notify!]} actor {:keys [action seen message]}]
   (let [s @(:state external) person (parse-uuid actor)
         write! (fn [next] (source/publish! external next) (notify!) {:changed true})]
     (case action
       :link (if (org/can? @organization person :contribute [:room (get-in s [:audience :room])])
-              (write! (assoc-in s [:codes person] {:link (link-of @organization s person) :until (+ ((:now external)) code-lasts)
-                                                   :code (str/replace (str (random-uuid)) "-" "")}))
+              (if-let [next (linked s (link-of @organization s person) (get (org/names @organization) person) message)]
+                (write! next)
+                {:error :changed})
               {:error :denied})
-      :unlink (write! (-> s (update :codes dissoc person)
-                          (update :links #(into {} (remove (fn [[_ link]] (= person (:person link)))) %))
-                          (dropped #(= person (get-in % [:link :person])))))
+      :unlink (write! (unlink s #(= person (:person (val %)))))
       ;; Only what the person saw. Another one can have been added since.
       :checked (if (sequential? seen)
                  (write! (update s :uncertain (partial filterv (fn [{:keys [post]}] (not-any? #{post} seen)))))
                  {:error :invalid}))))
 
 (defn view
-  "For one reader of the room. A link is shown only to whom it belongs."
-  [{:keys [links codes handle posts uncertain]} person now]
-  (let [{:keys [code until]} (get codes person)]
-    {:from-group (into [] (keep #(when (:by %) (:post %))) posts) :uncertain (mapv :post uncertain)
-     :link (cond (some #(= person (:person %)) (vals links)) {:linked? true}
-                 (and code (< now until)) {:url (str "https://t.me/" (subs handle 1) "?start=" code)})}))
+  "For one reader of the room. Whoever has not linked their account can say which of the authors they are,
+   at the last message of each."
+  [{:keys [links rows posts uncertain]} person _now]
+  (let [linked? (boolean (some #(= person (:person %)) (vals links)))]
+    {:from-group (into [] (keep #(when (:by %) (:post %))) posts) :uncertain (mapv :post uncertain) :linked? linked?
+     :unknown (if linked? []
+                (vec (vals (reduce (fn [m {:keys [sender id]}] (cond-> m (not (contains? links sender)) (assoc sender id))) {} rows))))}))
 
 ;; The way through. One worker, without the fence while it waits for Telegram.
 
@@ -582,8 +598,7 @@
       (when (and (going? host) (nil? (:position @(:state external)))) (act host begun host))
       (act host (fn [{:keys [sending delivering] :as s}]
                   (let [now ((:now external))]
-                    (cond-> (-> s (update :links #(into {} (filter (fn [[_ link]] (valid? @organization s link))) %))
-                                (update :codes #(into {} (filter (fn [[_ {:keys [until]}]] (< now until))) %)))
+                    (cond-> (-> s (update :links #(into {} (filter (fn [[_ link]] (valid? @organization s link))) %)))
                       ;; Nobody wrote down what became of it, so it is not sent again.
                       (and delivering (not (contains? @(:busy external) :send))) (-> (dissoc :delivering) (uncertain (:post delivering)))
                       sending (dissoc :sending)

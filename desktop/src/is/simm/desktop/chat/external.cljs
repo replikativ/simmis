@@ -165,18 +165,17 @@
 (defn- linking
   "Whoever links their account writes in the group as themselves."
   [{:keys [external] :as state} pending dispatch!]
-  (let [{:keys [link]} external]
-    (cond
-      (:linked? link)
-      (el/p {} "Your Telegram account is linked: what you write there is yours here, and you can ask the assistants from there. "
-        (el/button {:class "thread-action" :disabled pending :on-click #(request! state dispatch! {:action :unlink})} "Unlink"))
-      (:url link)
-      (el/p {} (el/a {:class "desk-action" :href (:url link) :target "_blank" :rel "noopener noreferrer"} "Open Telegram and press Start")
-        " The link is yours alone and works for ten minutes.")
-      :else
-      (el/div {:class "telegram-about"}
-        (el/p {} "Link your Telegram account, so that what you write there appears here under your name and you can ask the assistants from there. What you write there is then read by them, like everything in this room.")
-        (el/button {:class "desk-action" :disabled pending :on-click #(request! state dispatch! {:action :link})} "Link my Telegram")))))
+  (if (:linked? external)
+    (el/p {} "Your Telegram account is linked: what you write there is yours here, and you can ask the assistants from there. "
+      (el/button {:class "thread-action" :disabled pending :on-click #(request! state dispatch! {:action :unlink})} "Unlink"))
+    (el/p {} "To write from Telegram under your own name and to ask the assistants from there, click “This is me” below a message that you wrote in the group.")))
+
+(defn- this-is-me [{:keys [external] :as state} {:keys [id author]} dispatch!]
+  (when (and (:online? external) (some #{id} (:unknown external)))
+    (el/button {:class "thread-action this-is-me"
+                :on-click #(when (js/confirm (str "Are you “" author "” in Telegram?\n\nFrom now on what they write in the group is said by you here. The assistants read it, and answer them at your expense. The group is told."))
+                             (request! state dispatch! {:action :link :message id}))}
+      "This is me")))
 
 (defn- search-form [show!]
   (el/form {:class "external-search" :role "search"
@@ -192,12 +191,13 @@
 (defn- about
   "A small label in the heading. Everything about the group is behind it."
   [{:keys [external workspace pane] :as state} pending error dispatch!]
-  (let [{:keys [title online? uncertain owner? pages]} external
+  (let [{:keys [title online? uncertain owner? pages linked?]} external
         show! (show-history! state dispatch!)]
     (el/element :details {:class "telegram-help" :key "telegram"}
       (el/element :summary {}
         (el/span {:class "external-origin"} (icons/icon :sent))
-        (str "Telegram · " title (cond (not online?) " · Not connected" (seq uncertain) " · Check")))
+        (str "Telegram · " title (cond (not online?) " · Not connected" (seq uncertain) " · Check"))
+        (when (and online? (not linked?)) (el/strong {} " · Which one are you?")))
       (el/div {:class "telegram-about"}
         (el/p {} (if online? "The main chat is one conversation with this Telegram group. Everyone in the group reads what is written here. Threads stay in Simmis."
                    "The bot is not connected, so nothing goes to the group or comes from it. The owner of the room can reconnect it in Room settings."))
@@ -281,7 +281,7 @@
       chat)))
 
 (defn inline [{:keys [external] :as state} row dispatch!]
-  (message external (:messages external) row (erase-author state row dispatch!)))
+  (message external (:messages external) row (this-is-me state row dispatch!) (erase-author state row dispatch!)))
 
 (defn searching? [{:keys [external editor]}]
   (and (:managed? external) (not (:offer? external)) (seq (:source-history editor))))
