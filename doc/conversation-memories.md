@@ -651,8 +651,9 @@ Write something in the group. In the room, click **This is me** below your messa
 group, so that a mistake is noticed: whoever was linked by somebody else sends `/unlink@YourBot`. Until you
 are linked, the bot answers your questions in the group with a link to the room. From then on what you write in
 the group appears in the room under your name, like a post you wrote there. The
-assistants of the room read it, and you can ask them from the group: write `@var` or
-the name of the bot, which means the first assistant, or answer one of its messages. Who
+assistants of the room read it, and you can ask them from the group: begin with a name, as in “Vár, what is due?”,
+write `@var` or the name of the bot, which means the first assistant, or answer one of its messages. What names nobody
+reaches an assistant if its [**Answers** setting](room-agents.md#decide-who-may-ask-and-when-an-agent-answers) says so. Who
 may ask and who pays is the same as [in the room](room-agents.md). Everybody
 in the group reads the answer.
 
@@ -697,8 +698,7 @@ the room, in `Telegram/<date>`, and your message in Simmis names them. Everybody
 can read them like every file there. Of people without a link the room only shows that they sent a file.
 
 - **Voice messages** and round video messages are written down on the server, if it can turn [speech into text](desktop.md#speech-recognition).
-  The words stand above the recording. A voice message that begins with the name of an assistant, as in “Vár, …”, asks it, and so does
-  answering it by voice.
+  The words stand above the recording. A voice message asks an assistant like a written one does.
 - **Longer recordings and videos** get a page with what is said beside the file, named in the message when it is done.
 - **Files you attach in the main chat** go to the group after the message, and are deleted there when you take them out of it. What an assistant names does not.
 - **Limits:** a bot gets files of up to [20 MB](https://core.telegram.org/bots/api#getfile) and sends up to

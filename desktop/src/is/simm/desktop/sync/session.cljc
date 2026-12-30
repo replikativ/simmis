@@ -667,6 +667,13 @@
   [workspace agent]
   (boolean (or (:manage-agents? workspace) (= "room" (:ask agent)))))
 
+(defn takes
+  "The one of these agents that answers a message which names nobody. If two would, neither does."
+  [agents text]
+  (let [taken (cond-> #{"decides"} (str/ends-with? (str/trim text) "?") (conj "questions"))
+        [agent & more] (filter (comp taken :answers) agents)]
+    (when-not more agent)))
+
 (defn asks-in-thread?
   "Whether text in a thread can start an assistant: a mention can, and in a
    personal room so can plain text. A thread about a proposal needs the mention,
@@ -707,9 +714,7 @@
         (not (str/includes? text "@"))
         (if (get-in workspace [:models :personal?])
           (when (= 1 (count agents)) (first agents))
-          (let [taken (cond-> #{"decides"} (str/ends-with? text "?") (conj "questions"))
-                eligible (filter #(and (taken (:answers %)) (may-ask? workspace %)) agents)]
-            (when (= 1 (count eligible)) (assoc (first eligible) :unaddressed? true))))))))
+          (some-> (takes (filter #(may-ask? workspace %) agents) text) (assoc :unaddressed? true)))))))
 
 (defn unanswered
   "The newest message to an assistant that has no model to answer with, as
