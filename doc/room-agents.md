@@ -424,14 +424,20 @@ Other agents share them. They do not measure one command's peak or cost.
 An empty `:network` means offline. Check `:packages?` and `:hosts` in that map
 before planning a download.
 
-`programs/run` passes the vector as individual arguments to `machine` in the
-existing workspace. Use the ordinary shell for pipelines and package installation.
+Start `:argv` with the executable. For example, to read a file inside the
+machine, use `:argv ["cat" "/tmp/result"]`. In the shell the same command is
+`machine cat /tmp/result`. `programs/run` adds the `machine` prefix for you and
+passes each argument literally. Use the shell for pipelines and package installation.
 The optional `:in` supplies text on standard input. Keep it with your recipe if
 needed for replay. The result omits that text. An unavailable machine returns
 `:unavailable`. Missing inputs return `:missing-input` before execution. Check `:exit`, `:out` and `:err`
 even when files appeared. A nonzero exit gives `:failed`. A zero exit with absent
 outputs gives `:missing-output`. A file in `:unchanged` might be from earlier work.
 Even `:completed` needs a content check. An agent can change the files again.
+
+`:elapsed-ms` measures the shell call, including any wait for the machine.
+To time a larger operation, subtract two readings of `(machine/monotonic-ms)`
+in the same server process. The clock returns nil when programs are unavailable.
 
 The file lists select what to measure. The process still sees the project under
 the usual permissions. For your own workflow use `programs/manifest` with a
