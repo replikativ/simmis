@@ -972,11 +972,14 @@ behind it can be replaced.
   `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent the stock
-  comparison from T7 in a fresh company. Its score requires two selectable trials, the right recommendation,
-  no premature change and a reviewed order that survives reopening. The evaluator plays Kim and Sam.
-  It costs credit, varies, and never decides about a pull request. **Gap:** the other four company stories.
-  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`
+* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
+  T7 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
+  inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
+  Both leave the Memory unchanged until review. The evaluator plays Kim and Sam and checks the result after
+  reopening. It costs credit, varies, and never decides about a pull request.
+  **Gap:** lending, invoices and handover.
+  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
+  `work_test/from-an-inquiry-to-a-tool-that-came-back`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|
