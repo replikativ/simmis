@@ -16,12 +16,16 @@ if [ "${1:-}" != inside ]; then
   echo "+memory +cpu" >$groups/cgroup.subtree_control
 
   # Bound all machines together before delegating their child groups to Ableger.
-  if [ -n "${SIMMIS_POOL_MIB:-}${SIMMIS_POOL_MCPU:-}" ]; then
+  if [ -n "${SIMMIS_POOL_MIB:-}${SIMMIS_POOL_MCPU:-}${SIMMIS_POOL_SLOTS:-}" ]; then
     fail() { echo "Machine pool: $*" >&2; exit 1; }
     [ -z "${SIMMIS_MACHINES:-}" ] || fail "choose either the managed pool or custom SIMMIS_MACHINES"
     for value in "${SIMMIS_POOL_MIB:-}" "${SIMMIS_POOL_MCPU:-}"; do
       case "$value" in ''|0*|*[!0-9]*|??????????*) fail "set both limits to positive decimal integers" ;; esac
     done
+    if [ -n "${SIMMIS_POOL_SLOTS:-}" ]; then
+      case "$SIMMIS_POOL_SLOTS" in 0*|*[!0-9]*|??????????*) fail "set slots to a positive decimal integer" ;; esac
+      [ "$((SIMMIS_POOL_MCPU / SIMMIS_POOL_SLOTS))" -ge 10 ] || fail "each slot needs at least 10 millicpus"
+    fi
     bytes=$((SIMMIS_POOL_MIB * 1048576))
     quota=$((SIMMIS_POOL_MCPU * 100))
     total=$(cat "$groups/memory.max")
@@ -71,7 +75,7 @@ fi
 if [ -z "${SIMMIS_MACHINES:-}" ]; then
   # simVisor saves only what changed
   case "$(/opt/gvisor/runsc --version)" in *-simvisor*) incremental=true ;; *) incremental=false ;; esac
-  export SIMMIS_MACHINES="{:runsc \"/opt/gvisor/runsc\" :store \"/data/machines\" :images \"/data/images\" :cgroup \"$groups/machines\" :incremental? $incremental}"
+  export SIMMIS_MACHINES="{:runsc \"/opt/gvisor/runsc\" :store \"/data/machines\" :images \"/data/images\" :cgroup \"$groups/machines\" :incremental? $incremental${SIMMIS_POOL_SLOTS:+ :account-slots $SIMMIS_POOL_SLOTS}}"
 fi
 if [ -n "${SIMMIS_URL:-}" ]; then
   live=wss://${SIMMIS_URL#https://}

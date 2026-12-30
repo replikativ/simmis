@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 lab=$(mktemp -d)
 prefix="pair$(openssl rand -hex 6)"
 export SIMMIS_MEMORY=2304m SIMMIS_CPUS=1 SIMMIS_POOL_MIB=512 SIMMIS_POOL_MCPU=500
+export SIMMIS_POOL_SLOTS=""
+if [[ ${1:-} == --pressure ]]; then export SIMMIS_POOL_SLOTS=2; fi
 export SIMMIS_IMAGE=${SIMMIS_IMAGE:-ghcr.io/replikativ/simmis:edge}
 export SIMMIS_PORT=47295 SIMMIS_URL=""
 cp compose.yaml "$lab"
