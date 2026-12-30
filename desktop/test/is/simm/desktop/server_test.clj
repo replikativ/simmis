@@ -175,6 +175,35 @@
         (is (not-any? #(str/includes? text (str %)) ids)))
       (finally (end!)))))
 
+(deftest instance-and-machine-pressure
+  (let [pool (.toFile (java.nio.file.Files/createTempDirectory "pool" (make-array java.nio.file.attribute.FileAttribute 0)))
+        options {:sessions (atom {}) :streams (atom {}) :machine-group pool
+                 :pool-stats (constantly {:slots 4 :occupied 2 :refusals 3})
+                 :dispatch-stats (constantly {:queued 3 :oldest 1.25 :started 12 :delay 2.5})}
+        scrape (fn [host] (second ((health/service "." host "test") "/prometheus" "Bearer test")))]
+    (try
+      (doseq [[file content] {"cpu.stat" "usage_usec 1500000\nthrottled_usec 1000\n"
+                              "memory.events" "high 4\nmax 8\noom_kill 1\nprivate 55\n"
+                              "memory.stat" "inactive_file 400\n" "memory.max" "800"
+                              "memory.current" "700" "cpu.max" "50000 100000"}]
+        (spit (io/file pool file) content))
+      (let [body (scrape options)]
+        (doseq [line ["simmis_pool_slots 4" "simmis_pool_occupied 2" "simmis_pool_refusals_total 3"
+                      "simmis_pool_memory_used_bytes 300" "simmis_pool_memory_limit_bytes 800"
+                      "simmis_dispatch_queued 3" "simmis_dispatch_oldest_seconds 1.25"
+                      "simmis_dispatch_started_total 12" "simmis_dispatch_wait_seconds_total 2.5"
+                      "simmis_cpu_limit_cores{scope=\"pool\"} 0.5"
+                      "simmis_cpu_seconds_total{scope=\"pool\"} 1.5"
+                      "simmis_cpu_throttled_seconds_total{scope=\"pool\"} 0.001"
+                      "simmis_memory_events_total{event=\"oom_kill\",scope=\"pool\"} 1"]]
+          (is (str/includes? body (str line "\n")) line))
+        (is (not (str/includes? body "event=\"private\""))))
+      (spit (io/file pool "memory.max") "max")
+      (spit (io/file pool "cpu.max") "max 100000")
+      (let [body (scrape (dissoc options :pool-stats :dispatch-stats))]
+        (is (not (re-find #"simmis_(dispatch_|pool_slots|pool_memory_limit|cpu_limit_cores\{scope=\"pool)" body))))
+      (finally (run! io/delete-file (reverse (file-seq pool)))))))
+
 (deftest outstanding-work-has-bounded-labels
   (let [now (System/currentTimeMillis)
         models {:active (atom {:run "private" :phase :execute :since-ns (System/nanoTime)})
@@ -193,6 +222,15 @@
     (is (zero? (get (sample) [:simmis_work "answer"])))
     (#'turn/phase! desk "other" :publish)
     (is (= 1 (get (sample) [:simmis_work "execute"])))
+    (doseq [phase [:provider :tool :checkpoint]]
+      (#'turn/stage! desk "private" phase nil)
+      (is (= 1 (get (sample) [:simmis_work (name phase)])))
+      (#'turn/stage! desk "private" phase 4500000)
+      (is (= 1 (get (sample) [:simmis_work "execute"]))))
+    (let [service (health/service "." {:sessions (atom {}) :streams (atom {})} "test")
+          body (second (service "/prometheus" "Bearer test"))]
+      (doseq [stage ["provider" "tool" "checkpoint"]]
+        (is (str/includes? body (str "simmis_run_stage_seconds_count{stage=\"" stage "\"} ")))))
     (doseq [phase [:record :publish :settle :evaluate]]
       (#'turn/phase! desk "private" phase)
       (is (= 1 (get (sample) [:simmis_work (name phase)]))))

@@ -5,6 +5,7 @@ services:
     environment:
       SIMMIS_POOL_MIB: ${SIMMIS_POOL_MIB:-1024}
       SIMMIS_POOL_MCPU: ${SIMMIS_POOL_MCPU:-2000}
+      SIMMIS_ROOM_DISPATCH: "${SIMMIS_ROOM_DISPATCH:-}"
       SIMMIS_POOL_SLOTS: "${SIMMIS_POOL_SLOTS:-}"
     logging:
       driver: local

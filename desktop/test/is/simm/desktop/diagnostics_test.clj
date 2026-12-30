@@ -27,6 +27,9 @@
               (let [[status text] (service "/prometheus" "Bearer token")]
                 (is (= 200 status))
                 (is (re-find #"simmis_diagnostics_up 1" text))
+                (is (re-find #"simmis_diagnostics_capacity 1024" text))
+                (is (re-find #"simmis_diagnostics_disk_free_bytes [0-9]+" text))
+                (is (not (.contains text (str dir))))
                 (is (re-find #"simmis_diagnostics_dropped_total 0" text))
                 (is (re-find #"simmis_log_total.*diagnostics-test/failed" text))
                 (is (re-find #"simmis_operation_failures_total.*timeout.*settle" text))

@@ -4,6 +4,8 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [dvergr.room.capacity :as capacity]
+            [dvergr.runtime.host :as worker]
+            [org.replikativ.spindel.core :as sp]
             [dvergr.sandbox :as sandbox]
             [dvergr.sandbox.interpreters :as interpreters]
             [is.simm.desktop.company :as c :refer [do! refused]]
@@ -16,13 +18,19 @@
 (defn- limits [host actor rooms] (mapv #(:limit (use-of host actor %)) rooms))
 
 (deftest an-admin-limits-the-memory-of-rooms
-  (c/with-company {:prepare c/team}
+  (c/with-company {:prepare c/team :room-dispatch? true}
     (fn [{:keys [admin sam room open]}]
       (let [quarter (quot (.maxMemory (Runtime/getRuntime)) (* 4 1048576)) made (atom nil)]
         (open
          (fn [host]
            (let [rooms [room (c/room! host sam "Two")]
                  limit! (fn [args] (do! host admin :set-room-memory args) (limits host sam rooms))]
+             (testing "both restored and newly created rooms submit through the instance"
+               (let [stats (:dispatch-stats host)]
+                 (doseq [id rooms]
+                   (let [before (:started (stats)) w (:ctx (:control ((:lookup host) id)))]
+                     (is (= :ready (sp/with-world w (sp/value (sp/task (worker/blocking :ready))))))
+                     (is (< before (:started (stats))))))))
              (reset! made rooms)
              (is (= [quarter quarter] (limits host sam rooms)))
              (testing "for every room, for one, and back"

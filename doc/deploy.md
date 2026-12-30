@@ -158,6 +158,7 @@ The example assumes at least four host CPUs. Tune the following together in the 
 | `SIMMIS_POOL_MCPU` | 2000 | All room machines together, in thousandths of a CPU |
 | `SIMMIS_POOL_MIB` | 1024 | All room machines together, in MiB |
 | `SIMMIS_POOL_SLOTS` | unset | Optional maximum number of resident machine accounts |
+| `SIMMIS_ROOM_DISPATCH` | unset | Set to `1` to rotate worker starts across rooms in one JVM |
 
 The overlay leaves the JVM outside the machine pool. It also rotates the container logs of the server
 and proxy. Without this overlay the usual settings are unchanged. Use both pool settings together,
@@ -234,10 +235,15 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
   `is.simm.desktop.server/request`. The text is only in the log of the server, because it can tell what people wrote.
 
 Use `simmis_work{phase="…"}` for counts and `simmis_work_oldest_seconds` for ages on open rooms.
-A worker moves through `prepare`, `execute` (including model and tool calls), optional `helpers`,
+A worker moves through `prepare`, `execute`, optional `helpers`,
 `record`, optional `publish`, `settle` and optional `evaluate`. The other phases count separate
 obligations. Do not add them up as a Run count.
 
+- During execution the phase switches to `provider` for a tracked chat call, `tool` for a single
+  tool execution and `checkpoint` for a checkpoint attempt. The histogram
+  `simmis_run_stage_seconds{stage="…"}` times these intervals on top-level workers, including
+  failures. A provider interval includes dispatch checks and streaming. A checkpoint attempt
+  can skip writing. These counts cannot establish spend or durability.
 - `answer` counts published requests still awaiting a person. `recovery` counts rooms blocked by a failure.
 - `source` measures an active scheduled read. Schedule ages measure lateness from the next effective
   check. A wiki waiting for review, capacity or a configuration change is reported under `review`,
@@ -246,6 +252,24 @@ obligations. Do not add them up as a Run count.
 - Check increases in `simmis_operation_failures_total` by `stage` and `reason`, then look for
   `is.simm.desktop.incident/failure` in that instance's journal at the same time. Repeated clock
   faults are logged on transition. The counts do not establish whether an effect took place.
+
+With `SIMMIS_ROOM_DISPATCH=1`, Spindel rotates between rooms with pending submissions. Forking
+does not buy another place. The queue includes drainers and submitted operations. Inline turns
+bypass it. Each worker need only enter for the next to start. A slow tool therefore does not
+hold the rotation. This gives neither a CPU reservation nor a response deadline.
+
+- `simmis_dispatch_queued` and `simmis_dispatch_oldest_seconds` show work waiting to start.
+  For average wait over five minutes divide the rate of `simmis_dispatch_wait_seconds_total`
+  by the rate of `simmis_dispatch_started_total` when there were starts.
+- Compare `simmis_cpu_seconds_total`, `simmis_cpu_throttled_seconds_total`,
+  `simmis_cpu_limit_cores` and `simmis_memory_events_total` for `scope="instance"` and
+  `scope="pool"`. The instance includes its pool. A rise in `event="oom_kill"` means the
+  kernel killed a process. Check `simmis_pool_memory_used_bytes` against
+  `simmis_pool_memory_limit_bytes`. Missing controllers and unlimited ceilings omit samples.
+- With slots configured, `simmis_pool_occupied` counts distinct resident accounts against
+  `simmis_pool_slots`. An idle live machine counts. A full pool may still be serving all
+  demand. Watch for repeated increases in `simmis_pool_refusals_total` before resizing.
+  This counter covers refusals by this server's Ableger runtime only.
 
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
 
@@ -275,7 +299,11 @@ Warnings and errors retain event ID, source, time and optional Run ID,
 stage, reason and exception class. The ordinary log still receives original
 events and needs its own access and retention controls. The journal can
 drop entries during overload or storage failure. With monitoring enabled,
-check `simmis_diagnostics_up`, `simmis_diagnostics_queued` and increases in
+compare `simmis_diagnostics_queued` to `simmis_diagnostics_capacity` and check
+`simmis_diagnostics_disk_free_bytes` against `simmis_diagnostics_disk_size_bytes`.
+These are filesystem values. Check separately for a tighter quota. After freeing space,
+confirm `simmis_diagnostics_written_total` advances at the next warning. The writer can
+stay alive through a failed batch. Check `simmis_diagnostics_up` and increases in
 `simmis_diagnostics_dropped_total` or `simmis_diagnostics_failures_total`.
 
 To count recent incidents, SSH to the host and start a separate

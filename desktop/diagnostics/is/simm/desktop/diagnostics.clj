@@ -6,19 +6,21 @@
 
 (defn start! [dir]
   (let [previous trove/*log-fn*
-        writer (journal/start! dir)]
+        capacity 1024
+        writer (journal/start! dir :capacity capacity)]
     (try
       (let [handler (diagnostics/handler
                      {:next previous
                       :sinks [(:sink writer)]
                       :levels #{:warn :error :fatal}
                       :fields {:stage #{:restore :prepare :hire :checkpoint :request :reply :post :acknowledge
-                                        :execute :record :publish :settle :evaluate :proposal :discard :schedule}
+                                        :provider :tool :execute :record :publish :settle :evaluate :proposal :discard :schedule}
                                :reason #{:stale :denied :missing :conflict :busy :limit :timeout :io :unknown}
                                :exception #{"java.io.IOException" "java.net.SocketTimeoutException"
                                             "java.util.concurrent.TimeoutException" "clojure.lang.ExceptionInfo"}}})]
         (trove/set-log-fn! (:log-fn handler))
-        {:stats #(assoc ((:stats writer)) :handler-failures (:failures ((:stats handler))))
+        {:stats #(assoc ((:stats writer)) :capacity capacity :directory dir
+                        :handler-failures (:failures ((:stats handler))))
          :stop! (fn []
                   (trove/set-log-fn! previous)
                   (when-not ((:stop! writer))
