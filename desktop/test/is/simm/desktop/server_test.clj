@@ -2974,6 +2974,15 @@
         (assoc (private-mail file work) :review-setup (paired answer)))
       (finally (io/delete-file file) (io/delete-file work)))))
 
+(deftest a-message-looks-as-it-will-while-typing
+  (when (Boolean/getBoolean "simmis.test.room-mail")
+    (with-server
+      (fn [post port]
+        (let [ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))]
+          (is (:receipt (post "/command" ada {:op :create-room :command (str (random-uuid)) :title "Team"})))
+          (let [{:keys [exit err]} (shell/sh "node" "test/message-box.cjs" (str port))]
+            (is (zero? exit) err)))))))
+
 (defn -main []
   (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]
     (System/exit (if (t/successful? result) 0 1))))

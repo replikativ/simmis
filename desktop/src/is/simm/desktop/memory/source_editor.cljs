@@ -46,7 +46,7 @@
                                  start end))))
         (recur)))))
 
-(defn- prose [^js view]
+(defn- decorated [^js view wiki?]
   ;; Decorate source ranges. The cursor reveals the syntax on its line.
   (let [state (.-state view)
         doc (.-doc state)
@@ -68,8 +68,11 @@
                        (when (and class (< from to))
                          (.push marks (.range (.mark Decoration #js {:class class}) from to)))
                        js/undefined))})
-    (wiki-marks! state marks)
+    (when wiki? (wiki-marks! state marks))
     (.set Decoration marks true)))
+
+(defn- prose [view] (decorated view true))
+(defn formatting "Decorations that show Markdown as it will look, without links to pages." [view] (decorated view false))
 
 (defn- shift-item! [^js view out?]
   ;; Only consume Tab inside a simple bullet item. Preserve its descendants

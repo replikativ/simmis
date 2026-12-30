@@ -39,7 +39,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await side.getByLabel('Team message').fill('Thread draft');
     await frame();
     assert.equal(await input.inputValue(), 'Room draft');
-    assert.equal(await side.getByLabel('Team message').inputValue(), 'Thread draft');
+    assert.equal(await side.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value), 'Thread draft');
     const delta = await log.evaluate((box, {id,y}) => {
       if (box !== window.originalBox) throw new Error('Replaced room DOM');
       return box.querySelector('[data-message="'+id+'"]').getBoundingClientRect().top-box.getBoundingClientRect().top-y;
@@ -48,7 +48,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     assert.ok(anchor.scroll < -12 && Math.abs(delta)<2);
     await link.click();
     assert.equal(await page.locator('section.column').count(),2);
-    assert.equal(await side.getByLabel('Team message').inputValue(), 'Thread draft');
+    assert.equal(await side.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value), 'Thread draft');
     await side.getByRole('button',{name:/^Close Thread/}).click();
     await side.waitFor({state:'detached'});
     await frame();
