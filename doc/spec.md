@@ -167,6 +167,13 @@ added there.
   offers. Show private and confidential events as Busy. Stop, disconnect,
   loss of the grant or host restart ends the private view.
   `server_test/personal-calendar-belongs-to-my-assistants`
+  A person may download one listed occurrence or the displayed schedule
+  as an iCalendar snapshot. Export only visible titles and times. Private
+  details remain masked, all-day ends stay exclusive, and an occurrence
+  keeps the same opaque UID across room filters. Identify partial coverage
+  before download. Downloads are independent copies and cannot be recalled.
+  `room_calendar_test/calendar-identities-survive-filtering`,
+  `workspace_google_test/team-calendar-follows-changes`
   With a personal connection (R16), only its owner who also owns the room can
   start sharing the offered team calendar. A separate terminal decision covers
   the calendar, public label, visible fields and all current and future room readers.

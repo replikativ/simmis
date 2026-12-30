@@ -14,6 +14,16 @@ async function run() {
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     const button = name => page.getByRole('button', {name, exact:true});
+    const download = async label => {
+      const [file] = await Promise.all([page.waitForEvent('download'), button(label).click()]);
+      assert.equal(file.suggestedFilename(), 'simmis.ics');
+      const raw = await require('node:fs/promises').readFile(await file.path(), 'utf8');
+      assert.ok(raw.startsWith('BEGIN:VCALENDAR\r\nVERSION:2.0\r\n'));
+      assert.ok(raw.endsWith('END:VCALENDAR\r\n'));
+      assert.ok(raw.split('\r\n').every(l => Buffer.byteLength(l) <= 75));
+      assert.doesNotMatch(raw, /@|Private appointment|METHOD:|^ATTENDEE:|^ORGANIZER:|\uFFFD/m);
+      return raw.replace(/\r\n /g, '');
+    };
     if (target === 'private') {
       const settings = async () => {
         await page.getByRole('link', {name:'My assistants', exact:true}).click();
@@ -28,6 +38,7 @@ async function run() {
       const agenda = page.locator('.calendar-agenda');
       await agenda.getByText('Personal appointment', {exact:true}).waitFor();
       await agenda.getByRole('heading', {name:'Calendar events'}).waitFor();
+      assert.match(await download('Download events (.ics)'), /SUMMARY:Personal appointment/);
       await agenda.getByRole('button', {name:'My assistants', exact:true}).click();
       await page.getByLabel('Timeline source').waitFor();
       assert.equal(await page.getByLabel('History room').inputValue(), room);
@@ -55,10 +66,15 @@ async function run() {
     const calendar = page.locator('.room-calendar');
     const date = page.getByLabel('Calendar date (UTC)', {exact:true});
     assert.equal(await rooms.inputValue(), 'all');
+    let planningUID;
     if (target !== 'review') {
       await date.fill(day);
       const agenda = calendar.locator('.calendar-agenda');
       await agenda.getByText('Planning', {exact:true}).waitFor();
+      const single = await download('Download Planning (.ics)');
+      assert.equal(single.match(/BEGIN:VEVENT/g).length, 1);
+      assert.match(single, /DTSTART:20260402T063000Z\r\nDTEND:20260402T073000Z\r\nSUMMARY:Planning/);
+      planningUID = single.match(/UID:[a-f0-9-]{36}/)[0];
       await page.locator('.calendar-filter summary').click();
       const operations = page.getByRole('checkbox', {name:'Operations', exact:true});
       await agenda.locator('.calendar-sources').getByText('Operations · On call', {exact:true}).waitFor();
@@ -108,6 +124,12 @@ async function run() {
     assert.equal(await agenda.getByText('Team retreat').count(), 1);
     assert.match(await cell('2026-04-04').textContent(), /Team retreat/);
     assert.match(await cell('2026-04-05').getAttribute('aria-label'), /0 listed/);
+    const week = await download('Download events (.ics)');
+    assert.ok(week.includes(planningUID));
+    assert.equal(week.match(/BEGIN:VEVENT/g).length, 4);
+    assert.match(week, /DTSTART;VALUE=DATE:20260403\r\nDTEND;VALUE=DATE:20260405\r\nSUMMARY:Team retreat/);
+    assert.ok(week.includes('SUMMARY:Busy\r\n'));
+    assert.ok(week.includes('SUMMARY:Budget\\, costs\\; path\\\\review\\nATTENDEE:sample ' + '🇨🇦雪'.repeat(15)));
     await button('Next period').click();
     await cell('2026-04-06').waitFor();
     await agenda.getByText('No events in this period.').waitFor();
@@ -115,6 +137,7 @@ async function run() {
     await cell(day).waitFor();
     await period.selectOption('year');
     await agenda.getByRole('status').filter({hasText:'Only part'}).waitFor();
+    await button('Download listed events (.ics)').waitFor();
     await period.selectOption('month');
     await cell('2026-03-31').waitFor();
     await button('Next period').click();

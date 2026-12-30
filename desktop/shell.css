@@ -1049,7 +1049,8 @@
 .agenda-day > strong { font-size:13px; line-height:1.6; }
 .agenda-event { grid-column:2; display:flex; gap:8px; align-items:center; justify-content:space-between;
   flex-wrap:wrap; border-inline-start:3px solid var(--accent); padding-inline-start:12px; }
-.agenda-details { display:grid; gap:4px; font-size:13px; min-width:0; }
+.agenda-details { display:grid; gap:4px; font-size:13px; min-width:0; flex:1 1 170px; overflow-wrap:anywhere; }
+.agenda-event > .activity-links { margin-inline-start:auto; }
 .agenda-title { font-size:15px; font-weight:550; }
 @container (max-width:580px) {
   .calendar-day { min-height:52px; flex-direction:column; flex-wrap:nowrap; align-items:center; padding:3px; gap:2px; }
@@ -1061,6 +1062,7 @@
   .calendar-activity { justify-content:center; gap:1px; }
   .agenda-day { grid-template-columns:minmax(0,1fr); }
   .agenda-event { grid-column:1; }
+  .agenda-event .shell-download, .calendar-agenda .calendar-heading button { min-width:44px; min-height:44px; }
 }
 
 .accounting-view .activity-links { margin-block:14px; }

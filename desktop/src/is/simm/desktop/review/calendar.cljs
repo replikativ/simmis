@@ -1,6 +1,7 @@
 (ns is.simm.desktop.review.calendar
   "One UTC interval for messages, published journals, planned work and optional team events."
   (:require [clojure.string :as str]
+            [is.simm.desktop.review.icalendar :as ical]
             [is.simm.desktop.ui.date-picker :as dates]
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.ui.controls :refer [choice jump]]
@@ -102,15 +103,21 @@
                     (el/element :time {} (event-time event))
                     (when-let [local (local-time event)]
                       (el/element :small {} (str "Your time · " local))))
-                  (when (and room-call? (:meeting? desk))
-                    (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
-                      "Join room call"))))) group))))
+                  (el/div {:class "activity-links"}
+                    (when (and room-call? (:meeting? desk))
+                      (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
+                        "Join room call"))
+                    (when (:uid event)
+                      (icons/tool :download (str "Download " title " (.ics)") #(ical/download! [event]))))))) group))))
 
 (defn- schedule [context {:keys [events partial? unavailable? observed sources]} dispatch!]
   (let [days (partition-by #(dates/day (:from %)) events)]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
         (el/h3 {} "Calendar events")
+        (when (and (seq events) (every? :uid events))
+          (el/button {:class "thread-action" :on-click #(ical/download! events)}
+            (if partial? "Download listed events (.ics)" "Download events (.ics)")))
         (when observed
           (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
       (when (seq sources)

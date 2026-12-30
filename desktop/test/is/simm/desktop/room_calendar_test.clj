@@ -144,3 +144,14 @@
     (is (thrown? clojure.lang.ExceptionInfo (observe {:private? true :calendar "other"} 0)))
     (is (empty? (:events (observe {:private? true :calendar "primary"} 0))))
     (is (= ["/calendar/v3/calendars/primary/events"] @paths))))
+
+(deftest calendar-identities-survive-filtering
+  (let [schedule (fn [room title]
+                   (calendar/named-schedule room [["Schedule" {:events [{:id "original" :title title}]}]]))
+        uid #(-> % :events first :uid)
+        a (schedule "a" "Planning")
+        b (schedule "b" "Busy")]
+    (is (uuid? (parse-uuid (uid a))))
+    (is (= (uid a) (uid (schedule "a" "New title"))))
+    (is (= (uid a) (uid (calendar/combine :room [["a" a]]))))
+    (is (not= (uid a) (uid b)))))

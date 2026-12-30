@@ -2,6 +2,7 @@
   "Independently shared team calendars. Keep approvals and observations in memory.
    The room reader separately admits each person to the timeline."
   (:require [clojure.string :as str]
+            [hasch.core :as hasch]
             [is.simm.desktop.period :as period]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.organization :as org]
@@ -48,6 +49,15 @@
                                         (some #(or (:partial? %) (:unavailable? %)) views)))}
           (seq times) (assoc :remaining-ms (apply min times))
           (seq observed) (assoc :observed (apply min observed)))))))
+
+(defn named-schedule [room sources]
+  ;; Derive the UID before combining rooms. Never put provider IDs, account
+  ;; addresses or visible labels into an exported identifier.
+  (let [schedule (combine :calendar-label sources)]
+    (if (seq (:events schedule))
+      (update schedule :events
+              #(mapv (fn [event] (assoc event :uid (str (hasch/uuid [room (:id event)])))) %))
+      schedule)))
 
 (defn at-delivery
   "Measure freshness after assembling the entire response. The oldest
@@ -253,7 +263,7 @@
             (events [actor room interval]
               (locking fence
                 (let [at (now)]
-                  (combine :calendar-label
+                  (named-schedule room
                     (for [[_ key :as path] (paths room)
                           :when (or (string? key) (= actor (first key)))
                           :let [state (current path)] :when state]
