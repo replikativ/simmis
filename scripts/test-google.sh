@@ -19,6 +19,7 @@ curl -fsSL --retry 3 "https://codeload.github.com/girish-m-s/gmail-mock/tar.gz/$
 echo "22ebaf6fa61e6249276afe543938425f06ba78a43b6572308977ea32a4c4770d  $work/mock.tar.gz" | sha256sum -c -
 tar -xzf "$work/mock.tar.gz" -C "$work" --strip-components=1
 uv sync --project "$work" --frozen --no-dev --no-install-project --python 3.13
+npm ci --prefix test/workspace --ignore-scripts --prefer-offline --no-audit --no-fund
 unset PUBSUB_EMULATOR_HOST
 coproc GMAIL {
   PYTHONPATH="$work/src" exec "$work/.venv/bin/python" -m gmail_mock --http-port 0 \

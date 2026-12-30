@@ -125,11 +125,12 @@ added there.
 * **R11** An operator may dedicate a team calendar to one room. Current readers of that room
   can see its schedule. A stale or failed refresh serves no events. An event never issues a
   meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
-  `room_calendar_test/one-complete-room-schedule`
+  `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
 * **R12** A Drive copy is an explicit independent import. The operator reviews a selection
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
-  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
+  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`,
+  `workspace_google_test/nested-drive-folder-import`
 * **R13** Each connected mail copy is a private, read-only conversation Memory.
   Each offer binds one person, provider, address, scope and file. A Gmail
   account copy requires an explicit offer separate from any folder. Its

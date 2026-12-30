@@ -25,7 +25,7 @@ to change or remove a selection. Unset the variable to disable all polling.
   :room-calls? true}}
 ```
 
-Open **Timeline → Calendar**. Month shows event counts and opens a day. The
+Open **Timelines → Calendar**. Month shows event counts and opens a day. The
 host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
 for 31 past days, today and 90 future days. Times are UTC. All-day end dates
 are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a
@@ -80,8 +80,11 @@ The tool re-lists the selection, checks version and copying permissions on both
 sides of each download and re-lists before exposing the staged directory.
 Changes, incomplete listings and failed downloads stop the batch. Google
 does not provide a transaction across this scan. Each private batch manifest
-maps paths to source IDs, versions, names and parent folders. Paths include
-a stable ID to avoid name collisions. Review metadata before sharing it.
+maps paths to source IDs, versions, names and parent folders. Files live
+directly under `Drive/` with a stable ID in each path to avoid
+name collisions. The manifest preserves the folder hierarchy. A later
+reviewed import can update the same path when the name is unchanged.
+Review metadata before sharing it.
 
 [Docs, Sheets and Slides export](https://developers.google.com/workspace/drive/api/guides/manage-downloads)
 as DOCX, XLSX and PPTX. Exports can lose Google-specific behavior, comments
