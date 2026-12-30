@@ -859,6 +859,32 @@ What makes a simulation something that others can build on:
 * **V4** The screens use the [words](#words) of this page. **Gap:** approve, fork, world and workspace are still on some.
   No test.
 
+## Operating an instance
+
+* **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
+  databases and checks that local writers still accept work. It makes no test transaction.
+  `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
+* **O2** Measurements are off without a token. With one, the server requires it to read them. A count of
+  warnings and errors carries their kind and level. Keep messages, paths supplied by people, provider
+  output and secrets out of measurements and alerts.
+  `server_test/health-and-measurements`, `server_test/warnings-are-counted-by-kind`. **Gap:** the test covers access but there is
+  no general check on the labels of libraries.
+* **O5** The server groups Konserve measurements across stores before counting. It samples active
+  top-level model workers, including those waiting for helpers, and rooms blocked for recovery. It reports
+  the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
+  Silence alone never declares a failure.
+  `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
+* **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
+  waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
+  recording the result and settling its cost. A scheduled task is overdue only while enabled and due.
+  Report the age of outstanding work, including work that never finishes.
+* **O4 Planned** For an operational failure, count the operation and a bounded reason in the component
+  that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
+  applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
+  people, files and Runs. **Gap:** Datahike metrics still include database ids.
+  Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
+  read rooms, repeat actions or spend money.
+
 ## One mechanism for each concern
 
 What is in the last column goes. Until then, nothing new is built on it.
@@ -878,7 +904,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Moving files and their links | `arrange` | |
 | Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
-| Health and measurements | `desktop.health`, with the paths and names of Datahike's server | |
+| Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 
 ## How it is tested

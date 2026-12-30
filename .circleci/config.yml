@@ -202,6 +202,7 @@ jobs:
             cd deploy/watch && mkdir local && cp instance.example.yml local/instance-example.yml && cp sites.example.yml local/sites.yml
             export GRAFANA_PASSWORD=unused
             docker compose run --rm -T --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml </dev/null
+            docker compose run --rm -T --no-deps -v "$PWD:/rules:ro" --entrypoint promtool prometheus test rules /rules/alerts.test.yml </dev/null
             docker compose run --rm -T --no-deps --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml </dev/null
       - run:
           name: Check the settings of the calls

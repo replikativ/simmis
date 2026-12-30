@@ -1,0 +1,31 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'simmis_disk_free_bytes{instance="remote"}'
+        values: '4294967296 2147483648+0x5 2147483647 4294967296'
+      - series: 'simmis_rooms_blocked{instance="remote"}'
+        values: '0 1 1 1 0+0x4'
+    alert_rule_test:
+      - {eval_time: 5m, alertname: DataSpaceLow, exp_alerts: []}
+      - eval_time: 6m
+        alertname: DataSpaceLow
+        exp_alerts:
+          - exp_labels: {instance: remote, severity: today}
+            exp_annotations: {summary: "remote has less than 4 GiB left on its data disk"}
+      - {eval_time: 6m, alertname: DataSpaceCritical, exp_alerts: []}
+      - {eval_time: 7m, alertname: DataSpaceLow, exp_alerts: []}
+      - eval_time: 7m
+        alertname: DataSpaceCritical
+        exp_alerts:
+          - exp_labels: {instance: remote, severity: now}
+            exp_annotations: {summary: "remote has less than 2 GiB left on its data disk. Free space before writes stop."}
+      - {eval_time: 8m, alertname: DataSpaceCritical, exp_alerts: []}
+      - {eval_time: 2m, alertname: RoomsBlocked, exp_alerts: []}
+      - eval_time: 3m
+        alertname: RoomsBlocked
+        exp_alerts:
+          - exp_labels: {instance: remote, severity: now}
+            exp_annotations: {summary: "remote has rooms blocking new model Runs pending recovery"}
+      - {eval_time: 4m, alertname: RoomsBlocked, exp_alerts: []}

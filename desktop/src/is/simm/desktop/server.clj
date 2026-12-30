@@ -981,7 +981,7 @@
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
-                                  :health (health/service path {:sessions sessions :streams streams} metrics-token)})
+                                  :health (health/service path {:sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
                           (parse-long port)
                           (fn [bound]
                             (let [local (str "http://127.0.0.1:" bound)]

@@ -462,7 +462,7 @@
                                    (if (and (= run (:run a)) (>= step (:step a 0)))
                                      (let [before (if (= step (:step a)) (:preview a) "")
                                            text (str before (subs delta 0 (min (count delta) (- 8000 (count before)))))]
-                                       (cond-> (assoc a :preview text :step step)
+                                       (cond-> (assoc a :preview text :step step :progress-ns now)
                                          (and (not= text before)
                                               (or (nil? (:notice a)) (> (- now (:notice a)) 150000000)))
                                          (assoc :notice now)))
@@ -471,7 +471,9 @@
 
 (defn- waiting! [{:keys [models notify!]} run waiting?]
   (let [[before after] (swap-vals! (:active models)
-                                   #(if (= run (:run %)) (assoc % :waiting-for-helpers? waiting?) %))]
+                                   #(if (and (= run (:run %)) (not= waiting? (:waiting-for-helpers? %)))
+                                      (assoc % :waiting-for-helpers? waiting? :progress-ns (System/nanoTime))
+                                      %))]
     (when (not= before after) (notify!))))
 
 (defn- next-step!
@@ -485,7 +487,7 @@
     (let [turn (get-in @state [:turns run])
           notes (seq (remove :step (:guidance turn)))]
       (when (and (= run (:run @(:active models))) (= :running (:status turn)))
-        (swap! (:active models) assoc :preview "" :step step)
+        (swap! (:active models) assoc :preview "" :step step :progress-ns (System/nanoTime))
         (when notes
           (journal/record! host fold {:op :guidance-taken :run run :step step})
           (notify!)
@@ -597,7 +599,9 @@
 
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
-    (reset! active {:run run :stop? stop? :guidance-ready? (atom false) :recent-tools [] :turn (select-keys turn [:run :endpoint :context])})
+    (reset! active {:run run :progress-ns (System/nanoTime) :stop? stop?
+                    :guidance-ready? (atom false) :recent-tools []
+                    :turn (select-keys turn [:run :endpoint :context])})
     (swap! active assoc :worker
            (future
              (let [outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))

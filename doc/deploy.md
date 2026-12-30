@@ -160,7 +160,9 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 `Authorization: Bearer …`. They hold numbers and the ids of databases, and no names or content. Worth an alert:
 
 - `simmis_memory_used_bytes` above 90% of `simmis_memory_limit_bytes` for some minutes. It counts the server and all programs of rooms.
-- `simmis_disk_free_bytes` below 15% of `simmis_disk_size_bytes`.
+- `simmis_disk_free_bytes` below 4 GiB for five minutes (warning) or below 2 GiB (urgent).
+- `simmis_rooms_blocked` above zero for two minutes. Check the logs for interrupted Runs or a failed
+  workspace reset. Confirm pending effects before restarting.
 - `simmis_runs_total` with the status `failed` or `interrupted` growing quickly, for example because a login of a model ran out.
 - `konserve_operation_errors_total` growing at all.
 - `simmis_log_total` with the level `error` growing at all, or `warn` much faster than usual. It counts by kind, such as
@@ -190,6 +192,42 @@ the group into `local/telegram-chat`. The programs in these containers have user
 
 Grafana listens on this computer only. From another, use `ssh -L 47600:127.0.0.1:47600 server`, open
 <http://127.0.0.1:47600> and sign in as `admin`. After changing a file, use `docker compose restart`.
+
+### Checking an alert
+
+First match the instance and the time. In Grafana, use Explore with the Prometheus source.
+Check both `up` for the instance job and `probe_success` for its readiness URL. A missing
+series can mean a missing target. Check that every instance has both entries in `local`.
+
+| What you see | What to check |
+|---|---|
+| Readiness fails, measurements work | Look for `is.simm.desktop.health/full`, `closed` or `unreadable` in the server log. Check the data disk before restarting. |
+| Readiness works, measurements fail | Check the scrape address and token. A missing token on the server gives 404 and a wrong one gives 401. |
+| Both fail | Check the monitoring machine, network, proxy, certificate and instance process. A failure of the monitoring machine itself needs an independent check. |
+| A Run fails or stops responding | Have a room member inspect Activity and the outcome. Check the log for the same time. The Run counter counts execution outcomes before the result is saved. It cannot confirm publication or settlement, or detect a stuck Run. |
+| Usage cannot be written | Look for `is.simm.desktop.usage/unwritten`. Check database readiness and free space. The meter retries on the next cycle. Use the hourly records for usage, never a sum of Prometheus samples. |
+
+The computer panels and filesystem alerts describe **the computer running the monitoring stack**.
+For each Simmis instance check `simmis_disk_free_bytes / 1073741824` for GiB left on its own data disk.
+The DataSpace alerts use this gauge independently of the computer alerts. Readiness can still be green
+when there is too little space to start programs.
+
+`simmis_runs_active` includes top-level model workers waiting for helpers. The latter also appear in
+`simmis_runs_waiting_for_helpers`. The longest time since a worker started or last reported a step,
+text or helper wait change is `simmis_run_silence_seconds`. A long tool call can be quiet, so this is
+a clue for investigation. It does not trigger an alert. With no workers it reads zero.
+
+Konserve metrics use `store_id="all"` across the instance. Operation, backend and level still distinguish
+the work. Update any queries that filter individual store ids. Datahike still reports database ids.
+
+On the instance host, use `docker compose logs --since 15m --timestamps simmis`. Keep logs private.
+They can contain customer data or exception text. Share only the event kind, time, impact and action
+in the monitoring group. Check the Docker logging driver's rotation and retention independently of
+Prometheus. The supplied Prometheus limits are 60 days and 4 GB, whichever comes first.
+
+After an intervention, check that both targets have recovered and that the affected work can proceed.
+An alert clearing does not prove that a particular operation succeeded. Check its receipt before retrying
+anything that could have an external effect.
 
 ## Calls
 
