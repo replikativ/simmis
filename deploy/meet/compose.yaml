@@ -123,6 +123,9 @@ services:
     environment:
       SPEECH_CPUS: ${MEET_SPEECH_CPUS:-4}
     volumes: ["./models:/models"]
+    # For Simmis on this computer, which sends files. Nobody else reaches it
+    ports: ["127.0.0.1:${MEET_SPEECH_PORT:-8011}:8000"]
+    networks: [meet, speech]
     cpus: ${MEET_SPEECH_CPUS:-4}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
@@ -157,3 +160,6 @@ volumes:
 networks:
   meet:
     name: simmis-meet
+  # Only the speech program and Simmis
+  speech:
+    name: simmis-speech

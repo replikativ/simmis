@@ -34,7 +34,7 @@ def show(tty, review):
         print("EVERYTHING said in the main chat from now on, also by assistants, is sent to everybody in the group.", file=tty)
         print("No message is confirmed here. People of the room can ask its assistants from the group.", file=tty)
         print("What the group writes is kept for the readers below and whoever joins the room later.", file=tty)
-        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id", "readers", "voice?"):
+        for name in ("bot", "bot-id", "group", "chat-id", "admin-id", "room", "room-id", "readers"):
             field(name, review[name])
         return "Type CONNECT to connect this group", "CONNECT"
     if review["action"] == "slack-read-v1":

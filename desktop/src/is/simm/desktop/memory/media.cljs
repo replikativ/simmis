@@ -52,6 +52,10 @@
            :on-click (when open! (fn [event] (.stopPropagation event) (open!) nil))
            :ref #(request! dispatch! target %)}))
 
+(defn player "Sound among text." [{:keys [path] :as target} dispatch!]
+  (el/element :audio {:key (str "play" path) :class "note-sound" :controls true :preload "none" :aria-label path
+                      :ref #(request! dispatch! target %)}))
+
 (defn view
   "`target` says of which revision, or of which side of a proposal. `write-down!`,
    if any, turns what is said in it into a page."

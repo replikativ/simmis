@@ -953,6 +953,8 @@
 
 (defn title [db id] (:room/name (room db id)))
 
+(defn own-memory "The Memory that a room was created with." [db id] (:system/id (:simmis.room/memory (room db id))))
+
 (defn home [db id] (:room/id (:simmis.party/home (person db id))))
 
 (defn receipt?

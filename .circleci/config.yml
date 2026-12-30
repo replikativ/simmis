@@ -213,7 +213,7 @@ jobs:
             docker run --rm -v "$PWD/deploy/meet/speech:/speech:ro" -w /speech simmis-speech python -m unittest
             cat deploy/meet/simmis.env >.env
             export SIMMIS_URL=https://simmis.example COMPOSE_FILE=compose.yaml:deploy/https.yaml:deploy/meet/simmis.yaml:deploy/meet/https.yaml
-            docker network create simmis-meet
+            docker network create simmis-meet && docker network create simmis-speech
             docker compose run --rm -T --no-deps proxy caddy validate --config /etc/caddy/Caddyfile </dev/null
             rm .env
       - run:
