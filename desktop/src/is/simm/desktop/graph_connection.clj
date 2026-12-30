@@ -39,9 +39,14 @@
                       {:status status}
                       (do (check (= 200 status))
                           (assoc (http/json-map body) :status status)))))
-        {:keys [id mail]} (request (str api "me?$select=id,mail"))]
-    (check (and (string? id) (seq id) (valid?)))
-    (oauth/require-identity! (= mail address))
+        personal? (= tenant "consumers")
+        {:keys [id mail userType proxyAddresses]}
+        (request (str api "me?$select=id,mail" (when-not personal? ",userType,proxyAddresses")))]
+    (check (and (string? id) (seq id)))
+    (oauth/require-identity!
+     (and (= mail address)
+          (or personal? (and (= "Member" userType) (vector? proxyAddresses)
+                             (some #{(str "SMTP:" address)} proxyAddresses)))))
     {:subject [tenant id] :transport (mirror/transport request (partial content! get! valid?))}))
 
 (defn client [{:keys [tenant] :as config}]

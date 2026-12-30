@@ -933,3 +933,47 @@
         (reset! link target)
         (is (thrown? Exception (read!))))
       (is (= 1 (count @calls))))))
+
+(deftest graph-identity-after-sign-out
+  (let [tenant "11111111-1111-1111-1111-111111111111"
+        client (graph-connection/client {:tenant tenant :permission :drive-read :client-id "test"
+                                         :client-secret "secret"})
+        entry ((:for-address ((:for-person client) "person")) "ada@example.invalid")
+        live (atom true)
+        profile {:id "ada" :mail "ada@example.invalid" :userType "Member"
+                 :proxyAddresses ["SMTP:ada@example.invalid"]}
+        renew (fn [account]
+                (reset! live true)
+                (with-redefs [http/exchange! (fn [& _] {:access_token "access" :refresh_token "new"
+                                                        :token_type "Bearer" :expires_in 3600 :scope "User.Read Files.Read"})
+                              http/request! (fn [& _] (reset! live false)
+                                              {:status 200 :body (json/write-value-as-bytes account)})]
+                  ((:open! entry) "old" #(deref live))))]
+    (is (= "new" (:credential (renew profile))))
+    (is (:retired? (renew (assoc profile :userType "Guest"))))
+    (is (:retired? (renew (assoc profile :mail "other@example.invalid"))))
+    (is (:retired? (renew (assoc profile :proxyAddresses ["smtp:ada@example.invalid"]))))))
+
+(deftest graph-quiet-delta-needs-current-item
+  (let [drive "personal"
+        root {:id "root" :name "root" :folder {} :root {}}
+        node (fn [id parent] {:id id :name id :parentReference {:driveId drive :id parent}})
+        file (assoc (node "plan" "root") :file {} :size 3 :eTag "1")
+        notebook (assoc (node "notebook" "root") :package {:type "oneNote"})
+        inside (assoc (node "inside" "notebook") :file {} :size 3 :eTag "1")
+        metadata (atom file)
+        request (fn [url]
+                  (if (str/ends-with? url "/items/plan")
+                    (assoc @metadata :status (if @metadata 200 403))
+                    {:status 200 :value [root file notebook inside]
+                     (keyword "@odata.deltaLink") "https://graph.microsoft.com/v1.0/drives/personal/root/delta?token=v1"}))
+        download (fn [_ _] (swap! metadata assoc :eTag "2") (.getBytes "two" "UTF-8"))
+        plan ((:mirror! (graph/transport request download)) {:drive drive} nil)
+        rows (into {} (map (juxt :id identity) (:rows plan)))
+        row (rows "plan")]
+    (is (= #{"notebook" "plan"} (set (keys rows))))
+    (is (= :package (:skipped (rows "notebook"))))
+    (is (thrown? Exception ((:download! plan) row)))
+    (is (thrown? Exception ((:verify! plan) row)))
+    (reset! metadata nil)
+    (is (thrown? Exception ((:verify! plan) row)))))

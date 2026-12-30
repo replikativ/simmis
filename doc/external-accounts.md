@@ -121,7 +121,8 @@ Use `"consumers"` for personal accounts or replace it with a single
 organization's lowercase tenant UUID for work or school accounts.
 A person can connect multiple accounts in the configured directory.
 Enter the primary email address as returned by Microsoft Graph. Accounts
-without a matching `mail` field cannot connect. A directory or client
+without a matching `mail` field cannot connect. Organization accounts
+must be members with a matching primary SMTP address. Guests are excluded. A directory or client
 change requires fresh approval.
 
 Choose a drive returned by Microsoft or open a folder within it.

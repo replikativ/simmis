@@ -11,19 +11,20 @@
   (check (and (string? s) (re-matches #"[a-zA-Z0-9!_-]{1,256}" s)))
   s)
 
-(defn- update-node [drive nodes {:keys [id deleted root parentReference name file folder size eTag remoteItem]}]
+(defn- update-node [drive nodes {:keys [id deleted root parentReference name file folder size eTag remoteItem package]}]
   (identifier id)
   ;; Never retain download URLs or follow a shared item into another drive.
   (if deleted
     (dissoc nodes id)
     (let [parent (when-not root (identifier (:id parentReference)))]
       (check (and (or root (= drive (:driveId parentReference)))
-                  (string? name) (seq name) (or file folder remoteItem)))
+                  (string? name) (seq name) (or file folder remoteItem package)))
       (assoc nodes id
              (cond-> {:id id :name name :parent parent}
                remoteItem (assoc :skipped :remote)
-               (and folder (not remoteItem)) (assoc :folder true)
-               (and file (not remoteItem))
+               package (assoc :skipped :package)
+               (and folder (not remoteItem) (not package)) (assoc :folder true)
+               (and file (not remoteItem) (not package))
                (merge (if (and (nat-int? size) (<= size files/max-bytes))
                         {:version eTag :max-bytes size}
                         {:skipped :size})))))))
@@ -33,7 +34,7 @@
     (check (and (< (count seen) 100) (not (seen parent))))
     (if-not parent
       (vec names)
-      (when-let [folder (nodes parent)]
+      (when-let [folder (when-not (:skipped (nodes parent)) (nodes parent))]
         (check (:folder folder))
         (recur (:parent folder) (if (:parent folder) (conj names (:name folder)) names)
                (conj seen parent))))))
@@ -95,14 +96,14 @@
                                     (= parent (:id parentReference)))))
                       {:name name :selection (if drive {:drive drive :folder (identifier id)}
                                                 {:drive (identifier id)})})
-                    (if drive (filter #(and (:folder %) (not (:remoteItem %)) (not (:deleted %))) rows)
+                    (if drive (filter #(and (:folder %) (not (:package %)) (not (:remoteItem %)) (not (:deleted %))) rows)
                         rows))}))
 
 (defn- subtree [request drive folder]
   ;; Root delta would retain names outside the selected folder. Walk only
   ;; this subtree and verify the complete inventory again before publishing.
   (let [root (request (str api "/drives/" (identifier drive) "/items/" (identifier folder)))]
-    (check (and (= 200 (:status root)) (= folder (:id root)) (:folder root) (not (:remoteItem root))
+    (check (and (= 200 (:status root)) (= folder (:id root)) (:folder root) (not (:package root)) (not (:remoteItem root))
                 (not (:deleted root)) (= drive (get-in root [:parentReference :driveId]))))
     (loop [todo [[folder nil (get-in root [:folder :childCount]) 0]]
            nodes (update-node drive {} (assoc root :root {})) seen #{}]
@@ -129,13 +130,22 @@
 (defn- scan [request download {:keys [drive folder]} cursor]
   (let [read! #(if folder (subtree request drive folder) (delta request drive %))
         {:keys [nodes] :as current} (read! cursor)
-        prefix (if folder [(get-in nodes [folder :name])] [])]
+        prefix (if folder [(get-in nodes [folder :name])] [])
+        item-url #(str api "/drives/" drive "/items/" (identifier %))
+        ;; Delta propagation can lag the item endpoint, even when a file
+        ;; changes without changing size. Revalidate on either side of I/O.
+        verify! (fn [{:keys [id]}]
+                  (let [item (request (item-url id))]
+                    (check (and (= 200 (:status item)) (= id (:id item)) (:file item)
+                                (= (nodes id) (get (update-node drive {} item) id))))))]
     {:rows (vec (for [[_ node] nodes :when (not (:folder node))]
                   (assoc (dissoc node :parent) :folders (into prefix (folders nodes node)))))
-     :download! (fn [{:keys [id max-bytes]}]
-                  (let [data (download (str "https://graph.microsoft.com/v1.0/drives/" drive "/items/"
-                                            (identifier id) "/content") max-bytes)]
+     :verify! verify!
+     :download! (fn [{:keys [id max-bytes] :as row}]
+                  (verify! row)
+                  (let [data (download (str (item-url id) "/content") max-bytes)]
                     (check (= max-bytes (alength ^bytes data)))
+                    (verify! row)
                     data))
      :finish! (fn []
                 (let [after (read! current)]

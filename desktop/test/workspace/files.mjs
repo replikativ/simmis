@@ -99,6 +99,7 @@ export async function files(provider) {
       if (url.pathname === base + '/items/folder' && step !== 3) return json(parent);
       if (url.pathname === base + '/items/folder/children' && step !== 3)
         return json({value:[file]});
+      if (url.pathname === base + '/items/plan' && step !== 3) return json(file);
       if (url.pathname === base + '/items/plan/content' && step !== 3) {
         return res.writeHead(302, {Location:'https://fixture.sharepoint.com/private/plan'}).end();
       }
