@@ -48,6 +48,7 @@
             [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
+            [is.simm.desktop.library :as library]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.memory-query :as memory-query]
             [dvergr.sandbox :as sandbox]
@@ -1198,6 +1199,7 @@
   (memory-tools/register!)
   (world-tools/register!)
   (sandbox/register-ns-injector! memory-query/inject!)
+  (sandbox/register-ns-injector! library/inject!)
   (let [token (memory-tools/bind! (memory-reader host))
         worlds (world-tools/bind! (simulations host))]
     (try (memory-fs/serve (memory-access host)

@@ -18,6 +18,7 @@
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.programs :as programs]
+            [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call fixture join! proposed decide! with-composite]]
             [is.simm.memory :as memory]
             [jsonista.core :as json]
@@ -880,3 +881,29 @@
                 (is (= {"src/coast/price.cljc" (price 3) "src/coast/routes.clj" routes
                         "src/coast/extra.clj" "(ns coast.extra)"}
                        (into {} (map (juxt :path :after)) (:changes (proposed host run))))))))))))))
+
+(deftest a-run-composes-the-shipped-library-with-its-own-code
+  (let [source "(ns coast.review (:require [simmis.camera :as camera]))
+                (defn picture [trial] (camera/draw \"street\" (:frames trial) {}))"
+        steps [(str "(do (require '[babashka.fs :as fs] '[simmis.memory :as mem]
+                                 '[simmis.simulation :as sim] '[simmis.library :as lib])
+                         (fs/create-dirs \"coast\")
+                         (spit \"coast/review.clj\" " (pr-str source) ")
+                         (mem/with-sources [" (pr-str c/memory) "] #(require '[coast.review :as review]))
+                         (def trial (sim/trial \"(defn init [_] {}) (defn step [s _ _] s)\" {:seconds 1}))
+                         [(string? (lib/source 'simmis.scene)) (count (:frames trial))])")
+               "(let [r (review/picture trial)]
+                  [(count (:frame-sha256 r)) (get-in r [:scene :html-text])])"]
+        seen (atom nil)]
+    (fixture
+     (fn [open req]
+       (open
+        (fn [host call]
+          (with-redefs [world-tools/camera (atom (fn [{:keys [code]}] {:html-text code}))]
+            (with-model
+              (fn [{:keys [step results]}]
+                (reset! seen results)
+                (if-let [code (get steps step)] (tool-call "clojure_eval" {:code code} 0) "Done"))
+              (call :ask-model req)
+              (join! host)
+              (is (= ["=> [true 3]" "=> [3 \"street\"]"] @seen))))))))))

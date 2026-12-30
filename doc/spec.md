@@ -703,7 +703,10 @@ the others follow. An organization is such a room together with the rooms that f
   A Run can explicitly include trusted file Memories when loading code in its REPL.
   The selection lasts for the call. Definitions stay in the workspace. Each source
   read sees that Run's own edits and checks its current access, also in a helper.
-  Attaching a Memory alone never loads its code.
+  Attaching a Memory alone never loads its code. A Run can inspect the source
+  and digest of the SCI library shipped with Simmis. The linter uses that same source.
+  `kondo_test/lint-the-same-library-that-runs-in-sci`,
+  `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
@@ -756,6 +759,17 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  A Run can also render supplied model and scene text with declared asset bytes
+  through the same trial and camera. It receives the picture and digests for
+  the scene, supplied frames, declared media and PNG without a file write or model call.
+  The trial returns its last three public frames, or fewer when unavailable.
+  A Run can draw several scenes from them or supply synthetic frames. A frame
+  digest identifies the bytes. It proves neither origin nor replay. Drawing
+  supplied frames never creates a room trial or a decision.
+  `world_tools_test/a-run-can-read-the-composition-and-reuse-public-frames`,
+  `world_tools_test/a-supplied-frame-is-data-for-the-camera`,
+  `world_tools_test/capture-a-draft-from-supplied-data`,
+  `world_tools_test/the-sandbox-receives-bytes-without-a-file-write`
   Scenes can address a region of one loaded image in pixels. A region outside
   the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never

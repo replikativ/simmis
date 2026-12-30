@@ -303,6 +303,39 @@ simulated seconds without an audience. It reports errors with their line, key
 figures over time and how long a step takes, and takes a picture of the scene.
 The agent can ask its model what the picture shows, which costs a model call.
 
+In the agent's REPL, [capture a draft as bytes](../runtime/resident/is/simm/desktop/worlds.md#capture-a-draft-as-bytes)
+with `simmis.scene/render`. Supply source text and the declared assets directly
+to try a new design before saving any files. The result includes the trial
+summary, camera feedback, a PNG if available and hashes of the scene, used
+assets and picture. A Run can compare images locally and choose which ones
+to save or send for visual review. The camera sees no live room state.
+
+For several pictures of the same moment, run the rules once. For example,
+in an agent REPL with the three sources already in strings:
+
+```clojure
+(require '[simmis.simulation :as sim] '[simmis.camera :as camera])
+(def trial (sim/trial rules {:seconds 6}))
+(when-not (:failure trial)
+  (def front (camera/draw street-code (:frames trial) {}))
+  (def board (camera/draw dashboard-code (:frames trial) {}))
+  (mapv #(select-keys % [:frame-sha256 :scene-sha256 :sha256 :scene]) [front board]))
+```
+
+Each draw uses the supplied JSON strings and the same offline browser as
+`simmis_world`. Keep the seed, model and input IDs and the camera options
+with the hashes. Label invented frames explicitly. A matching frame digest
+shows that the bytes match. It cannot establish where they came from.
+
+The installed `simmis.scene/render` is ordinary SCI code. Inspect it with
+`(simmis.library/source 'simmis.scene)` and list shipped source digests with
+`(simmis.library/source)`. These describe the bundled files, even if you later
+redefine a function in your workspace. To share a variation, put it in your own
+namespace in a Memory, then load it with
+`(simmis.memory/with-sources [id] #(require '[coast.review :as review] :reload))`.
+These functions belong in the agent REPL. Simulation rules still run in their
+own deterministic interpreter.
+
 ## Ask what would happen
 
 Ask an agent about a simulation that the room already has, for example “What would
