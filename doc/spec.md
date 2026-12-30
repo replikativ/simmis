@@ -429,8 +429,13 @@ file would be exported from, so every part of the tree has a place in the text:
   version through the claim. Editing, even back to identical text, or losing
   source access before the claim cancels approval. A claim consumes the
   suggestion. Readers see neither the recipient nor the delivery outcome.
-  This pilot checks the chosen original. Later mail can be missing. Use test
-  mail only. An attachment never forwards posts (C4, C5, D8).
+  For either reply from a Gmail copy, check the live thread after confirmation
+  and before claiming, including when submitting through SMTP. Only the unique
+  latest message by Gmail time is eligible. Never include newly discovered
+  mail in a fixed selection. Mail can still arrive after the check. Briefkasten
+  checks only the original in the local snapshot. Use test mail only.
+  An attachment never forwards posts (C4, C5, D8).
+  `google_test/gmail-reply-and-later-correction`,
   `server_test/google-check-through-a-private-preview`, `desktop/test/shared-reply.cjs`
 * **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
