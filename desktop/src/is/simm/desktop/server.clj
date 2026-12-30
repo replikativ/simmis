@@ -577,7 +577,9 @@
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
-                  (let [[mime body] (encode exchange result)]
+                  (let [[mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
+                                      ["application/octet-stream" (:download result)]
+                                      (encode exchange result))]
                     (case (locking fence
                             (if limited?
                               (if-let [{:keys [path]} (client/current host token)]

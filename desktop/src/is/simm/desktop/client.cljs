@@ -437,6 +437,17 @@
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
                 :close-picker (swap! state update :enquiries dissoc :mirror-reply)
+                :mirror-download
+                (let [session (:token @link)
+                      current (get-in @state [:enquiries :mirror-reply])]
+                  ((:mirror! transport) session x
+                   (fn [{:keys [download]}]
+                     (when (and (= session (:token @link)) (identical? current (get-in @state [:enquiries :mirror-reply])))
+                       (if download
+                         (let [url (js/URL.createObjectURL download)]
+                           (transfer/download! {:path y} url)
+                           (js/setTimeout #(js/URL.revokeObjectURL url) 60000))
+                         (js/alert "File changed or unavailable. Refresh the mirror."))))))
                 (:file-mirror :file-import :external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
                 (let [session (:token @link)
                       location [:enquiries (case op :file-mirror (if (#{:room-read :withdraw} (:action x))
@@ -460,9 +471,7 @@
                   (send! session x
                          (fn [reply]
                            (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                             (let [download (when (= op :file-mirror) (:download reply))
-                                   result (merge (dissoc pending :pending :id) (if download (dissoc reply :download) reply))]
-                               (when download (transfer/download! download))
+                             (let [result (merge (dissoc pending :pending :id) reply)]
                                (swap! state assoc-in location result)
                                (when (= op :file-mirror)
                                  (js/setTimeout

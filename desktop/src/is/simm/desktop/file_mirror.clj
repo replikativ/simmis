@@ -115,8 +115,7 @@
                        (when (or (:changed reply) (:head reply))
                          ((:changed! shared) item (:head reply))))
                      reply)))
-          proposals (proposal/service host heads
-                      (fn [actor live? item data]
+          checked-preview! (fn [actor live? item data]
                         (try
                           (change! host actor live? false item data)
                           (catch Exception e
@@ -124,6 +123,7 @@
                               ((:invalidate! shared) (:id item))
                               (swap! heads dissoc (:id item)))
                             (throw e))))
+          proposals (proposal/service host heads checked-preview!
                       (fn [item]
                         ((:invalidate! shared) (:id item))
                         (swap! heads dissoc (:id item))
@@ -134,7 +134,8 @@
                      (:download :keep-provider)
                      (let [{:keys [action head file attempt side]} data
                            request (select-keys data [:id :revision :head :file])
-                           result (change! host actor live? false item request)
+                           _ (check (and (string? head) (string? file)))
+                           result (checked-preview! actor live? item request)
                            current? #(check (and (live?) (= head (get @heads (:id item)))
                                                  (some #{item} ((:selections external-accounts) actor))))]
                        (current?)
@@ -144,8 +145,7 @@
                                                head file attempt current?)
                          (let [bytes (when (#{:local :provider} side) (get (meta result) side))]
                            (check bytes)
-                           (assoc result :download {:path (str (when (= side :local) "local-") (:name result))
-                                                    :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)}))))
+                           {:head head :download bytes})))
                      :propose ((:propose! proposals) actor live? item data)
                      (:export-proposal :merge-proposal) ((:decide! proposals) actor live? item data)
                      :review-share ((:prepare! shared) actor live? item data)

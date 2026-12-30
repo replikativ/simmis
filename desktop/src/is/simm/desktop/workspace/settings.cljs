@@ -752,7 +752,11 @@
     (mapv
       (fn [{:keys [id revision label address provider] :as item}]
         (let [result (when (and (= id (:selection reply)) (= revision (:grant reply))) reply)
-              send! #(dispatch! [:file-mirror (merge (select-keys item [:id :revision]) %)])]
+              send! (fn [data]
+                      (let [request (merge (select-keys item [:id :revision]) data)]
+                        (if (= :download (:action data))
+                          (dispatch! [:mirror-download request (str (when (= :local (:side data)) "local-") (:name result))])
+                          (dispatch! [:file-mirror request]))))]
           (el/div {:key id}
             (el/p {} (str label " · " (name provider) " · " address))
             (el/form {:class "settings-rename"

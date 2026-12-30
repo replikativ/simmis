@@ -1165,7 +1165,8 @@
                         (try
                           (is (true? (deref encoded 15000 false)))
                           (advance!)
-                          (is (:error (open id)))
+                          (is (:error (send! (assoc target :action :download :head (:head version)
+                                                    :file "id:plan" :side :provider))))
                           (finally (deliver release true)))
                         (is (= :changed (:error (deref pending 10000 nil)))))))
                   (let [moved (refresh)]
@@ -1570,18 +1571,22 @@
             (is (= :conflict (:publication (intercept (fn [_] {:status 409}) plan))))
             (let [file (preview (refresh))
                   choice {:file "id:plan" :head (:head file) :attempt (:attempt file)}
-                  download #(get-in (act (assoc choice :action :download :side %)) [:download :base64])]
+                  download #(some->> (:download (act (assoc choice :action :download :side %))) (.encodeToString (java.util.Base64/getEncoder)))]
               (is (= "AP8B/g==" (download :local)))
               (is (= "UmVjb3ZlcmVk" (download :provider)))
               (is (:error (act (assoc choice :action :keep-provider :attempt "obsolete"))))
-              (is (:resolved (act (assoc choice :action :keep-provider))))
+              (let [pending (act (assoc choice :action :propose :publish? true))]
+                (is (:change-id pending))
+                (is (:resolved (act (assoc choice :action :keep-provider))))
+                (is (:error (accept pending))))
               (is (:error (act (assoc choice :action :keep-provider))))
               (is (nil? (download :local)))
               (is (zero? (:unresolved (refresh)))))
             (let [result (accept (act (assoc request :head (:head (refresh)))))]
               (is (= :synced (:publication result)))
-              (is (= "AP8B/g==" (get-in (act {:file "id:plan" :head (:head result)
-                                              :action :download :side :provider}) [:download :base64]))))))))))
+              (is (= "AP8B/g==" (.encodeToString (java.util.Base64/getEncoder)
+                                        (:download (act {:file "id:plan" :head (:head result)
+                                                         :action :download :side :provider}))))))))))))
 
 (deftest local-recovery-is-independent-of-provider-format
   (let [root (.toFile (Files/createTempDirectory "recovery" (make-array FileAttribute 0)))

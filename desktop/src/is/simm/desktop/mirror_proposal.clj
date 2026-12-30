@@ -94,7 +94,7 @@
                                     :file file :version (:version editable) :path (:path editable)
                                     :before before :after replacement}
                                    (when content {:filename (or filename (last (:path editable)))}))
-                    plan {:content content :writer write-target :display display :request request :item item :head head
+                    plan {:attempt (:attempt preview) :content content :writer write-target :display display :request request :item item :head head
                           :change-id change-id :until until :grant grant}]
                 (locking fence
                   (check (valid? actor live? plan))
@@ -122,7 +122,7 @@
                         editable (if (:content plan) (:original preview) (:editable preview))
                         text (if (:content plan) (store/fingerprint (:provider (meta preview))) (:text preview))]
                     (locking fence
-                      (check (and (current?) editable (= (:version display) (:version editable))
+                      (check (and (current?) (= (:attempt plan) (:attempt preview)) editable (= (:version display) (:version editable))
                                   (= (:before display) text) (= (:path display) (:path editable)))))
                     (if (:writer plan)
                       (publish! host actor live? current? #(connected? actor live? plan) plan invalidate! refresh!)
