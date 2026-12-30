@@ -155,3 +155,41 @@
 (defn transport [request download]
   {:browse! (partial browse request)
    :mirror! (partial scan request download)})
+
+(defn- libraries [request site]
+  (let [url (str api "/sites/" site "/drives")]
+    (loop [token nil seen #{} result []]
+      (check (and (< (count seen) 100) (not (seen token))))
+      (let [[rows more] (page request url token)
+            choices (into result
+                          (for [{:keys [name id driveType]} rows :when (= "documentLibrary" driveType)]
+                            (do (check (and (string? name) (not (str/blank? name))))
+                                {:name name :selection {:site site :drive (identifier id)}})))]
+        (check (<= (count choices) 1000))
+        (if more (recur more (conj seen token) choices) choices)))))
+
+(defn selected-sites
+  "Discover only explicitly listed sites visible to this person. Present the
+   libraries at the drive level. A site itself is never a mirror selection."
+  [request download sites]
+  (let [available (fn [site]
+                    (check (contains? sites site))
+                    (let [response (request (str api "/sites/" site))]
+                      (when-not (#{403 404} (:status response))
+                        (check (and (= 200 (:status response)) (= site (:id response))
+                                    (string? (:displayName response)) (not (str/blank? (:displayName response)))))
+                        (mapv #(update % :name (fn [name] (str (:displayName response) " / " name)))
+                              (libraries request site)))))
+        verify! (fn [{:keys [site drive]}]
+                  (check (some #(= drive (get-in % [:selection :drive])) (available site))))]
+    {:browse! (fn [{:keys [site] :as selection} token]
+                (if selection
+                  (do (verify! selection)
+                      (update (browse request selection token) :choices
+                              #(mapv (fn [item] (assoc-in item [:selection :site] site)) %)))
+                  (do (check (nil? token))
+                      {:choices (vec (mapcat available (sort sites)))})))
+     :mirror! (fn [selection cursor]
+                (verify! selection)
+                (let [{:keys [finish!] :as plan} (scan request download selection cursor)]
+                  (assoc plan :finish! #(let [result (finish!)] (verify! selection) result))))}))

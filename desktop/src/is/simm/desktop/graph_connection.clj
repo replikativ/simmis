@@ -7,7 +7,14 @@
   (:import [java.net URI]))
 
 (def ^:private api "https://graph.microsoft.com/v1.0/")
-(def ^:private permissions ["User.Read" "Files.Read"])
+(defn- directory-id? [s]
+  (and (string? s) (parse-uuid s) (= s (str (parse-uuid s)))))
+
+(defn- site-id? [s]
+  (when (string? s)
+    (let [[host collection web & extra] (str/split s #"," -1)]
+      (and (nil? extra) (re-matches #"[a-z0-9-]+\.sharepoint\.com" host)
+           (directory-id? collection) (directory-id? web)))))
 
 (defn- content! [get! valid? url limit]
   (let [{:keys [status location body]} (get! url limit)]
@@ -25,7 +32,7 @@
             (check (= 200 status))
             body))))))
 
-(defn- verify! [tenant address {:keys [access_token scope]} valid?]
+(defn- verify! [tenant sites permissions address {:keys [access_token scope]} valid?]
   (check (string? scope))
   (oauth/require-scope!
    (str/join " " (map #(str/replace % #"^https://graph\.microsoft\.com/" "") (str/split scope #" +")))
@@ -35,7 +42,7 @@
                (http/request! "GET" url {"Authorization" (str "Bearer " access_token)} nil limit))
         request (fn [url]
                   (let [{:keys [status body]} (get! url 4194304)]
-                    (if (= status 410)
+                    (if (#{403 404 410} status)
                       {:status status}
                       (do (check (= 200 status))
                           (assoc (http/json-map body) :status status)))))
@@ -47,14 +54,25 @@
      (and (= mail address)
           (or personal? (and (= "Member" userType) (vector? proxyAddresses)
                              (some #{(str "SMTP:" address)} proxyAddresses)))))
-    {:subject [tenant id] :transport (mirror/transport request (partial content! get! valid?))}))
+    {:subject [tenant id] :transport
+     (let [download (partial content! get! valid?)]
+       (if sites (mirror/selected-sites request download sites) (mirror/transport request download)))}))
 
-(defn client [{:keys [tenant] :as config}]
-  (check (and (string? tenant)
-              (or (= "consumers" tenant) (and (parse-uuid tenant) (= tenant (str (parse-uuid tenant)))))))
-  (let [base (str "https://login.microsoftonline.com/" tenant "/oauth2/v2.0/")]
-    (oauth/client (dissoc config :tenant)
-                  {:provider :microsoft :label "Microsoft" :description "Read your profile and OneDrive files"
+(defn client [{:keys [tenant permission sites] :as config}]
+  (let [sharepoint? (= :site-read permission)
+        _ (check (if sharepoint?
+                   (and (directory-id? tenant) (vector? sites) (seq sites)
+                        (every? site-id? sites) (apply distinct? sites))
+                   (and (= :drive-read permission) (not (contains? config :sites))
+                        (or (= "consumers" tenant) (directory-id? tenant)))))
+        base (str "https://login.microsoftonline.com/" tenant "/oauth2/v2.0/")
+        permissions ["User.Read" (if sharepoint? "Sites.Selected" "Files.Read")]]
+    (oauth/client (dissoc config :tenant :sites)
+                  {:provider :microsoft :permission permission
+                   :label (if sharepoint? "SharePoint" "Microsoft")
+                   :description (if sharepoint? "Read your profile and approved site libraries"
+                                      "Read your profile and OneDrive files")
                    :authorize-url (str base "authorize") :token-url (str base "token")
-                   :authorization {:prompt "select_account"} :binding tenant
-                   :scopes (conj permissions "offline_access") :verify! (partial verify! tenant)})))
+                   :authorization {:prompt "select_account"} :binding (if sites [tenant (vec (sort sites))] tenant)
+                   :scopes (conj permissions "offline_access")
+                   :verify! (partial verify! tenant (when sites (set sites)) permissions)})))

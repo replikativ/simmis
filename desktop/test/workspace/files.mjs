@@ -9,8 +9,11 @@ export async function files(provider) {
     const url = new URL(req.url, 'http://127.0.0.1');
     const json = (body, status = 200) => res.writeHead(status, {'Content-Type':'application/json'}).end(JSON.stringify(body));
     const graph = provider === 'graph';
+    const tenant = '11111111-1111-1111-1111-111111111111';
+    const site = 'example.sharepoint.com,' + tenant + ',' + tenant;
+    const selected = graph && url.pathname === '/' + tenant + '/oauth2/v2.0/token';
     const tokenPath = graph ? '/consumers/oauth2/v2.0/token' : '/oauth2/token';
-    if (req.method === 'POST' && url.pathname === tokenPath) {
+    if (req.method === 'POST' && (url.pathname === tokenPath || selected)) {
       let raw = '';
       for await (const part of req) raw += part;
       const form = new URLSearchParams(raw);
@@ -21,7 +24,7 @@ export async function files(provider) {
                   form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/' + (graph ? 'microsoft' : 'dropbox')
                 : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
         return json({error:'invalid_grant'}, 400);
-      if (graph) return json({scope:'https://graph.microsoft.com/Files.Read User.Read',
+      if (graph) return json({scope:selected ? 'User.Read Sites.Selected' : 'https://graph.microsoft.com/Files.Read User.Read',
                               access_token:'fixture', token_type:'Bearer', expires_in:3600,
                               refresh_token:first ? 'fixture-refresh' : 'rotated'});
       const scope = 'account_info.read files.metadata.read files.content.read';
@@ -77,8 +80,17 @@ export async function files(provider) {
       }
     }
     if (provider === 'graph' && req.method === 'GET') {
+      if (url.pathname === '/v1.0/me' && url.searchParams.get('$select') === 'id,mail,userType,proxyAddresses')
+        return json({id:'ada-id', mail:'ada@example.invalid', userType:'Member', proxyAddresses:['SMTP:ada@example.invalid']});
       if (url.pathname === '/v1.0/me' && url.searchParams.get('$select') === 'id,mail')
         return json({id:'ada-id', mail:'ada@example.invalid'});
+      if (url.pathname === '/v1.0/sites/' + site)
+        return step ? json({}, 403) : json({id:site, displayName:'Delivery'});
+      if (url.pathname === '/v1.0/sites/' + site + '/drives') {
+        if (!url.searchParams.has('page')) return json({value:[],
+          '@odata.nextLink':'https://graph.microsoft.com/v1.0/sites/' + site + '/drives?page=2'});
+        return json({value:[{driveType:'documentLibrary', name:'Operations', id:'library'}]});
+      }
       if (url.pathname === '/v1.0/me/drives') {
         if (url.searchParams.get('$skiptoken') === 'second')
           return json({value:[{id:'library', driveType:'documentLibrary', name:'Operations'}]});

@@ -977,3 +977,38 @@
     (is (thrown? Exception ((:verify! plan) row)))
     (reset! metadata nil)
     (is (thrown? Exception ((:verify! plan) row)))))
+
+(deftest selected-sharepoint-libraries-follow-user-access
+  (with-provider "graph"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"login.microsoftonline.com" "graph.microsoft.com"
+                                                       "fixture.sharepoint.com"})]
+        (let [tenant "11111111-1111-1111-1111-111111111111"
+              site (str "example.sharepoint.com," tenant "," tenant)
+              other (str "other.sharepoint.com," tenant "," tenant)
+              config {:tenant tenant :sites [site other] :permission :site-read
+                      :client-id "test" :client-secret "fixture-secret"}
+              source (signed-in-source (graph-connection/client config))
+              browse (:browse! source)
+              libraries (:choices (browse nil nil))
+              library (:selection (first libraries))
+              folder (get-in (browse library nil) [:choices 0 :selection])
+              scan (partial (:mirror! source) folder)
+              live (constantly true)
+              host (mirror-host root)
+              start (mirror/refresh! host :test scan live)
+              read! #(mirror/preview host :test scan live (:head start) "plan")
+              plan (scan nil)]
+          (is (= ["Delivery / Operations"] (mapv :name libraries)))
+          (is (= {:site site :drive "library" :folder "folder"} folder))
+          (is (= "one" (:text (read!))))
+          (is (thrown? Exception (browse (assoc library :drive "personal") nil)))
+          (is (thrown? Exception (browse (assoc library :site "other") nil)))
+          (doseq [bad [{:tenant "consumers"} {:sites []} {:sites ["example.sharepoint.com"]}
+                       {:permission :drive-read} {:sites [site site]}]]
+            (is (thrown? Exception (graph-connection/client (merge config bad)))))
+          (advance!)
+          (is (empty? (:choices (browse nil nil))))
+          (is (thrown? Exception ((:finish! plan))))
+          (is (thrown? Exception (read!)))
+          (is (thrown? Exception (mirror/refresh! host :test scan live))))))))
