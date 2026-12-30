@@ -143,6 +143,49 @@
   (testing "without a token there are no measurements"
     (is (= [404 ""] ((health/service "." {} nil) "/prometheus" "Bearer ")))))
 
+(deftest admission-measurement-preserves-the-outcome
+  (let [fence (Object.)
+        calls (atom [])
+        host {:fence fence
+              :measure-fence! (fn [stage wait held]
+                                (is (not (Thread/holdsLock fence)))
+                                (is (<= 0 wait)) (is (<= 0 held))
+                                (swap! calls conj stage)
+                                (throw (Exception. "Measurement failed")))}
+        result (Object.)
+        failure (Exception. "Command failed")]
+    (is (identical? result
+                    (operations/with-admission! host :post
+                      #(operations/with-admission! host :command
+                         (fn [] (is (Thread/holdsLock fence)) result)))))
+    (is (identical? failure
+                    (try (operations/with-admission! host :observe #(throw failure))
+                         (catch Exception e e))))
+    (is (= [:post :observe] @calls))))
+
+(deftest request-measurements
+  (with-server
+    (fn [post port]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            samples #(second (look! port "/prometheus" measuring-token))
+            counts #(into {} (for [[_ phase stage n] (re-seq #"(?m)^simmis_fence_seconds_count\{phase=\"(\w+)\",stage=\"([^\"]+)\"\} (\d+)" (samples))]
+                               [[phase stage] (parse-long n)]))
+            before (counts)
+            home (some #(when (:personal? %) %) (:directory (post "/observe" token {})))
+            {:keys [id generation]} (first (:memories home))
+            scope {:room (:id home) :memory id :generation generation}
+            basis (:revision (post "/command" token (assoc scope :op :files :folder "/")))]
+        (is (:receipt (post "/command" token {:op :post :room (:id home) :command (str (random-uuid)) :text "Hello"})))
+        (is (:receipt (post "/command" token (assoc scope :op :save-file :command (str (random-uuid))
+                                                    :basis basis :path "Timed.md" :text "Hello"))))
+        (post "/command" token {:op :invented-by-client})
+        (let [after (counts)]
+          (doseq [phase ["wait" "held"]
+                  [stage n] {"observe" 1 "post" 1 "command" 2 "save-check" 1 "save-publish" 1}]
+            (is (= (+ n (get before [phase stage] 0)) (get after [phase stage])) [phase stage])))
+        (is (not (str/includes? (samples) "invented-by-client")))))
+    {:measure-fence! health/measure-fence!}))
+
 (deftest warnings-are-counted-by-kind
   (let [written (atom []) before trove/*log-fn*
         text #(second ((health/service "." {:sessions (atom {}) :streams (atom {})} measuring-token) "/prometheus" (str "Bearer " measuring-token)))]

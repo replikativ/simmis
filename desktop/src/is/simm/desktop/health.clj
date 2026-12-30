@@ -190,9 +190,14 @@
       (metrics/inc! :simmis_log_total {:level level :kind (if (keyword? id) (subs (str id) 1) (str namespace))}))
     (write! namespace coords level id event)))
 
+(defn measure-fence! [stage wait-ns held-ns]
+  (metrics/observe! :simmis_fence_seconds {:stage stage :phase :wait} (/ wait-ns 1e9))
+  (metrics/observe! :simmis_fence_seconds {:stage stage :phase :held} (/ held-ns 1e9)))
+
 (defn measure!
   "Begin to count. Returns what ends that."
   []
+  (metrics/describe! :simmis_fence_seconds {:type :histogram :help "Time waiting for or holding the instance lock at selected request stages"})
   (database/describe!)
   (store-metrics/describe!)
   (metrics/describe! :simmis_operation_failures_total {:type :counter :help "Failures by operation and bounded reason"})

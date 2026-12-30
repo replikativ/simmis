@@ -19,7 +19,7 @@ The second command shows the generated admin account. Open [Simmis](http://127.0
 
 ## Start locally
 
-Without a container, agents run no Python or Node.js. Use Linux, JDK 22, Clojure CLI, Node 22 or newer, npm, Git, OpenSSL and `flock`. From the repository root, run
+Without a container, agents run no Python or Node.js. Use Linux, JDK 25 (as in the container), Clojure CLI, Node 22 or newer, npm, Git, OpenSSL and `flock`. From the repository root, run
 
 ```sh
 npm ci --prefix desktop

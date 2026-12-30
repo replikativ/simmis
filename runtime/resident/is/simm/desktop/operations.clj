@@ -1636,23 +1636,42 @@
    as the last authorization. Never carry this hook into background work."
   nil)
 
-(defn- save-text! [{:keys [fence file-conn current-session? notify!] :as host} actor args]
+(defn with-admission!
+  "Measure the outer acquisition only. Reporting runs after release, even
+   on failure, and cannot turn a committed command into a retry."
+  [{:keys [fence measure-fence!]} stage f]
+  (if (and measure-fence! (not (Thread/holdsLock fence)))
+    (let [entered (volatile! nil)
+          finished (volatile! nil)
+          start (System/nanoTime)]
+      (try
+        (locking fence
+          (vreset! entered (System/nanoTime))
+          (try (f) (finally (vreset! finished (System/nanoTime)))))
+        (finally
+          (when-let [end @finished]
+            (try (measure-fence! stage (- @entered start) (- end @entered))
+                 (catch Exception _ nil))))))
+    (locking fence (f))))
+
+(defn- save-text! [{:keys [file-conn current-session? notify!] :as host} actor args]
   (with-file-slot host
     (fn []
       (let [admit! (fn []
                      (require! (and (or (nil? current-session?) (current-session?))
                                     (can? host actor :signed-in)) :denied)
                      (file-basis! host actor args :decide))
-            grant (locking fence (admit!))
+            grant (with-admission! host :save-check admit!)
             live (file-conn (:memory args))
             publish! (files/plan-text @live actor args)]
-        (locking fence
-          (require! (= grant (admit!)) :stale)
-          (require! (not (large/full? (:organization host))) :space)
-          (let [result (locking live (publish! live))]
-            (notify!)
-            (when *published!* (*published!*))
-            result))))))
+        (with-admission! host :save-publish
+          (fn []
+            (require! (= grant (admit!)) :stale)
+            (require! (not (large/full? (:organization host))) :space)
+            (let [result (locking live (publish! live))]
+              (notify!)
+              (when *published!* (*published!*))
+              result)))))))
 
 (defn- slow-operation! [host actor op args]
   (try

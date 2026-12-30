@@ -1310,6 +1310,10 @@ permission nor a transaction.
   cannot turn a completed call into a retry. Count pending dispatcher submissions until entry.
   Report kernel pressure separately for the instance and machine pool, and slot occupancy
   and refusals from Ableger's admission state. `server_test/instance-and-machine-pressure`.
+  At selected request stages, time waiting for the instance lock separately from holding
+  it. Count the outer acquisition once even on failure. Report after release, with fixed
+  stage names. A reporting error cannot change the result of a command.
+  `server_test/admission-measurement-preserves-the-outcome`, `server_test/request-measurements`.
 * **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,

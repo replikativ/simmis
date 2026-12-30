@@ -590,17 +590,17 @@
                   (let [[mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
                                       ["application/octet-stream" (:download result)]
                                       (encode exchange result))]
-                    (case (locking fence
-                            (if limited?
-                              (if-let [{:keys [path]} (client/current host token)]
-                                (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
-                                  :changed :ok)
-                                :expired)
-                              (cond (not (active host token)) :expired
-                                    (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
-                                         (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
-                                    (and @cut (not= @cut (version))) :changed
-                                    :else :ok)))
+                    (case (ops/with-admission! host :response
+                            #(if limited?
+                               (if-let [{:keys [path]} (client/current host token)]
+                                 (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
+                                   :changed :ok)
+                                 :expired)
+                               (cond (not (active host token)) :expired
+                                     (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
+                                          (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
+                                     (and @cut (not= @cut (version))) :changed
+                                     :else :ok)))
                       :ok (respond! exchange 200 mime body)
                       :changed (reply! exchange 200
                                        (if (= uri "/mcp")
@@ -679,10 +679,10 @@
         (connections/prepare! host signed-in data)
         (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
         (respond
-          (locking fence
-            (when-let [{:keys [actor]} (active host token)]
-              (vreset! cut (version))
-              (snapshot host actor data cursor @cut)))))
+          (ops/with-admission! host :observe
+            #(when-let [{:keys [actor]} (active host token)]
+               (vreset! cut (version))
+               (snapshot host actor data cursor @cut)))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host
@@ -704,13 +704,17 @@
       (respond
         (ops/with-room-openings!
           (fn []
-            (locking fence
-              (when-let [{:keys [actor mcp]} (active host token)]
-                ;; Time alone can expire a schedule while the journal is being read.
-                (when calendar? (vreset! cut (version)))
-                (let [result (run actor mcp)]
-                  (when-not @cut (vreset! cut (version)))
-                  result))))
+            (ops/with-admission! host
+              (case uri
+                "/command" (case (:op data) :post :post :workspace :workspace :command)
+                "/mcp" :mcp
+                :other)
+              #(when-let [{:keys [actor mcp]} (active host token)]
+                 ;; Time alone can expire a schedule while the journal is being read.
+                 (when calendar? (vreset! cut (version)))
+                 (let [result (run actor mcp)]
+                   (when-not @cut (vreset! cut (version)))
+                   result))))
           (if (= uri "/mcp")
             {:jsonrpc "2.0" :id (:id data) :error {:code -32000 :message "Room unavailable"}}
             {:error :unavailable}))))))
@@ -1154,6 +1158,7 @@
                                   :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
+                                  :measure-fence! (when metrics-token health/measure-fence!)
                                   :health (health/service path {:diagnostic-stats (:stats observer)
                                                                :machine-group (:machine-group machines)
                                                                :pool-stats (:pool-stats machines)

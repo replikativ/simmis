@@ -332,6 +332,12 @@ hold the rotation. This gives neither a CPU reservation nor a response deadline.
 - `simmis_dispatch_queued` and `simmis_dispatch_oldest_seconds` show work waiting to start.
   For average wait over five minutes divide the rate of `simmis_dispatch_wait_seconds_total`
   by the rate of `simmis_dispatch_started_total` when there were starts.
+- `simmis_fence_seconds` separates waiting for the instance lock (`phase="wait"`) from
+  time inside it (`phase="held"`). Group by `stage` to distinguish a post, a workspace
+  read, an observation after the long poll, and the final response check. Direct text
+  saves report `save-check` and `save-publish` separately. Planning happens between them.
+  Other ordinary requests are grouped as `command`, `mcp` or `other`. One request can
+  have several stages. Background work and some routes are outside this measurement.
 - Compare `simmis_cpu_seconds_total`, `simmis_cpu_throttled_seconds_total`,
   `simmis_cpu_limit_cores` and `simmis_memory_events_total` for `scope="instance"` and
   `scope="pool"`. The instance includes its pool. A rise in `event="oom_kill"` means the
