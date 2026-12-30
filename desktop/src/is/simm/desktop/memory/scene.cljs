@@ -126,6 +126,10 @@
         meant (atom (or copy 0))
         run (tag "button" "Pause") slider (tag "input" nil) fork (tag "button" "Try something from here")
         time (tag "span" nil "scene-time") live (tag "button" "Live")
+        history (tag "span" nil "scene-history")
+        diagnostics (tag "details" nil "scene-diagnostics")
+        status (tag "p" nil) logs (tag "pre" nil)
+        received (atom nil) sent (atom nil)
         numbers (tag "p" nil "scene-numbers") issue (tag "p" nil "scene-issue")
         ;; What is wrong with the scene stays until it is replaced. The rules report with every tick.
         fault (atom nil)
@@ -137,7 +141,23 @@
                    (when-let [{:keys [send!]} @link] (send! text)))))
         clock #(let [s (quot % 10)] (str (quot s 60) ":" (.padStart (str (mod s 60)) 2 "0")))]
     (letfn
-      [(draw! [^js f]
+      [(inspect! []
+         (when (.-open diagnostics)
+           (let [^js f @now
+                 age (when @received (js/Math.round (- (js/performance.now) @received)))]
+             (set! (.-textContent status)
+                   (if-not f "No frame received"
+                     (str "Copy " (.-branch f) " · "
+                          (if (.-live f) "Live" "History") " · tick " (.-tick f) " of " (.-last f)
+                          " · " (if (.-running f) "running" "paused")
+                          " · last frame " age " ms ago"
+                          (when-let [[branch n] @sent]
+                            (when (and (.-live f) (= branch (.-branch f)))
+                              (str " · input " n
+                                   (cond (>= (or (some-> (.-ignored f) (aget viewer)) 0) n) " skipped"
+                                         (>= (or (some-> (.-seen f) (aget viewer)) 0) n) " recorded"
+                                         :else " unconfirmed"))))))))))
+       (draw! [^js f]
          (let [skipped (or (some-> (.-ignored f) (aget viewer)) 0)
                exists? (or (pos? (.-branch f)) (some #(= @meant (.-id %)) (.-branches f)))]
            (when exists? (reset! meant (.-branch f)))
@@ -175,7 +195,9 @@
          (set! (.-max slider) (.-last f))
          (when-not @looking (set! (.-value slider) (.-tick f)))
          (set! (.-textContent time) (clock (js/parseInt (.-value slider))))
-         (set! (.-hidden live) (.-live f))
+         (set! (.-hidden history) (.-live f))
+         (set! (.-disabled run) (not (.-live f)))
+         (inspect!)
          (set! (.-textContent numbers)
                (str/join " · " (for [^js b (.-branches f) :when (and (= (.-branch f) (.-id b)) (.-metrics b)) k (js-keys (.-metrics b))]
                                  (str k " " (aget (.-metrics b) k))))))
@@ -186,6 +208,7 @@
              (nil? (.-tick f)) (problem! (.-failure f))
              (nil? (.-state f)) (draw! f)
              :else (do (reset! now f)
+                       (reset! received (js/performance.now))
                        (draw! f)
                        (.postMessage port #js {:type "frame" :frame f})))))
        (again! []
@@ -235,8 +258,14 @@
          (cond
            (not (.-isConnected frame)) (dispose!)
            (not @started) nil
-           (> (- (js/performance.now) @answered) 6000) (problem! (reset! fault "The scene does not respond."))
-           :else (.postMessage port #js {:type "ping"})))]
+           :else (do (inspect!)
+                     (when (and (nil? @fault) (> (- (js/performance.now) @answered) 6000))
+                       (problem! (reset! fault "The scene does not respond.")))
+                     (.postMessage port #js {:type "ping" :diagnostics (.-open diagnostics)}))))]
+      (.append history "Viewing history · read only " live)
+      (set! (.-hidden history) true)
+      (.append diagnostics (tag "summary" "Diagnostics") status logs)
+      (set! (.-ontoggle diagnostics) #(when (.-open diagnostics) (pulse!)))
       (set! (.-type slider) "range")
       (.setAttribute slider "aria-label" "Look back")
       (.setAttribute which "aria-label" "Copy")
@@ -264,13 +293,20 @@
               (let [^js m (.-data e)]
                 (case (.-type m)
                   "pong" (do (reset! answered (js/performance.now))
+                             (when (and (.-open diagnostics) (js/Array.isArray (.-lines m)))
+                               (let [text (str/join "\n" (for [s (take 16 (.-lines m)) :when (string? s)]
+                                                           (subs s 0 (min 256 (count s)))))]
+                                 (when-not (= text (.-textContent logs)) (set! (.-textContent logs) text))))
                              (when (= @fault "The scene does not respond.") (reset! fault nil)))
-                  "input" (act! "input" (.-value m) (.-n m))
+                  "input" (let [^js f @now]
+                            (when (and (or (nil? f) (.-live f)) (not @looking) (int? (.-n m)))
+                              (when f (reset! sent [(.-branch f) (.-n m)]))
+                              (act! "input" (.-value m) (.-n m))))
                   "presence" (act! "presence" (.-value m))
                   "failed" (problem! (reset! fault (str "The scene failed: " (.-message m))))
                   nil))))
-      (.replaceChildren bar people which run slider time live fork
-                        (screen-controls frame bar) own numbers issue)
+      (.replaceChildren bar people which run slider time history fork
+                        (screen-controls frame bar) own numbers issue diagnostics)
       (reset! beat (js/setInterval pulse! 2000))
       ;; A playtest waits for the server to return the scene from its pinned version.
       (when-not (or preview (:playtest target)) (start! code nil))

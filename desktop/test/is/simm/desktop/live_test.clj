@@ -100,6 +100,10 @@
       (is (within 5000 #(= [1 false] ((juxt :tick :live) (peek @(:frames a))))))
       (is (= [] (inputs (peek @(:frames a)) "Ada")))
       (is (empty? (:seen (peek @(:frames a)))))
+      ;; A scene can still send (e.g. held keys). Neither that nor a stale
+      ;; Pause button may mutate the present behind the viewer's back.
+      ((:act! a) :input {:i 3} 3)
+      ((:act! a) :run false)
       (is (:live (peek @(:frames b)))))
     (testing "and one can copy from there"
       ((:act! a) :fork)
@@ -110,7 +114,7 @@
       (let [ticks (fn [] (into {} (keep (fn [{:keys [id tick]}] (when tick [id tick]))) (:branches (peek @(:frames b)))))]
         (is (within 5000 #(= #{0 2} (set (keys (ticks))))))
         ((:act! a) :show 1)
-        (is (within 5000 #(= [1 [1 2]] ((juxt :branch (fn [f] (inputs f "Ada"))) (peek @(:frames a))))) "and is there again")
+        (is (within 5000 #(= [1 true [1 2]] ((juxt :branch :running (fn [f] (inputs f "Ada"))) (peek @(:frames a))))) "and is there again")
         (is (within 5000 #(= #{0 1} (set (keys (ticks))))))))
     (testing "their number is limited"
       (dotimes [_ 60] ((:act! a) :fork))

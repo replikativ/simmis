@@ -529,6 +529,9 @@
                    (assoc all key
                           (cond
                             (:order v) (wait)
+                            ;; A historical frame represents a different state. Only
+                            ;; returning live or forking it permits play again.
+                            (and look (#{:input :run} op)) w
                             ;; It is still on its way to the disk or from there.
                             (and (or settling? (not (or state failure))) (#{:input :look :run :fork} op)) (wait)
                             :else

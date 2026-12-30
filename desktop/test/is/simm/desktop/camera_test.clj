@@ -48,6 +48,38 @@
       (is (empty? (get-in r [:scene :problems])))
       (is (= "20 model/gltf-binary 0-255-128 true" (get-in r [:scene :html-text]))))))
 
+(deftest exercising-controls-in-one-camera-session
+  (when (camera/available?)
+    (let [code "export default function(world) {
+                  document.body.innerHTML = '<input id=q><button>Try</button><output></output>';
+                  for (let i=0;i<20;i++) console.log(i, 'x'.repeat(300));
+                  const q = document.querySelector('#q');
+                  q.onkeydown = e => console.log('key', e.key);
+                  document.querySelector('button').onclick = () => {
+                    document.querySelector('output').textContent = q.value;
+                    world.send({name:q.value});
+                  };
+                }"
+          actions [{:fill "#q" :value "Main"} {:press "Enter"} {:click "button"} {:wait-ms 10}]
+          draw (fn [frame actions]
+                 (with-redefs [world-tools/camera (atom (partial camera/picture @#'server/scene-file))]
+                   (world-tools/draw-frames code [frame] {:actions actions})))
+          result (draw (peek @frames) actions)
+          {:keys [console sent problems html-text]} (:scene result)]
+      (is (bytes? (:png result)))
+      (is (empty? problems))
+      (is (= actions (:actions result)))
+      (is (= 16 (count console)))
+      (is (every? #(<= (count %) 256) console))
+      (is (some #(str/includes? % "key Enter") console))
+      (is (str/includes? html-text "Main"))
+      (is (= ["{\"name\":\"Main\"}"] sent))
+      (let [blocked (:scene (draw "{\"state\":{},\"tick\":2,\"live\":false}"
+                                  [{:click "button"} {:click ".missing"} {:click "button"}]))]
+        (is (= [] (:sent blocked)))
+        (is (some #(str/includes? % "Viewing history") (:problems blocked)))
+        (is (some #(str/includes? % "Action 2") (:problems blocked)))))))
+
 (deftest a-camera-can-draw-a-region-of-one-sheet
   (when (camera/available?)
     (let [sheet (java.awt.image.BufferedImage. 16 32 java.awt.image.BufferedImage/TYPE_INT_RGB)
@@ -92,7 +124,7 @@
       (is (= "Tick 20" (:html-text (take! label))))
       (is (= (str (apply str (repeat 1023 "x")) "…") (:html-text (take! sample))))))
   (let [prefix (apply str (repeat 1022 "a"))]
-    (is (= (str prefix "…") (#'camera/html-sample (str prefix "🌲🌲"))))))
+    (is (= (str prefix "…") (#'camera/sample (str prefix "🌲🌲") 1024)))))
 
 (deftest a-broken-scene-says-where
   (when (camera/available?)

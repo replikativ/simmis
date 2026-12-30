@@ -2719,13 +2719,33 @@ async function creditAndBooks(page) {
         export default async function(world){
           const marker = await world.file('marker.glb');
           const text = await marker.text();
-          world.onFrame(() => document.body.textContent = text);
+          console.log('Loaded',text);
+          const button = document.createElement('button');
+          button.textContent = text;
+          button.onclick = () => world.send({play:true});
+          document.body.append(button);
         }`);
       await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!'+base+'.scene.js');
       await page.frameLocator('.scene-frame').getByText('Ready').waitFor();
       await button('Try something from here').click();
       await page.getByLabel('Name of the copy').waitFor();
       await require('./scene.cjs')(page);
+      const bar = page.locator('.scene-bar');
+      const diagnostics = bar.locator('.scene-diagnostics');
+      await diagnostics.locator('summary').click();
+      await diagnostics.getByText(/Loaded Ready/).waitFor();
+      const slider = bar.getByLabel('Look back');
+      await slider.evaluate(el => {el.value=el.min; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));});
+      const live = bar.getByRole('button',{name:'Live',exact:true});
+      await live.waitFor();
+      assert.ok(await bar.getByRole('button',{name:'Pause',exact:true}).isDisabled());
+      const press = () => page.frameLocator('.scene-frame').getByText('Ready',{exact:true}).click();
+      await press();
+      await diagnostics.getByText(/Viewing history/).waitFor();
+      await live.click();
+      await live.waitFor({state:'hidden'});
+      await press();
+      await diagnostics.getByText(/input 1 recorded/).waitFor();
       const draft = mcp([['save-draft', {...ref, command:uuid(),
         path:base+'.assets/marker.glb', text:'Changed', basis:mcp([['files',ref]],true)[0].head}]],true)[0];
       assert.ok(draft.receipt?.proposal);

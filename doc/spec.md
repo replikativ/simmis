@@ -991,6 +991,9 @@ is called a simulation in Simmis becomes a use of these.
 * **S1** What somebody does is on disk before anybody sees what comes of it.
   Only inputs that the simulation took and recorded are confirmed. A paused simulation
   with a full queue or a step that fails reports discarded inputs separately.
+  Looking back is read only. Scene input and pause or continue cannot change the
+  present from history. Return live or make a copy to play.
+  `live_test/a-copy-starts-between-two-acts`
   `worlds_test/a-killed-server-loses-nothing-that-was-confirmed`
   `live_test/a-paused-branch-never-blocks-its-viewer`, `live_test/a-failed-step-confirms-none-of-its-inputs`
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
@@ -1028,6 +1031,12 @@ is called a simulation in Simmis becomes a use of these.
   A Run can draw several scenes from them or supply synthetic frames. A frame
   digest identifies the bytes. It proves neither origin nor replay. Drawing
   supplied frames never creates a room trial or a decision.
+  A viewer can inspect their copy, tick, latest input status and local console.
+  The desktop never forwards these logs to the room. A Run can exercise controls
+  on its camera's last frame and inspect bounded console output and emitted inputs.
+  These are untrusted observations. They change no simulation.
+  `world_tools_test/scene-actions-are-bounded-and-composable`,
+  `camera_test/exercising-controls-in-one-camera-session`, `desktop/test/browser.cjs`
   `world_tools_test/a-run-can-read-the-composition-and-reuse-public-frames`,
   `world_tools_test/a-supplied-frame-is-data-for-the-camera`,
   `world_tools_test/capture-a-draft-from-supplied-data`,
