@@ -67,6 +67,16 @@ Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
 activity, credit and attached Memories. Use the sliders icon for settings.
 
+## Links
+
+A web address in a message opens in a new tab. Under a message that a person wrote, up to three
+https links get a card with the title, the site and a picture. The server fetches these, so the site
+does not learn who reads the message, but it does see the address of the server. It asks no address
+inside a private network and forgets a card after a day or a restart. A page that needs a login, or
+answers nobody but browsers, has no card.
+
+A YouTube link shows the picture of the video. The player loads from YouTube when somebody clicks on it.
+
 ## Telegram
 
 In **Room settings → Telegram**, an admin who owns the room can
