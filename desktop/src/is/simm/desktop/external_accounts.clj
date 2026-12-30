@@ -40,7 +40,7 @@
                                                              (dissoc all address))))))})))]
     (assoc offer :id (slot offer) :entry entry :addresses #(keys (read!)))))
 
-(defn service
+(defn- personal-service
   "Each trusted adapter offers one permission with a versioned :binding,
    a browser sign-in (:begin, :callback-state, :complete!) and :open! for verified use.
    Network calls and human decisions never hold the host fence."
@@ -49,7 +49,7 @@
   (when (seq offers)
     (check (and root key organization-id (.startsWith ^String (or origin "") "https://")
                 (apply distinct? (map slot offers))
-                (every? #(contains? reviewers (:person %)) offers)))
+                (every? #(or (:for-address %) (contains? reviewers (:person %))) offers)))
     (let [storage #(snapshot root key organization-id %)
           templates (mapv #(expandable % (storage %)) (filter :for-address offers))
           initial (concat (for [o offers :when (not (:for-address o))] (store o (storage o)))
@@ -73,7 +73,18 @@
               (retire! [entry]
                 ((:save! entry) nil)
                 (when (:personal? entry) (swap! entries dissoc (:id entry))))
-              (open! [entry rev allowed?]
+              (replace! [entry previous next]
+                (try
+                  ((:save! entry) next)
+                  (catch Exception failure
+                    ;; Atomic replacement can fail before or after the rename.
+                    ;; Accept only the two verified states of this same grant.
+                    (let [saved ((:read! entry))]
+                      (when (or (= previous saved) (= next saved))
+                        (reset! (:current entry) (dissoc saved :credential))))
+                    (wake! (:person entry))
+                    (throw failure))))
+              (renew! [entry rev allowed?]
                 (let [valid? #(locking fence (and (allowed?) rev (= rev (:revision (grant entry)))))
                       {:keys [subject credential]} (locking fence
                                                      (check (valid?))
@@ -88,8 +99,19 @@
                                (or (:retired? result) (not= subject (:subject result))))
                       (retire! entry)
                       (wake! (:person entry)))
+                    ;; A token rotation belongs to the grant, even if the tab
+                    ;; closed. Preserve edits made while the provider replied.
+                    (when-let [replacement (:credential result)]
+                      (when (= rev (:revision (grant entry)))
+                        (let [latest ((:read! entry))]
+                          (check (= (grant entry) (dissoc latest :credential)))
+                          (replace! entry latest (assoc latest :credential replacement)))))
                     (check (valid?))
                     (:transport result))))
+              (open! [entry rev allowed?]
+                (check entry)
+                ;; Serialize token renewal for one permission, outside the fence.
+                (locking (:current entry) (renew! entry rev allowed?)))
               (settings [actor]
                 (locking fence
                   (not-empty
@@ -97,8 +119,9 @@
                                :when (= actor (:person entry))
                                :let [g (grant entry)]
                                :when (or g (not (:personal? entry)))]
-                           (cond-> (select-keys entry [:id :label :address :description])
+                           (cond-> (select-keys entry [:id :label :address :description :permission])
                              (:for-address entry) (assoc :add? true)
+                             (not (contains? reviewers actor)) (assoc :password? true)
                              g (assoc :revision (:revision g))
                              (and g (:picker? entry)) (assoc :picker? true)))))))
               (picker [actor id rev]
@@ -119,20 +142,12 @@
                         _ (check entry)
                         g ((:read! entry))]
                     (check (= (grant entry) (dissoc g :credential)))
-                    (let [edited (update g :mirrors (fnil f []))]
-                      (try
-                        ((:save! entry) edited)
-                        {:changed true}
-                        (catch Exception failure
-                          ;; An atomic write can fail before or after replacement.
-                          ;; An edit cannot change the credential or permission.
-                          (let [saved ((:read! entry))]
-                            (when (or (= g saved) (= edited saved))
-                              (reset! (:current entry) (dissoc saved :credential))))
-                          (throw failure))
-                        (finally (wake! actor)))))))
-              (change! [actor live? {:keys [id action revision address] :as data}]
-                (let [template (some #(when (= id (:id %)) %) templates)
+                    (replace! entry g (update g :mirrors (fnil f [])))
+                    (wake! actor)
+                    {:changed true})))
+              (change! [actor live? {:keys [id action revision address confirm] :as data}]
+                (let [data (if (= :connect action) (dissoc data :confirm) data)
+                      template (some #(when (= id (:id %)) %) templates)
                       {:keys [person begin] :as entry}
                       (if template
                         (do (check (and (= actor (:person template)) (= action :connect)
@@ -149,7 +164,10 @@
                       available? #(and (not (grant entry))
                                        (if template
                                          (and (not (contains? @entries (:id entry)))
-                                              (< (count (filter (fn [e] (and (:personal? e) (= actor (:person e))))
+                                              (< (count (filter (fn [e]
+                                                                  (and (:personal? e)
+                                                                       (= (:provider e) (:provider template))
+                                                                       (= (:permission e) (:permission template))))
                                                                 (vals @entries))) 32))
                                          (not (:personal? entry))))]
                   (check (and (= actor person) (live?)
@@ -158,7 +176,7 @@
                                                        :else #{:action :id :revision}))))
                   (case action
                     :connect
-                    (review/decide! host actor
+                    (review/personal! host actor confirm
                        #(when (and (live?) (available?))
                          {:epoch (epoch actor) :id id
                           :display (assoc (select-keys entry [:label :address :description])
@@ -223,3 +241,40 @@
          :transport (fn [target rev allowed?]
                       (check (and rev (= rev (revision target))))
                       (open! (get @entries (slot target)) rev allowed?))}))))
+
+(defn offers-for [offers person]
+  (keep (fn [offer]
+          (if-let [build (:for-person offer)]
+            (build person)
+            (when (= person (:person offer)) offer))) offers))
+
+(defn service
+  "Load the encrypted roster separately for each person, including people
+   who join after startup. The OAuth callback is routed by its one-use cookie."
+  [{:keys [fence organization origin organization-id] :as host} root key offers]
+  (when (seq offers)
+    (check (and root key organization-id (.startsWith ^String (or origin "") "https://")
+                (apply distinct? (map slot offers))))
+    (let [services (atom {})
+          ensure! (fn [actor]
+                    (locking fence
+                      (or (get @services actor)
+                          (when (and (string? actor) (parse-uuid actor)
+                                     (org/can? @organization (parse-uuid actor) :signed-in :organization))
+                            (when-let [service (personal-service host root key (offers-for offers actor))]
+                              (swap! services assoc actor service)
+                              service)))))
+          call (fn [actor k & args]
+                 (when-let [f (get (ensure! actor) k)] (apply f args)))]
+      (doseq [person (distinct (keep :person offers))]
+        (check (ensure! person)))
+      {:settings #(call % :settings %)
+       :selections #(call % :selections %)
+       :change! #(or (call %1 :change! %1 %2 %3) {:error :denied})
+       :finish! (fn [cookie query]
+                  (boolean (some (fn [s] ((:finish! s) cookie query)) (vals @services))))
+       :picker #(call %1 :picker %1 %2 %3)
+       :edit-selections! #(call %1 :edit-selections! %1 %2 %3 %4)
+       :current #(call (:person %) :current %)
+       :revision #(call (:person %) :revision %)
+       :transport #(call (:person %1) :transport %1 %2 %3)})))

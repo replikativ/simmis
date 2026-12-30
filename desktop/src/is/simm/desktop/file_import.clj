@@ -2,6 +2,7 @@
   "Offer fixed copies from personal connections into standalone Memories.
    The adapter owns selection, metadata, bytes and source revision checks."
   (:require [clojure.string :as str]
+            [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.file-sources :as sources]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
@@ -81,7 +82,8 @@
          :skipped (count (:skipped plan)) :max-bytes (:max-bytes plan)}))))
 
 (defn- mapping [offers {:keys [connection memory selection label] :as config}]
-  (let [offer (some #(when (and (:accepts-import? %)
+  (let [offers (external/offers-for offers (:person connection))
+        offer (some #(when (and (:accepts-import? %)
                                 (= (dissoc connection :address) (select-keys % [:person :provider]))) %) offers)]
     (check (and (= #{:connection :selection :label :memory} (set (keys config)))
                 (string? label) (not (str/blank? label)) (<= (count label) 80)
@@ -98,5 +100,7 @@
       (check (= (count items) (count (set (map :id items)))))
       (sources/service host (constantly items)
                        (fn [host actor item]
-                         (when-let [dest (destination host actor item)] {:destination (:title dest)}))
+                         (when-let [dest (destination host actor item)]
+                           (cond-> {:destination (:title dest)}
+                             (not (contains? (:reviewers host) actor)) (assoc :needs-terminal? true))))
                        import!))))

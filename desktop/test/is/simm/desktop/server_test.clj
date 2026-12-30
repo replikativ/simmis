@@ -1587,14 +1587,16 @@
         (fn [host _]
           (let [host (assoc host :organization-id (random-uuid) :origin "https://desk.invalid" :wake! identity)
                 retired (atom false)
+                used (atom [])
                 adapter {:person actor :provider :example :address "Team 73" :binding 1 :callback-state identity
                          :begin (fn [_ state] {:url state})
                          :complete! (fn [_ state _ query _]
                                       (when (= state query) {:subject "73" :credential "example"}))
-                         :open! (fn [_ _]
+                         :open! (fn [secret _]
+                                  (swap! used conj secret)
                                   (if @retired
                                     (do (reset! live false) {:retired? true})
-                                    {:subject "73" :transport :local}))}
+                                    {:subject "73" :transport :local :credential "rotated"}))}
                 offers [(assoc adapter :permission :read) (assoc adapter :permission :post)]
                 {:keys [change! finish! settings revision transport]} (external/service host root key offers)
                 start #(change! actor (fn [] @live) {:id (:id (nth (settings actor) %)) :action :connect})
@@ -1610,6 +1612,9 @@
             (let [[read post] (settings actor)
                   remove! #(change! actor (constantly true) (assoc (select-keys read [:id :revision]) :action :remove))]
               (is (= :local (transport target (:revision read) (constantly true))))
+              (let [reopened (external/service host root key offers)]
+                (is (= :local ((:transport reopened) target (:revision read) (constantly true))))
+                (is (= ["example" "rotated"] @used)))
               (is (nil? (revision (assoc target :subject "other"))))
               (is (nil? (revision (assoc target :provider :other))))
               (is (thrown? Exception (transport target (:revision post) (constantly true))))

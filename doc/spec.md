@@ -223,12 +223,15 @@ added there.
   `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
   `server_test/account-mail-needs-an-encrypted-connection`
 
-* **R16** A paired person can connect external accounts in Personal settings,
-  one permission at a time. The host chooses the provider, person and permission.
-  For private file mirrors the person adds accounts in Settings. Mail
-  and calendar permissions specify an address on the host. Confirm
-  each address and permission on the paired terminal and sign in with the
-  provider. The verified primary address must match.
+* **R16** A signed-in person can connect external accounts in Personal settings,
+  one permission at a time. The host enables a provider and permission once
+  for the instance. Each person chooses their own accounts. This includes
+  people who join later. Confirm a connection with the current Simmis password
+  and sign in with the provider. For a person paired under D1, the terminal
+  must approve instead. A failed or missing terminal cannot be bypassed.
+  The verified primary address must match. Each permission belongs to its
+  owner and a stable provider identity. Renewal can replace a credential
+  without replacing the grant or resurrecting a disconnected account.
   Only the host keeps the credential, encrypted. It survives sign-out and restart.
   A connection alone starts no work and shares nothing. Checking it verifies the
   same account and permission. Removing access here, changing identity or permission,
@@ -239,6 +242,7 @@ added there.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
   sending only while the required connections are available.
+  `workspace_google_test/instance-connectors-isolate-people`,
   `workspace_google_test/drive-accounts-are-selected-in-settings`,
   `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
   `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
@@ -248,7 +252,7 @@ added there.
   and chooses each location in Settings. Bind
   each choice to the owner and current permission. Saving a selection
   downloads no files. Removing it ends access through that mirror.
-  The paired owner approves each refresh. Keep
+  The owner confirms each refresh as in R16. Keep
   encrypted versions in a separate Geschichte repository. Publish a complete
   inventory with explicit skips and its checkpoint together. Interrupted
   work cannot replace the head. Follow file IDs across renames and remove
