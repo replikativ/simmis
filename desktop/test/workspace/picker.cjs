@@ -63,10 +63,21 @@ async function run() {
       await page.getByLabel('Replacement file').setInputFiles({name:'report.dat', mimeType:'application/octet-stream', buffer});
       await page.getByText(/Proposed · 1048576 bytes · SHA-256/).waitFor();
       await confirm('Merge and sync');
-      await button('Notes / plan.txt · Synced').click();
-      const saved = page.waitForEvent('download');
-      await button('Download provider version').click();
-      assert.deepEqual(require('node:fs').readFileSync(await (await saved).path()), buffer);
+      await page.getByText(/Merged locally.*refused/).waitFor();
+      await button('Archive / plan.txt · Conflict').click();
+      const download = async side => {
+        const saved = page.waitForEvent('download');
+        await button('Download ' + side + ' version').click();
+        return require('node:fs').readFileSync(await (await saved).path());
+      };
+      assert.deepEqual(await download('provider'), Buffer.from('two'));
+      assert.deepEqual(await download('local'), buffer);
+      await button('Review local version for sync').click();
+      await page.getByText('Review replacement for Archive / plan.txt').waitFor();
+      await page.getByText(/Current · 3 bytes · SHA-256/).waitFor();
+      await confirm('Merge and sync');
+      await button('Archive / plan.txt · Synced').click();
+      assert.deepEqual(await download('provider'), buffer);
       assert.deepEqual(errors, []);
       return;
     }

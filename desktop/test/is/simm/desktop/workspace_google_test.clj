@@ -1617,7 +1617,7 @@
 
 (deftest merge-and-sync-from-settings
   (with-provider "dropbox"
-    (fn [_ _ service-port _]
+    (fn [_ advance! service-port _]
       (with-redefs [http/connect (local-provider service-port #{"api.dropboxapi.com" "content.dropboxapi.com"})]
         (#'server/with-server
           (fn [post port]
@@ -1638,8 +1638,19 @@
                     command #(post "/command" token (merge {:command (str (random-uuid))} %))]
                 (is (:receipt (command {:op :create-memory :title "Private plans" :command memory})))
                 (is (:receipt (command {:op :create-memory :title "Private plans"})))
-                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox" memory)]
-                  (is (zero? exit) err))
+                (let [uploads (atom 0)
+                      request http/request!
+                      ;; Race the binary replacement after the last metadata
+                      ;; check. The provider moves the file and edits its bytes.
+                      race! (fn [method url & args]
+                              (when (and (str/ends-with? url "/upload") (= 2 (swap! uploads inc)))
+                                (advance!)
+                                (advance!))
+                              (apply request method url args))
+                      {:keys [exit err]} (with-redefs [http/request! race!]
+                                           (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox" memory))]
+                  (is (zero? exit) err)
+                  (is (= 3 @uploads) "Only fresh approval can retry a conflicting replacement"))
                 (let [view (post "/observe" token {})
                       {:keys [tip id]} (first (filter #(= memory (:memory %)) (:proposals view)))
                       decide #(command {:op :decide-proposal :memory memory :proposal id :tip tip :decision %})
