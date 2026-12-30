@@ -264,7 +264,8 @@ access. Reconnecting starts a new store. There is no automatic purge.
 
 The private repository stays with its owner. To keep and share independent
 copies use a separate [reviewed import](#copy-through-a-connected-account).
-Nothing writes back.
+Refreshes and independent imports never write back. Only an explicit
+[merge and sync](#merge-and-sync) can update a provider file.
 
 ### Review a proposed file change
 
@@ -272,7 +273,7 @@ Open a file under **Personal settings → Private file mirrors**. For complete
 UTF-8 `.txt` and `.md` files up to 8,192 characters, open **Propose a text
 change**. Simmis preserves LF and Windows CRLF. Files with mixed or bare
 CR line endings are preview-only. Enter the replacement and select
-**Review text change**. Check both versions, the path, file ID and account.
+**Review text change** (or **Review for download** when sync is available). Check both versions, the path, file ID and account.
 Confirm **Approve for download**
 with your password or type `EXPORT` at the paired terminal. The preview,
 review and download link each last one minute. Closing Settings clears the
@@ -281,8 +282,31 @@ view. If the source changes, refresh and review again.
 **Download reviewed proposal** saves `file-proposal.json` with the account
 address, selected location, file and mirror IDs, revision, path and proposed text.
 Keep this copy private. It survives disconnect. The provider and mirror stay
-unchanged. Applying a replacement at the provider will require separate
-write authorization and a conditional update against the reviewed revision.
+unchanged.
+
+### Merge and sync
+
+With [Dropbox publishing](external-accounts.md#optional-dropbox-publishing)
+connected, choose **Review for sync**. Compare the current and proposed text
+and check the account and path. Confirm **Merge and sync** with your password
+or type `MERGE` on your paired terminal. This accepts the proposal in your
+private mirror, ends sharing of the old version, tries to replace that file
+once and refreshes the mirror. No separate upload step is needed.
+
+* **Synced** means the provider returned the accepted bytes at a new revision.
+* **Sync unverified** means the merge succeeded locally and the outcome is
+  uncertain. Refresh the mirror to check. Refreshing never repeats the upload.
+* **Conflict** means the provider refused the replacement or the current
+  file differs from the expected one. Refresh and open the file. Under
+  **Propose a text change**, compare the accepted local text with the current
+  provider version. Edit that version and review the new proposal.
+  If the file is missing or inaccessible, restore access before trying again.
+
+Test with a disposable folder first. Verify the new contents directly in
+Dropbox and refresh again after restarting Simmis. Change the file in
+Dropbox during review and confirm that the stale proposal cannot overwrite
+the change. Disconnect just the write permission and check that download
+and refresh still work.
 
 ### Share one version with a room
 
@@ -325,7 +349,9 @@ separate pages. This tests a library already returned by the provider.
 A separate [SharePoint offer](external-accounts.md#enable-selected-sharepoint-libraries)
 discovers libraries within approved sites. The fixture revokes access
 while the selected file still exists. The Dropbox service
-pages through folder results. Both adapters follow a selected folder by ID
+pages through folder results and checks conditional replacements against
+the current file revision. The tests interrupt delivery and change the file
+during an upload. Both adapters follow a selected folder by ID
 across renames and recheck its subtree before publishing. A folder refresh
 does not read the entire drive. On loss of access, previews fail closed.
 

@@ -1,5 +1,5 @@
 (ns is.simm.desktop.file-oauth
-  "Confidential web client for a provider's read-only file permission."
+  "Confidential web client for one file permission."
   (:require [clojure.string :as str]
             [is.simm.desktop.connector-http :as http :refer [check]]))
 
@@ -21,7 +21,7 @@
                    refresh_token (assoc :credential refresh_token)))
         account (fn [person address]
                   (check (and (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)))
-                  (assoc base :person person :address address :picker? true
+                  (assoc base :person person :address address :picker? (not= :drive-write permission)
                          :binding [client-id scopes binding]
                          :begin (fn [redirect state]
                                   (let [verifier (http/pkce)]

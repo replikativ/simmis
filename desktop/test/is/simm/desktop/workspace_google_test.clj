@@ -12,6 +12,7 @@
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
             [is.simm.desktop.mirror-store :as mirror]
+            [is.simm.desktop.file-mirror :as file-mirror]
             [is.simm.desktop.mirror-sync :as mirror-sync]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
@@ -1456,3 +1457,124 @@
         (doseq [name ["binary.txt" "mixed.txt" "partial.txt" "report.txt"]]
           (is (nil? (:editable (preview name))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest accepted-mirror-changes-publish-once
+  (with-provider "dropbox"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"api.dropboxapi.com" "content.dropboxapi.com"})]
+        (let [connect #(signed-in-source (dropbox-connection/client
+                                           {:permission %1 :client-id %2 :client-secret "fixture-secret"}))
+              reader (connect :drive-read "test")
+              writer (connect :drive-write "writer")
+              actor (str (random-uuid))
+              read-grant {:subject "dbid:ada" :revision "read"}
+              write-grant (atom nil)
+              target {:id "plans" :revision "read"}
+              item (assoc target :selection {:folder "id:folder"}
+                          :target {:person actor :provider :dropbox :address "ada@example.invalid"
+                                   :permission :drive-read})
+              review (atom nil)
+              online (atom true)
+              host (assoc (mirror-host root)
+                          :reviewing (atom #{}) :reviewers {actor #(do (reset! review (:review %)) (:id %))}
+                          :external-accounts
+                          {:picker true :selections (constantly [item])
+                           :current #(if (= :drive-read (:permission %)) read-grant @write-grant)
+                           :transport (fn [account revision valid?]
+                                        (is (valid?))
+                                        (is (= "dbid:ada" (:subject account)))
+                                        (when-not @online (throw (ex-info "Offline" {})))
+                                        (case revision "read" reader "write" writer))})
+              start #(file-mirror/service host)
+              service (atom (start))
+              act #((:change! @service) actor (constantly true) (merge target %))
+              refresh #(act {})
+              preview #(act {:head (:head %) :file "id:plan"})
+              propose #(act {:action :propose :publish? true :head (:head %) :file "id:plan" :text %2})
+              accept #(act {:action :merge-proposal :change-id (:change-id %)})
+              original (refresh)
+              grant {:subject "dbid:ada" :revision "write"}
+              request http/request!
+              uploads (atom 0)
+              intercept (fn [f plan]
+                          (with-redefs [http/request!
+                                        (fn [method url & args]
+                                          (let [send! #(apply request method url args)]
+                                            (if (str/ends-with? url "/upload")
+                                              (do (swap! uploads inc) (f send!))
+                                              (send!))))]
+                            (accept plan)))]
+          (is (nil? (:replace! reader)))
+          (is (nil? (:mirror! writer)))
+          (is (:error (propose original "denied")))
+          (reset! write-grant (assoc grant :subject "dbid:other"))
+          (is (:error (propose original "wrong identity")))
+          (reset! write-grant grant)
+          (is (:publish? (first ((:settings @service) actor))))
+          (let [pending (propose original "retired")]
+            (reset! write-grant (assoc grant :revision "renewed"))
+            (is (:error (accept pending))))
+          (reset! write-grant grant)
+          (let [plan (propose original "Ready ✓")]
+            (is (:error (act {:action :export-proposal :change-id (:change-id plan)})))
+            (let [result (intercept (fn [send!] (send!)) plan)]
+              (is (= "file-merge-v1" (:action @review)))
+              (is (= :synced (:publication result)))
+              (is (not= (:head original) (:head result)))
+              (is (= "Ready ✓" (:text (preview result))))
+              (is (:error (accept plan)))
+              (is (= 1 @uploads))))
+          ;; Change the provider after the final metadata check, before upload.
+          (let [plan (propose (refresh) "Keep me")
+                result (intercept (fn [send!] (advance!) (advance!) (send!)) plan)]
+            (is (= :conflict (:publication result)))
+            (is (= 1 (:unresolved result)))
+            (reset! service (start))
+            (let [current (refresh)
+                  file (preview current)]
+              (is (= :conflict (get-in current [:files 0 :publication])))
+              (is (= "two" (:text file)))
+              (is (= "Keep me" (:accepted-text file))))
+            (is (= 2 @uploads)))
+          ;; No acknowledgement and verification unavailable. A fresh
+          ;; process only reads back the provider, never sends a second time.
+          (let [plan (propose (refresh) "Recovered")
+                result (intercept (fn [send!]
+                                    (send!)
+                                    (reset! online false)
+                                    (throw (ex-info "Lost response" {}))) plan)]
+            (is (= :unverified (:publication result)))
+            (is (= 3 @uploads))
+            (reset! online true)
+            (reset! service (start))
+            (let [fresh (refresh)]
+              (is (= :synced (get-in fresh [:files 0 :publication])))
+              (is (= "Recovered" (:text (preview fresh)))))
+            (is (= 3 @uploads))))))))
+
+(deftest merge-and-sync-from-settings
+  (with-provider "dropbox"
+    (fn [_ _ service-port _]
+      (with-redefs [http/connect (local-provider service-port #{"api.dropboxapi.com" "content.dropboxapi.com"})]
+        (#'server/with-server
+          (fn [post port]
+            (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                  settings #(get-in (post "/observe" token {}) [:settings :personal :external-accounts])]
+              (doseq [{:keys [id]} (settings)]
+                (let [[headers body] (#'server/proxy-request port "/connections"
+                                       (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token)
+                                       {:action :connect :id id :address "ada@example.invalid" :confirm "correct horse"})
+                      cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                      state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
+                  (is (str/includes? (first (#'server/proxy-request port
+                                              (str "/connections/callback/dropbox?code=test&state=" state)
+                                              (str "Cookie: " cookie) nil)) "/connections/connected"))))
+              (is (= [:drive-read] (mapv :permission (filter :picker? (settings)))))
+              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox")]
+                (is (zero? exit) err))))
+          {:origin "https://desk.invalid" :authority "desk.invalid"
+           :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+           :organization-id (random-uuid)
+           :account-setup (fn [_]
+                            (mapv #(dropbox-connection/client {:permission %1 :client-id %2 :client-secret "fixture-secret"})
+                                  [:drive-read :drive-write] ["test" "writer"]))})))))

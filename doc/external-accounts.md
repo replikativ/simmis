@@ -104,6 +104,23 @@ before displaying a cached preview because a cursor can miss sharing
 changes. Disconnect the account to stop every mirror under it.
 
 
+### Optional Dropbox publishing
+
+To offer **Merge and sync**, add a second entry to the same vector.
+Use a separate Full Dropbox app with the same callback for access to the
+same existing files. Enable `account_info.read`, `files.metadata.read`
+and `files.content.write` for this permission. Each App Folder app has
+its own folder, so two such apps cannot reach the same files.
+
+```clojure
+{:provider :dropbox :permission :drive-write
+ :client-id "publishing-app-key" :client-secret "publishing-app-secret"}
+```
+
+In Personal settings connect both permissions for the same Dropbox
+account. The write connection has no folder picker. Disconnecting it
+leaves read access intact. [Review and publish a change](workspace-import.md#merge-and-sync).
+
 ## Enable OneDrive
 
 Register a [Microsoft web application](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)

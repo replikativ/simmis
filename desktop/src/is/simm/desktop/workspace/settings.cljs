@@ -640,8 +640,22 @@
         (when password? (confirm-password))
         (el/button {:type "submit"} "Start scheduled refresh")))))
 
-(defn- mirror-proposal [{:keys [password?]} {:keys [head editable text proposal change-id exported]} send!]
+(defn- publication-label [state]
+  (case state
+    :synced "Synced"
+    :conflict "Conflict"
+    :unverified "Sync unverified"
+    nil))
+
+(defn- mirror-proposal [{:keys [password? publish?]}
+                        {:keys [head editable text proposal change-id exported publication accepted-text]} send!]
   (cond
+    publication
+    (el/p {:role "status"}
+      (case publication
+        :synced "Merged and synced. The provider returned the accepted text."
+        :conflict "Merged locally. The provider file changed or refused the update. Check the current file before proposing again."
+        "Merged locally. Sync unverified. Refresh to check before making another proposal."))
     exported
     (el/div {}
       (el/p {:role "status"} "Proposal approved for download. The cloud file is unchanged.")
@@ -649,34 +663,46 @@
              :href (str "data:application/json;charset=utf-8," (js/encodeURIComponent exported))}
         "Download reviewed proposal"))
     proposal
-    (el/div {}
-      (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
-      (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
-      (when-let [drive (get-in proposal [:location :drive])]
-        (el/p {} (str "Drive ID " drive)))
-      (el/p {} "Current text")
-      (el/pre {} (:before proposal))
-      (el/p {} "Proposed text")
-      (el/pre {} (:after proposal))
-      (el/p {} "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider.")
-      (el/form {:on-submit (fn [event]
-                             (.preventDefault event)
-                             (send! (confirmation event {:action :export-proposal :change-id change-id})))}
-        (when password? (confirm-password))
-        (el/button {:type "submit"} "Approve for download")))
+    (let [merge? (= "file-merge-v1" (:action proposal))]
+      (el/div {}
+        (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
+        (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
+        (when-let [drive (get-in proposal [:location :drive])]
+          (el/p {} (str "Drive ID " drive)))
+        (el/p {} "Current text")
+        (el/pre {} (:before proposal))
+        (el/p {} "Proposed text")
+        (el/pre {} (:after proposal))
+        (el/p {} (if merge?
+                   (str "Merge into this private mirror, end previous room sharing, replace the file at "
+                        (name (:provider proposal)) " for " (:address proposal) " and refresh the mirror.")
+                   "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider."))
+        (el/form {:on-submit (fn [event]
+                               (.preventDefault event)
+                               (send! (confirmation event {:action (if merge? :merge-proposal :export-proposal) :change-id change-id})))}
+          (when password? (confirm-password))
+          (el/button {:type "submit"} (if merge? "Merge and sync" "Approve for download")))))
     editable
     (el/element :details {}
       (el/element :summary {} "Propose a text change")
       (el/p {} "Private draft. Review within one minute. Leaving this view clears unsaved text.")
+      (when accepted-text
+        (el/div {}
+          (el/strong {} "Accepted locally · sync unresolved")
+          (el/pre {} accepted-text)
+          (el/p {} "Compare with the current provider text below and edit it to resolve the change.")))
       (el/form {:autocomplete "off"
                 :on-submit (fn [event]
                              (.preventDefault event)
-                             (send! {:action :propose :head head :file (:id editable)
-                                     :text (.get (js/FormData. (.-currentTarget event)) "replacement")}))}
+                             (send! (cond-> {:action :propose :head head :file (:id editable)
+                                             :text (.get (js/FormData. (.-currentTarget event)) "replacement")}
+                                      (and publish? (not= "download" (some-> event .-submitter .-value)))
+                                      (assoc :publish? true))))}
         (el/label {} "Proposed text"
           (el/textarea {:name "replacement" :required true :rows 6 :maxlength 8192 :spellcheck "false"
                         :ref (fn [^js node] (when node (set! (.-defaultValue node) text)))}))
-        (el/button {:type "submit"} "Review text change")))))
+        (when publish? (el/button {:type "submit"} "Review for sync"))
+        (el/button {:type "submit" :value "download"} (if publish? "Review for download" "Review text change"))))))
 
 (defn- file-mirrors [offers rooms reply dispatch!]
   (el/section {}
@@ -713,14 +739,17 @@
             (mirror-proposal item result send!)
             (when-let [rows (:files result)]
               (el/div {}
-                (el/p {:role "status"} (str (if (:updated? result) "New version" "Up to date")
+                (when (pos? (or (:unresolved result) 0))
+                  (el/p {:role "alert"} (str "Unresolved local changes · " (:unresolved result))))
+                (el/p {:role "status"} (str (if (:updated? result) "New version" "Current provider files")
                                             " · " (count rows) " entries · preview closes in one minute"))
                 (when (:name result)
                   (el/div {}
                     (el/strong {} (str (:name result) " · " (:size result) " bytes"))
                     (el/pre {} (or (:text result) "No plain text preview."))))
-                (mapv (fn [{:keys [id folders name skipped]}]
-                        (let [title (str/join " / " (conj folders name))]
+                (mapv (fn [{:keys [id folders name skipped publication]}]
+                        (let [title (str (str/join " / " (conj folders name))
+                                         (when publication (str " · " (publication-label publication))))]
                           (el/div {:key id}
                             (if skipped
                               (el/span {} (str title " · skipped (" (cljs.core/name skipped) ")"))

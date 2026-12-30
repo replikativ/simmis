@@ -269,7 +269,8 @@ added there.
   while other accounts stay available. Leaving Settings clears previews.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   Only a separate R18 attachment can give a room access. No Git, agent,
-  simulation or write access. Keeping an independent
+  simulation or write access through a read connection. A separate personal
+  permission can publish one approved change (R21). Keeping an independent
   copy still requires R12. Google Drive, Dropbox and OneDrive work with
   personal connections. Dropbox checks current visibility even when
   its change cursor is quiet. OneDrive checks the configured directory
@@ -340,13 +341,40 @@ added there.
   revision, path and exact text. Identify the file by ID during review.
   Preserve LF or CRLF and exclude mixed line endings. Show both versions. A review
   expires after one minute and can be confirmed once, using R16. Recheck
-  access and the source after confirmation. Only then offer a local document
+  access and the source after confirmation. Only then offer the reviewed download
   containing the target and proposed replacement. The document carries no
-  permission. Neither the proposal nor approval changes the mirror, a room
-  or the provider. Never use a truncated preview, binary or converted export.
+  permission. Downloading never changes the mirror, a room or the provider.
+  Never use a truncated preview, binary or converted export.
   `workspace_google_test/only-complete-plain-files-offer-a-replacement`,
   `workspace_google_test/folder-pickers-follow-provider-identities`,
   `workspace_google_test/instance-connectors-isolate-people`
+
+* **R21** The owner may choose **Merge and sync** for one R20 proposal.
+  Require independent read and write permissions for the same provider
+  identity (R16). Bind both to the review. Approval by password or paired
+  terminal authorizes one merge, one conditional replacement and a refresh.
+  A download decision, room attachment or schedule never authorizes a write.
+  Offer this operation only on connectors that can enforce the reviewed
+  revision during the write. Dropbox also checks the file ID and path,
+  refuses automatic renaming and treats deletion as a conflict.
+
+  Merge against exactly the reviewed private Geschichte head. Commit the
+  encrypted replacement and its attempt record together before sending.
+  End previous room access (R18). Keep the provider checkpoint unchanged
+  until a verified refresh. Local acceptance and sync have separate outcomes.
+
+  | State | What establishes it |
+  |---|---|
+  | Unverified | The local merge committed. The request may be in flight, interrupted or awaiting read-back. |
+  | Synced | A refresh finds the same provider file ID at a new revision with the exact accepted bytes. A later revision retires this status. |
+  | Conflict | The provider refused the update, the file disappeared or became restricted, or a new revision differs from the accepted text. |
+
+  Refresh follows the provider and retains an unresolved local commit
+  independently. Show its text only to the owner after checking current
+  access to that file. A new proposal can resolve it. Recheck by reading
+  after a restart or lost response. Never automatically resend a write.
+  `workspace_google_test/accepted-mirror-changes-publish-once`,
+  `workspace_google_test/merge-and-sync-from-settings`
 
 ## Pages and blocks
 
@@ -1112,7 +1140,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
-| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

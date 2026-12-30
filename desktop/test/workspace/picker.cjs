@@ -28,14 +28,31 @@ async function run() {
       for await (const chunk of response) chunks.push(chunk);
       await route.fulfill({status:response.statusCode, contentType:'application/edn', body:Buffer.concat(chunks)});
     });
-    await page.getByLabel('Google account email').fill('more@example.invalid');
     const confirm = async name => {
       const form = page.locator('form').filter({has:button(name)});
       const password = form.getByLabel('Confirm your Simmis password');
-      if (process.argv[3] === 'hosted') await password.fill('correct horse');
+      if (['hosted','dropbox'].includes(process.argv[3])) await password.fill('correct horse');
       else assert.equal(await password.count(), 0);
       await button(name).click();
     };
+    if (process.argv[3] === 'dropbox') {
+      await button('Choose a drive or folder').click();
+      await button('Dropbox').click();
+      await button('Save private mirror').click();
+      await confirm('Refresh private mirror');
+      await button('Notes / plan.txt').click();
+      await page.getByText('Propose a text change', {exact:true}).click();
+      await page.getByLabel('Proposed text').fill('Team plan');
+      await button('Review for sync').click();
+      await page.getByText(/replace the file at dropbox for ada/).waitFor();
+      await confirm('Merge and sync');
+      await page.getByText(/Merged and synced/).waitFor();
+      await button('Notes / plan.txt · Synced').click();
+      await page.locator('pre').filter({hasText:/^Team plan$/}).waitFor();
+      assert.deepEqual(errors, []);
+      return;
+    }
+    await page.getByLabel('Google account email').fill('more@example.invalid');
     await confirm('Add Google account');
     const link = page.getByRole('link', {name:'Continue to Google as more@example.invalid'});
     const url = new URL(await link.getAttribute('href'));

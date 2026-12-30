@@ -1,13 +1,47 @@
 (ns is.simm.desktop.dropbox-connection
   "Dropbox v2 personal account. No team impersonation or mounted folders."
-  (:require [is.simm.desktop.connector-http :as http :refer [check]]
+  (:require [clojure.string :as str]
+            [is.simm.desktop.connector-http :as http :refer [check]]
             [is.simm.desktop.dropbox-mirror :as mirror]
             [is.simm.desktop.file-oauth :as oauth]
             [jsonista.core :as json]))
 
-(def ^:private scopes ["account_info.read" "files.metadata.read" "files.content.read"])
+(def ^:private read-scopes ["account_info.read" "files.metadata.read" "files.content.read"])
 
-(defn- verify! [address {:keys [access_token scope account_id]} valid?]
+(def ^:private write-scopes ["account_info.read" "files.metadata.read" "files.content.write"])
+
+(defn- replace! [rpc headers valid? selection {:keys [file version path after]}]
+  ;; Address the reviewed path, so a move between lookup and upload
+  ;; fails the strict revision check instead of following the file.
+  (let [lookup #(rpc "/2/files/get_metadata" {:path %})
+        dir (when-let [folder (:folder selection)] (lookup folder))
+        {:keys [id rev path_display status sharing_info is_downloadable]} (lookup file)
+        expected (if dir
+                   (str (:path_display dir) "/" (str/join "/" (rest path)))
+                   (str "/" (str/join "/" path)))
+        args {:path expected :mode {(keyword ".tag") "update" :update version}
+              :autorename false :strict_conflict true}
+        header (str/replace (json/write-value-as-string args) #"[^ -~]"
+                             (fn [s] (apply str (map #(format "\\u%04x" (int %)) s))))]
+    (check (and (if dir
+                  (and (= 200 (:status dir)) (= (:folder selection) (:id dir))
+                       (= "folder" (get dir (keyword ".tag"))) (= (first path) (:name dir))
+                       (nil? (:sharing_info dir)) (nil? (:shared_folder_id dir)))
+                  (= selection {:root true}))
+                (= 200 status) (= id file) (= version rev) (= expected path_display)
+                (true? is_downloadable) (nil? (:parent_shared_folder_id sharing_info)) (valid?)))
+    (let [{:keys [status body]}
+          (http/request! "POST" "https://content.dropboxapi.com/2/files/upload"
+                         (assoc headers "Content-Type" "application/octet-stream" "Dropbox-API-Arg" header)
+                         (.getBytes ^String after "UTF-8") 65536)]
+      (if (= status 409)
+        :conflict
+        (let [result (http/json-map body)]
+          (check (and (= 200 status) (= file (:id result)) (seq (:rev result))
+                      (not= version (:rev result))))
+          :submitted)))))
+
+(defn- verify! [scopes address {:keys [access_token scope account_id]} valid?]
   (oauth/require-scope! scope scopes)
   (let [headers {"Authorization" (str "Bearer " access_token)}
         rpc (fn [path data]
@@ -30,11 +64,17 @@
     (check (and (= 200 (:status account)) (string? id) (seq id)))
     (oauth/require-identity! (and (true? (:email_verified account)) (= address (:email account))
                                   (or (nil? account_id) (= id account_id)) (not (:disabled account))))
-    {:subject id :transport (mirror/transport rpc download)}))
+    {:subject id :transport (if (= scopes write-scopes)
+                              {:replace! (partial replace! rpc headers valid?)}
+                              (mirror/transport rpc download))}))
 
-(defn client [config]
-  (oauth/client config {:provider :dropbox :label "Dropbox" :description "Read and download accessible files"
-                        :authorize-url "https://www.dropbox.com/oauth2/authorize"
-                        :token-url "https://api.dropboxapi.com/oauth2/token"
-                        :authorization {:token_access_type "offline"}
-                        :scopes scopes :verify! verify!}))
+(defn client [{:keys [permission] :as config}]
+  (let [write? (= :drive-write permission)
+        scopes (if write? write-scopes read-scopes)]
+    (oauth/client config {:provider :dropbox :label "Dropbox"
+                          :permission (if write? :drive-write :drive-read)
+                          :description (if write? "Publish reviewed file changes" "Read and download accessible files")
+                          :authorize-url "https://www.dropbox.com/oauth2/authorize"
+                          :token-url "https://api.dropboxapi.com/oauth2/token"
+                          :authorization {:token_access_type "offline"}
+                          :scopes scopes :verify! (partial verify! scopes)})))

@@ -123,15 +123,24 @@
                             (locking (:fence host)
                               ((:invalidate! shared) (:id item))
                               (swap! heads dissoc (:id item)))
-                            (throw e)))))
+                            (throw e))))
+                      (fn [item]
+                        ((:invalidate! shared) (:id item))
+                        (swap! heads dissoc (:id item))
+                        ((:changed! shared) item nil))
+                      (fn [actor live? item data] (use! actor live? item data true)))
           action (fn [_ actor live? item data]
                    (case (:action data)
                      :propose ((:propose! proposals) actor live? item data)
-                     :export-proposal ((:export! proposals) actor live? item data)
+                     (:export-proposal :merge-proposal) ((:decide! proposals) actor live? item data)
                      :review-share ((:prepare! shared) actor live? item data)
                      :share ((:approve! shared) actor live? item data)
                      (use! actor live? item data false)))
-          describe (fn [_ actor _] (if (contains? (:reviewers host) actor) {} {:password? true}))
+          describe (fn [_ actor {:keys [target]}]
+                     (cond-> {}
+                       (not (contains? (:reviewers host) actor)) (assoc :password? true)
+                       (proposal/writer external-accounts target ((:current external-accounts) target))
+                       (assoc :publish? true)))
           service (sources/service host (:selections external-accounts) describe action)
           schedule (sync/service host #(System/currentTimeMillis)
                      (fn [item live?]
