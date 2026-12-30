@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
-export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = {}) {
+export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05], manual = false} = {}) {
   const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'low-power'});
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -40,10 +40,7 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
   // The draft camera may ask for several perspectives of the same frame.
   // Draw all of them before advancing the scene again.
   let panels;
-  renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.1);
-    controls.update();
-    steps.forEach(f => f(dt, clock.elapsedTime));
+  function draw() {
     if (!panels) return renderer.render(scene, camera);
     renderer.clear();
     renderer.setScissorTest(true);
@@ -54,12 +51,19 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
     }
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, innerWidth, innerHeight);
+  }
+  if (!manual) renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.1);
+    controls.update();
+    steps.forEach(f => f(dt, clock.elapsedTime));
+    draw();
   });
   // For one picture: let movements come to their end without drawing them.
   addEventListener('simmis:look', ({detail: {from, at, views}}) => {
     for (let i = 1; i <= 60; i++) steps.forEach(f => f(0.05, clock.elapsedTime + i * 0.05));
     if (at) controls.target.set(...at);
     if (from) camera.position.set(...from);
+    panels = null;
     if (views) {
       const cols = Math.ceil(Math.sqrt(views.length)), rows = Math.ceil(views.length / cols);
       const w = Math.floor(innerWidth / cols), h = Math.floor(innerHeight / rows);
@@ -71,6 +75,11 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
         eye.updateProjectionMatrix();
         return {x: i % cols * w, y: (rows - 1 - Math.floor(i / cols)) * h, w, h, eye};
       });
+    }
+    // An idle scene may never request another frame on its own.
+    if (manual) {
+      controls.update();
+      draw();
     }
   });
   const ray = new THREE.Raycaster(), at = new THREE.Vector2();
@@ -89,7 +98,7 @@ export function stage({size = 60, sky = '#dfe7ea', from = [0.75, 0.75, 1.05]} = 
     });
   };
   const onMove = (objects, f) => renderer.domElement.addEventListener('pointermove', e => { if (!e.buttons) f(hit(e, objects()) || null, e); });
-  return {THREE, scene, camera, controls, renderer, sun, skyLight, each: f => steps.add(f), onClick, onMove};
+  return {THREE, scene, camera, controls, renderer, sun, skyLight, draw, each: f => steps.add(f), onClick, onMove};
 }
 
 // Colour maps use sRGB. Normal, roughness and other data maps stay linear.

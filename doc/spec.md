@@ -973,7 +973,10 @@ is called a simulation in Simmis becomes a use of these.
 * **S6** "With" and "without" a change begin from the same state and have the same luck.
   `worlds_test/what-somebody-tries-is-kept-as-a-copy`
 
-When an agent tries a scene, the camera can return a short sample of its HTML text.
+When an agent tries a scene, the camera can request one or several views from the
+scene kit, including when the scene draws on demand.
+`camera_test/idle-scene-honours-camera-requests`
+The camera can return a short sample of the scene's HTML text.
 This is untrusted output from the scene. It gives no assurance about what people can see.
 Asking a model about the picture is a separate, funded call under M1 and M2.
 `camera_test/html-text-comes-from-the-last-frame`, `world_tools_test/a-picture-is-looked-at-only-when-asked`
