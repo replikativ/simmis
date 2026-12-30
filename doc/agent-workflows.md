@@ -36,6 +36,10 @@ overlapping child wallets. For example, six independent tasks with a grant of
 7,000,000 microdollars each request an extra 42,000,000. Size each grant for
 the provider’s dispatch bound, which can exceed the eventual charge. Each hire
 still needs an explicit resource grant and access policy.
+In SCI, `(simmis.runs/call-reserve model-id)` returns the room’s usual opening
+hold in microdollars, or nil for an unknown model. It spends nothing. Use it
+as an estimate, then check `:run/status` and any error before using `:run/value`.
+A coordinator may finish even if every helper failed to secure a reservation.
 
 The hold is capped by available credit and the monthly room limit. A request
 can start with a smaller hold. Check individual Run outcomes before using the
@@ -204,6 +208,37 @@ settlement. Pending mounted edits appear as counts by repository. Inspect
 known paths with the hirer's current grants. If the review cannot account for
 every change, discard or ask for a narrower attempt. This policy belongs to
 the coordinator. A general two-argument merge remains available.
+
+### Two writers in one Memory
+
+A merge can move the parent of a sibling fork, even if the two writers changed
+different files. A reviewable diff alone cannot guarantee the merge. Check
+the settlement even after a fresh inspection. Before hiring either writer, record **all** the small text
+files each depends on, including the files it may create. For example, the writer
+reads Inputs.md and produces Summary.md.
+
+```clojure
+(require '[simmis.review :as review])
+(def base (review/snapshot folder ["Inputs.md" "Summary.md"]))
+;; Hire as above. After the first merge, inspect the second writer's
+;; original review and text. Select only the edits you want to carry over.
+(def job (review/prepare! h folder base ["Summary.md"]))
+```
+
+* `:conflict` lists changed paths, including inputs. Reconsider the work or
+  commission a revision. Taking another snapshot now would hide the conflict.
+* `:unchanged` needs no new fork.
+* `:started` gives the source Run id and a new `:handle`. Await its result.
+  Require a completed Run, a reviewable fork, the expected diff and the exact
+  text. Merge with its own reviewed state. Discard the original fork only when
+  satisfied. A later parent change can make this review stale too.
+
+The program checks the snapshot again inside the fresh fork before writing.
+It copies selected text as data within the SCI argument limit. It does not
+discover read dependencies, resolve overlapping edits, copy binaries or
+replay deletions. The coordinator supplies the dependency list and assesses
+whether previous reasoning still applies. Inspect the program with
+`(simmis.library/source 'simmis.review)`.
 
 For work that takes days, finish a coherent proposal before commissioning
 expensive checks. If a revision runs out of credit, its own edits disappear.

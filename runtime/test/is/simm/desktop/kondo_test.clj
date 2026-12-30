@@ -68,6 +68,8 @@
     (is (= '([code frames options]) (get-in (signatures 'simmis.camera) ["draw" :arglists])))
     (is (= '([]) (get-in (signatures 'simmis.machine) ["status" :arglists])))
     (is (re-find #"run" (sandbox/ns-doc-md ctx 'simmis.programs)))
+    (is (= '([handle folder base paths]) (get-in (signatures 'simmis.review) ["prepare!" :arglists])))
+    (is (= '([model]) (get-in (signatures 'simmis.runs) ["call-reserve" :arglists])))
     (is (= {:status :unavailable}
            (:value (sandbox/eval-code ctx "(require '[simmis.programs :as p])
                                            (p/run {:dir \"/memories/id\" :argv [\"echo\"]})"))))

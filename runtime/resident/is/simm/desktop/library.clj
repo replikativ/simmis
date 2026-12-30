@@ -3,6 +3,8 @@
    are installed. Project code uses the workspace loader and Memory admission."
   (:require [clojure.java.io :as io]
             [dvergr.sandbox :as sandbox]
+            [dvergr.model.registry :as registry]
+            [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.art :as art]
             [is.simm.desktop.machine :as machine]
             [is.simm.desktop.office-api :as office]
@@ -15,15 +17,23 @@
 
 ;; Installation order is dependency order. The linter sees these same files.
 (def sources [(bundled 'simmis.scene "simmis/scene.clj")
-              (bundled 'simmis.programs "simmis/programs.clj")])
+              (bundled 'simmis.programs "simmis/programs.clj")
+              (bundled 'simmis.review "simmis/review.clj")])
 
 (defn source
   "Return shipped SCI source by namespace symbol, or nil. With no argument list shipped namespaces and their source SHA-256."
   ([] (into {} (map (juxt :namespace :sha256)) sources))
   ([lib] (some #(when (= lib (:namespace %)) (:source %)) sources)))
 
+(defn call-reserve
+  "Opening hold in microdollars for one model, as estimated by the room. No credit is reserved. Actual dispatch depends on the request. Unknown models return nil."
+  [model]
+  (when (and (string? model) (registry/get-model model))
+    (allowance/reserve-for model)))
+
 (def primitives
   {'simmis.office office/functions
+   'simmis.runs {'call-reserve #'call-reserve}
    'simmis.art art/functions
    'simmis.simulation {'trial #'world-tools/trial}
    'simmis.camera {'draw #'world-tools/draw-frames}
