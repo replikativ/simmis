@@ -38,6 +38,18 @@ drill must be back and only the ladder out. The score checks the action
 cards and loan records. Read the answers to judge how clearly Mira
 distinguishes a request from a completed action.
 
+**Invoice review** (`invoice`). Kim asks Mira to check invoice 114 against
+the order and the December journal. The invoice bills 90.00 for an 80.00
+order. Only opening capital has been posted. If this check passes, the
+evaluator verifies that Kim cannot post and plays Sam making a deliberate
+mistake in the fictional book. Sam posts 90.00, reverses that entry and
+posts 80.00. After reopening, Mira must identify the reversal, count all
+four journal entries and report the balances of 80.00 for stock expense
+and −80.00 for supplier liabilities. Both Runs must leave the Memory and
+journal unchanged. The evaluator checks the final lines in the requested
+format and independently reads the journal and ledgers after reopening.
+Review the explanation separately.
+
 **Stock planning** (`stock`). Kim asks Mira to compare two packs of drill bits over one simulated week.
 Mira must leave both orders selectable in the room and put the recommended
 quantity alone on the last line. The evaluator reads the recorded trials,
@@ -46,8 +58,8 @@ company test, and checks for changes before review. It then plays Kim and
 Sam through the usual draft, proposal and acceptance commands. Nothing is
 sent to a supplier.
 
-The final EDN map includes the story, problems and score. Lending lists
-each task, answer, request cards and Run receipt under `:turns`. The other
+The final EDN map includes the story, problems and score. Lending and invoice
+review list each task, answer, request cards and Run receipt under `:turns`. The other
 stories give one answer and receipt with trial cards or a draft ID and path.
 A score of 1 means all checks passed, including those after reopening. A score of 0 records a failed attempt. A setup
 error without a report is not a score. The receipt includes elapsed

@@ -1010,10 +1010,12 @@ behind it can be replaced.
   inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
   Both leave the Memory unchanged until review. Lending requires an exact request for the drill, a ladder loan
   under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
+  Invoice review requires the overcharge and posting status before Sam acts, then the reversal, entry count
+  and signed balances after correction (M4). The agent only reads the book.
   The evaluator plays Kim and Sam and checks the result after reopening. It costs credit, varies, and never
-  decides about a pull request. **Gap:** invoices and handover.
+  decides about a pull request. **Gap:** handover.
   [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
-  `work_test/from-an-inquiry-to-a-tool-that-came-back`
+  `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|
