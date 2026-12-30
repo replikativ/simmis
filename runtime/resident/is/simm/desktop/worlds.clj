@@ -32,6 +32,7 @@
             [clojure.string :as str]
             [hasch.core :as hasch]
             [is.simm.simulation.dynamics :as dynamics]
+            [is.simm.simulation.presentation :as presentation]
             [is.simm.simulation.store :as store]
             [is.simm.simulation.study :as study]
             [jsonista.core :as json]
@@ -82,6 +83,8 @@
         lookup #(sci/resolve ctx (symbol model-ns %))
         definition (when-let [v (lookup "simmis-study")]
                      ((timed #(study/validate @v))))
+        interface (when-let [v (lookup "simmis-interface")]
+                    ((timed #(presentation/validate @v))))
         required (fn [name]
                    (or (some-> (lookup name) deref)
                        (throw (ex-info (str "The rules define no function " name) {:type ::rules}))))
@@ -91,7 +94,8 @@
              :view (timed (if (seq comparisons)
                             #(study/compare-view comparisons (view %))
                             view))}
-      definition (assoc :study definition))))
+      definition (assoc :study definition)
+      interface (assoc :interface interface))))
 
 (def ^:private transition
   {:initial {:world nil} :derived [] :inputs [:inputs :clock]
@@ -255,20 +259,22 @@
        ;; Also a stack overflow, which is no Exception.
        (catch Throwable e {:failure (str "The rules cannot show this: " (reason e))})))
 
-(defn- frame [{:keys [branches viewers]} views [id look] {:keys [state failure]}]
+(defn- frame [{:keys [branches viewers rules]} views [id look] {:keys [state failure]}]
   (let [{:keys [past running? name seen] :as b} (get branches id)]
-    {:branch id :name name :tick (or look (get-in b [:state :tick])) :hz hz
-     :running running? :failure (or (:failure b) failure)
-     :live (nil? look) :first (:tick (first past)) :last (:tick (peek past))
-     ;; Only the present has delivery information. A replay has no viewers' queues.
-     :seen (if look {} seen)
-     :ignored (if look {} (or (:ignored b) {}))
-     :full (>= (dec (count branches)) max-copies)
-     :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b) :kept (:kept? b)}
-                                    (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
-                     branches)
-     :viewers (mapv (fn [[k v]] {:id k :name (:name v) :at (:at v) :branch (first (looking-at {:branches branches} v))}) viewers)
-     :state state}))
+    (cond->
+      {:branch id :name name :tick (or look (get-in b [:state :tick])) :hz hz
+       :running running? :failure (or (:failure b) failure)
+       :live (nil? look) :first (:tick (first past)) :last (:tick (peek past))
+       ;; Only the present has delivery information. A replay has no viewers' queues.
+       :seen (if look {} seen)
+       :ignored (if look {} (or (:ignored b) {}))
+       :full (>= (dec (count branches)) max-copies)
+       :branches (mapv (fn [[id b]] (cond-> {:id id :name (:name b) :from (:from b) :by (:by b) :kept (:kept? b)}
+                                      (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
+                       branches)
+       :viewers (mapv (fn [[k v]] {:id k :name (:name v) :at (:at v) :branch (first (looking-at {:branches branches} v))}) viewers)
+       :state state}
+      (:interface rules) (assoc :interface (:interface rules)))))
 
 (defn- show-all! [{:keys [rules branches viewers] :as world} show!]
   (let [open (filter :state (vals branches))
@@ -672,7 +678,7 @@
                   (let [view (shown rules state)
                         _ (when-not (plain? view)
                             (throw (ex-info "view must give plain data: maps, vectors, text, finite numbers, true, false or nil" {})))
-                        text (json/write-value-as-string (frame (world state seen) {0 {:state view}} [0 nil] {:state view}))]
+                        text (json/write-value-as-string (frame (assoc (world state seen) :rules rules) {0 {:state view}} [0 nil] {:state view}))]
                     (vswap! found #(cond-> (-> (update % :frames (fn [fs] (vec (take-last 3 (conj fs text)))))
                                                (assoc :shows (outline view) :frame-bytes (count text)))
                                      (and (:metrics view) (or last? late? (zero? (mod tick every))))
@@ -757,7 +763,7 @@
          tick (:tick state)
          ;; A detached frame of this copy alone. Never include who is there,
          ;; their positions, input acknowledgements or other copies.
-         snapshot {:branches {copy (assoc branch :past [state] :seen {})} :viewers {}}]
+         snapshot {:branches {copy (assoc branch :past [state] :seen {})} :viewers {} :rules rules}]
      (if-let [problem (or failure (:failure result))]
        {:copy copy :tick tick :hz hz :failure problem}
        (cond-> {:copy copy :tick tick :hz hz :frame (frame snapshot {copy result} [copy tick] result)}

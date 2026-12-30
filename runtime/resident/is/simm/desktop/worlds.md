@@ -58,7 +58,25 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 
 - `(init {:keys [random]})` gives the first state.
 - `(step state inputs {:keys [dt tick random]})` gives the next one. It runs ten times per simulated second, `dt` is 0.1. `inputs` are the maps that scenes sent since the last step, each with `:by`, the name of the person. Their keys are keywords, their values are JSON. Check them, anybody can send anything.
-- `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn and round long numbers: it goes to everybody ten times per second. `:metrics`, a map from short names to values, is shown above the scene and compared between copies. Choose the few figures that answer the question the world is about.
+- `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn. It goes to everybody ten times per second. Keep full precision in `:metrics`, a map from short names to values. Results shows those for the displayed tick. The scene can read them from `world.frame.state.metrics`. Branch summaries describe the present, even in history.
+- Optionally define `simmis-interface` in the model. The desktop uses it to present Results. The trial includes it as `interface` in the public JSON frames. Check the frame data in the REPL. The camera draws the scene alone, without the desktop's Results or Diagnostics.
+
+```clojure
+(def simmis-interface
+  {:metrics {:near {:label "Near" :unit "s" :decimals 1 :group "Bus wait"}
+             :far {:label "Setback" :unit "s" :decimals 1 :group "Bus wait"}
+             :gap {:label "Gap when ready" :format :boolean}}
+   :summary [:far :gap]
+   :compare [:near :far]})
+```
+
+  Declare 1–32 metrics by string or simple keyword. Names and optional labels, groups
+  and units can have up to 80 characters. Use 0–8 decimal places, or `:format :boolean`
+  for a 0/1 indicator without a unit or decimals. Only actual 0 and 1 become No and Yes.
+  Optionally choose 1–4 declared names for the summary and two with the same unit for
+  comparison bars. Without a summary the first three labels in alphabetical order appear.
+  Undeclared measures still appear in Results. Compare shows two values side by side.
+  For a computed difference between fidelities, use the study declaration below.
 - `(random key)` gives a number from 0 to 1, always the same for the same key and tick. Use a different key for each decision, such as `[:turn id]`. `rand` and `shuffle` do not exist, so that a run can be repeated and copies meet the same luck.
 - A step should take less than 20 ms. Keep state in the map that you return, never in atoms.
 - The simulation is saved and goes on after a restart, so the state must be plain data: maps, vectors, sets, lists, text, numbers, keywords, `true`, `false` and `nil`. Functions belong in the rules. Give large things that never change, such as a street map, a key of their own in the outermost map. They are then stored only once.
