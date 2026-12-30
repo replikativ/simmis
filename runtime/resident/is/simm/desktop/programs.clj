@@ -16,6 +16,7 @@
   (:require [clojure.string :as str]
             [dvergr.agent.workspace :as ws]
             [dvergr.intake.jail :as jail]
+            [is.simm.desktop.machine :as machine]
             [is.simm.desktop.access :as access]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.organization :as organization]
@@ -194,6 +195,8 @@
   [host]
   (when-let [names (seq (available host))]
     (str "In the shell you also have " (str/join ", and " (map (comp :note kits) names)) ". "
+         "In clojure_eval (require '[simmis.machine :as m] '[simmis.programs :as p]) then (m/status). "
+         "For one command pass :dir, :argv and optional :inputs and :outputs to p/run. Check :exit and :outputs even when the Run finishes. "
          "Change into the directory of the project first, under /memories/<id>: a program sees only that Memory. "
          "They run in a machine of this workspace. What you start with & keeps running there, for your next commands and after this answer. "
          "machine <command> runs any other program there, such as machine ps, machine kill or machine cat for files outside of the project: your other shell commands do not see the machine. "
@@ -265,12 +268,14 @@
                            (when-let [{:keys [run names network image]} (some-> asking allowed)]
                              ;; none is an answer too: Dvergr must not run them in a way of its own
                              (if (and k (seq names))
-                               (merge (when (:packages? (network)) {:packages {}})
-                                      (settings k world network image)
-                                      {:commands (into ["machine" "nohup"] (mapcat (comp :commands kits)) names)
-                                       :on-exit (fn [result]
-                                                  (when (= run run-id) (swap! sessions assoc run ((:session k) world)))
-                                                  (finished! run result))})
+                               (let [opts (assoc (settings k world network image)
+                                                 :commands (into ["machine" "nohup"] (mapcat (comp :commands kits)) names))]
+                                 (merge (when (:packages? (network)) {:packages {}})
+                                        opts
+                                        {::machine/report #(machine/snapshot world k names image network opts)
+                                         :on-exit (fn [result]
+                                                    (when (= run run-id) (swap! sessions assoc run ((:session k) world)))
+                                                    (finished! run result))}))
                                {:commands []})))))
     (try (f) (finally (jail/unregister! id)))))
 

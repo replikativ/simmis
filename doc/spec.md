@@ -720,6 +720,11 @@ the others follow. An organization is such a room together with the rooms that f
   another image ends what runs. The selected image can name extra commands to tell agents about
   when programs are enabled. These names give no additional rights. `room_memory_test/the-owner-chooses-an-image`,
   `room_memory_test/the-owner-chooses-what-programs-reach`, and with gVisor `machines_test`
+  A Run can inspect its current program settings and shared capacity through the same
+  authorization as the shell. A [foreground command](room-agents.md#check-one-command)
+  can report its exit and the observed contents of named files separately. These
+  observations grant no rights and certify no proposal. The Run can complete even
+  if a command failed. `run_tools_test/a-run-checks-the-command-and-its-files-separately`
 
 ## Money
 
