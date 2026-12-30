@@ -182,9 +182,9 @@ you can add mirrors without changing the host configuration.
 
 1. In **Personal settings → Connections**, enter the exact primary address
    and confirm with your Simmis password or paired terminal. Choose
-   **Add Google account** or **Add Dropbox account** and complete sign-in with the provider.
+   the **Add** button for your provider and complete sign-in with the provider.
 2. Under that account, select **Choose a drive or folder**. Open **My Drive**,
-   a shared drive or **Dropbox**. Use **Show next page** for more results. Open a
+   a shared drive, **OneDrive** or **Dropbox**. Use **Show next page** for more results. Open a
    folder to narrow the selection. The picker lists drive and folder names.
 3. Give this location a recognizable name and choose **Save private mirror**.
    This includes subfolders. Saving leaves the files at the source until
@@ -259,14 +259,16 @@ delete a file, expire the cursor and make the source unavailable.
 The picker tests use an in-process sign-in double and local HTTP calls.
 The Graph service returns a personal drive and a document library on
 separate pages. This tests a library already returned by the provider.
-Discovery of additional SharePoint sites is still open. The Dropbox service
+A separate [SharePoint offer](external-accounts.md#enable-selected-sharepoint-libraries)
+discovers libraries within approved sites. The fixture revokes access
+while the selected file still exists. The Dropbox service
 pages through folder results. Both adapters follow a selected folder by ID
 across renames and recheck its subtree before publishing. A folder refresh
 does not read the entire drive. On loss of access, previews fail closed.
 
-[Google and Dropbox](external-accounts.md) support account sign-in.
-The Dropbox fixture exercises code exchange, renewal, identity checks
-and downloads through the production adapter. Microsoft still needs live
-sign-in and download checks. The test transports cannot be selected
+[Google, Microsoft and Dropbox](external-accounts.md) support account sign-in.
+The Dropbox and Graph fixtures exercise code exchange, renewal, identity
+checks and downloads through the production adapters. Use test accounts to
+verify your deployment. The test transports cannot be selected
 from the browser or host configuration. Scheduled refresh, history browsing,
 controlled sharing and revision-bound reads for Runs remain planned.

@@ -14,6 +14,7 @@
             [is.simm.desktop.mirror-store :as mirror]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
+            [is.simm.desktop.graph-connection :as graph-connection]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.period :as period]
@@ -837,6 +838,8 @@
           result ((:open! entry) credential valid?)]
       (is (seq credential))
       (is (= subject (:subject result)))
+      (when (= :microsoft (:provider client))
+        (is (= "rotated" (:credential result))))
       (is (:retired? ((:open! entry) "revoked" valid?)))
       (:transport result))))
 
@@ -897,3 +900,120 @@
     (reset! visible false)
     (is (thrown? Exception ((:finish! first-read))))
     (is (empty? (:rows (scan checkpoint))))))
+
+(deftest onedrive-through-local-service
+  (with-provider "graph"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"login.microsoftonline.com" "graph.microsoft.com"
+                                                       "fixture.sharepoint.com"})]
+        (let [config {:tenant "consumers" :permission :drive-read :client-id "test" :client-secret "fixture-secret"}
+              source (signed-in-source (graph-connection/client config))
+              drive (get-in ((:browse! source) nil nil) [:choices 0 :selection])
+              scan (partial (:mirror! source) drive)
+              host (mirror-host root)
+              live (constantly true)
+              start (mirror/refresh! host :test scan live)]
+          (is (= {:drive "personal"} drive))
+          (is (= "one" (:text (mirror/preview host :test scan live (:head start) "plan"))))
+          (advance!)
+          (is (thrown? Exception (mirror/preview host :test scan live (:head start) "plan")))
+          (is (thrown? Exception (graph-connection/client (assoc config :tenant "common")))))))))
+
+(deftest graph-downloads-follow-one-private-link
+  (let [link (atom "https://test.files.1drv.com/plan")
+        fetch (fn [_ _] {:status 302 :location @link})
+        calls (atom [])
+        read! #(#'graph-connection/content! fetch (constantly true) "content" 3)]
+    (with-redefs [http/request! (fn [method url headers body limit]
+                                  (swap! calls conj [method url headers body limit])
+                                  {:status 200 :body "one"})]
+      (is (= "one" (read!)))
+      (is (= [["GET" @link {} nil 3]] @calls))
+      (doseq [target ["https://notsharepoint.com/plan" "https://files.1drv.com.invalid/" "https://invalid/"]]
+        (reset! link target)
+        (is (thrown? Exception (read!))))
+      (is (= 1 (count @calls))))))
+
+(deftest graph-identity-after-sign-out
+  (let [tenant "11111111-1111-1111-1111-111111111111"
+        client (graph-connection/client {:tenant tenant :permission :drive-read :client-id "test"
+                                         :client-secret "secret"})
+        entry ((:for-address ((:for-person client) "person")) "ada@example.invalid")
+        live (atom true)
+        profile {:id "ada" :mail "ada@example.invalid" :userType "Member"
+                 :proxyAddresses ["SMTP:ada@example.invalid"]}
+        renew (fn [account]
+                (reset! live true)
+                (with-redefs [http/exchange! (fn [& _] {:access_token "access" :refresh_token "new"
+                                                        :token_type "Bearer" :expires_in 3600 :scope "User.Read Files.Read"})
+                              http/request! (fn [& _] (reset! live false)
+                                              {:status 200 :body (json/write-value-as-bytes account)})]
+                  ((:open! entry) "old" #(deref live))))]
+    (is (= "new" (:credential (renew profile))))
+    (is (:retired? (renew (assoc profile :userType "Guest"))))
+    (is (:retired? (renew (assoc profile :mail "other@example.invalid"))))
+    (is (:retired? (renew (assoc profile :proxyAddresses ["smtp:ada@example.invalid"]))))))
+
+(deftest graph-quiet-delta-needs-current-item
+  (let [drive "personal"
+        root {:id "root" :name "root" :folder {} :root {}}
+        node (fn [id parent] {:id id :name id :parentReference {:driveId drive :id parent}})
+        file (assoc (node "plan" "root") :file {} :size 3 :eTag "1")
+        notebook (assoc (node "notebook" "root") :package {:type "oneNote"})
+        inside (assoc (node "inside" "notebook") :file {} :size 3 :eTag "1")
+        metadata (atom file)
+        request (fn [url]
+                  (if (str/ends-with? url "/items/plan")
+                    (assoc @metadata :status (if @metadata 200 403))
+                    {:status 200 :value [root file notebook inside]
+                     (keyword "@odata.deltaLink") "https://graph.microsoft.com/v1.0/drives/personal/root/delta?token=v1"}))
+        download (fn [_ _] (swap! metadata assoc :eTag "2") (.getBytes "two" "UTF-8"))
+        plan ((:mirror! (graph/transport request download)) {:drive drive} nil)
+        rows (into {} (map (juxt :id identity) (:rows plan)))
+        row (rows "plan")]
+    (is (= #{"notebook" "plan"} (set (keys rows))))
+    (is (= :package (:skipped (rows "notebook"))))
+    (is (thrown? Exception ((:download! plan) row)))
+    (is (thrown? Exception ((:verify! plan) row)))
+    (reset! metadata nil)
+    (is (thrown? Exception ((:verify! plan) row)))))
+
+(deftest selected-sharepoint-libraries-follow-user-access
+  (with-provider "graph"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"login.microsoftonline.com" "graph.microsoft.com"
+                                                       "fixture.sharepoint.com"})]
+        (let [tenant "11111111-1111-1111-1111-111111111111"
+              site (str "example.sharepoint.com," tenant "," tenant)
+              other (str "other.sharepoint.com," tenant "," tenant)
+              config {:tenant tenant :sites [site other] :permission :site-read
+                      :client-id "test" :client-secret "fixture-secret"}
+              source (signed-in-source (graph-connection/client config))
+              browse (:browse! source)
+              libraries (:choices (browse nil nil))
+              library (:selection (first libraries))
+              folder (get-in (browse library nil) [:choices 0 :selection])
+              scan (partial (:mirror! source) folder)
+              live (constantly true)
+              host (mirror-host root)
+              start (mirror/refresh! host :test scan live)
+              read! #(mirror/preview host :test scan live (:head start) "plan")
+              plan (scan nil)]
+          (is (= ["Delivery / Operations"] (mapv :name libraries)))
+          (is (= {:site site :drive "library" :folder "folder"} folder))
+          (is (= "one" (:text (read!))))
+          (is (thrown? Exception (browse (assoc library :drive "personal") nil)))
+          (is (thrown? Exception (browse (assoc library :site "other") nil)))
+          (doseq [bad [{:tenant "consumers"} {:sites []} {:sites ["example.sharepoint.com"]}
+                       {:permission :drive-read} {:sites [site site]}]]
+            (is (thrown? Exception (graph-connection/client (merge config bad)))))
+          (advance!)
+          ;; The site is still readable but no longer contains the library.
+          ;; Neither the file nor its parent changes.
+          (is (empty? (:choices (browse nil nil))))
+          (is (thrown? Exception ((:finish! plan))))
+          (is (thrown? Exception (read!)))
+          (advance!)
+          (is (empty? (:choices (browse nil nil))))
+          (is (thrown? Exception (read!)))
+          (is (thrown? Exception (mirror/refresh! host :test scan live))))))))

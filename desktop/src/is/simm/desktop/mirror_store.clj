@@ -121,11 +121,12 @@
       (live!)
       (let [row (some #(when (= id (:id %)) %) rows)]
         (check (and head (= revision (str head)) row (not (:skipped row))))
-        (let [{current :rows finish! :finish!} (scan! cursor)]
+        (let [{current :rows finish! :finish! verify! :verify!} (scan! cursor)]
           (check (= rows (inventory current)))
           (let [data (read! (path id))
                 text (files/decode data)]
             (check (finish!))
+            (when verify! (verify! row))
             (locking (:fence host)
               (live!)
               (cond-> {:head revision :files (listing rows) :name (:name row) :size (alength ^bytes data)}
