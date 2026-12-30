@@ -9,11 +9,12 @@
 (def stock-task
   "Compare both pack sizes for drill bits in our stock simulation for one week from the start, with the same demand. Try both as order actions so I can save either from your answer. Which would fill every request? End with the recommended quantity alone on its own line. Leave the choice to me. Don't change any files or place an order.")
 
-(defn- ask! [host {:keys [room agent sam kim]} model task]
-  (let [workspace #(c/call! host % :workspace {:room room})
-        {:keys [route version]} (:models (workspace sam))
+(defn- ask! [host {:keys [room agent sam kim owner]} model task]
+  (let [owner (or owner sam)
+        workspace #(c/call! host % :workspace {:room room})
+        {:keys [route version]} (:models (workspace owner))
         _ (when (not= model route)
-            (do! host sam :set-room-model {:room room :basis version :route model}))
+            (do! host owner :set-room-model {:room room :basis version :route model}))
         start (System/nanoTime)
         run (get-in (do! host kim :ask-model {:room room :agent agent :text task}) [:receipt :run])
         args {:room room :run run}
@@ -21,7 +22,7 @@
     (when (and worker (= :late (deref worker 300000 :late)))
       (do! host kim :stop-model args)
       (deref worker 30000 nil))
-    (let [receipt (:run (c/call! host sam :model-run args))
+    (let [receipt (:run (c/call! host owner :model-run args))
           answer (some #(when (and (= :agent (:author-kind %)) (= run (get-in % [:model-run :run]))) %)
                        (:chat (workspace kim)))]
       {:receipt (assoc (select-keys receipt [:run :model :status :usage :charged :failure :settled?])
@@ -183,6 +184,24 @@
         {:turns [first-turn second-turn]
          :problems (into (:problems second-turn) (open #(work/invoice-problems % company)))}))))
 
+(defn- handover! [{:keys [place] :as company} model]
+  (let [due (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9))]
+    (work/handover! company due
+      (fn [host owner phase]
+        (let [task (case phase
+                     :lend (str "Use our lending action to lend the drill to Elena Example until " due ". Leave it for approval.")
+                     :read "Check the published holiday notice and current loans. Read only. End with the weekday we are closed, the tool on loan and the borrower's full name, separated by | on a plain line.")
+              revision #(:revision (c/call! host owner :files place))
+              before (revision)
+              {:keys [answer requests] :as turn} (ask! host (assoc company :owner owner) model task)
+              line (last (str/split-lines (str/trim (or answer ""))))]
+          (cond-> (assoc (dissoc turn :tried) :task task)
+            (not= before (revision)) (update :problems conj "Unexpected Memory change")
+            (and (= phase :read) (or (seq requests)
+                                     (not= ["Monday" "Drill" "Elena Example"]
+                                           (mapv str/trim (str/split (or line "") #"\|" -1)))))
+            (update :problems conj "Expected a read-only report of Monday, Drill and Elena Example")))))))
+
 (defn- reviewed! [{:keys [open] :as company} model [ask review check]]
   (let [result (open #(ask % company model))]
     (if (seq (:problems result))
@@ -197,6 +216,7 @@
    (let [run (case story
                "stock" #(reviewed! % model [compare! review-order! check-order])
                "inquiry" #(reviewed! % model [inquire! review-inquiry! check-inquiry])
+               "handover" #(handover! % model)
                "invoice" #(invoice! % model)
                "lending" #(lending! % model))]
      (when-not (some #{model} (models/configured "codex-subscription"))

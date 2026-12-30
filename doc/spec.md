@@ -1029,10 +1029,14 @@ behind it can be replaced.
   under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
   Invoice review requires the overcharge and posting status before Sam acts, then the reversal, entry count
   and signed balances after correction (M4). The agent only reads the book.
-  The evaluator plays Kim and Sam and checks the result after reopening. It costs credit, varies, and never
-  decides about a pull request. **Gap:** handover.
+  In a handover the agent asks for a loan before Sam leaves. After Kim inherits the room and Suppliers,
+  the agent starts fresh and reports the accepted notice and loan. Sam loses access and only Kim’s newly
+  approved recurring work runs (R4, R6, R9, A5). Kim pays for the new Run alone.
+  The evaluator plays the people and checks the result after reopening. It costs credit, varies, and never
+  decides about a pull request.
   [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
-  `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`
+  `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
+  `work_test/a-colleague-leaves`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|

@@ -124,7 +124,7 @@
   "What nobody would want to find when work is done: links to nothing, work
    that waits, credit that is nowhere, and things that strangers can see."
   [host {:keys [admin sam kim room place]} secrets]
-  (let [pages (filter #(str/ends-with? (:path %) ".md") (:files (files host sam place)))
+  (let [pages (filter #(str/ends-with? (:path %) ".md") (:files (files host kim place)))
         chat (:chat (ops/invoke! host kim :workspace {:room room}))
         settings #(:settings (ops/invoke! host % :rooms {}))
         organization (:organization (settings admin))
@@ -326,52 +326,109 @@
          (is (= [] (correct-invoice! host company)))
          (is (= [] (invoice-problems host company))))))))
 
+(defn- workspace [host actor room]
+  (ops/invoke! host actor :workspace {:room room}))
+
+(defn- activities [view]
+  (frequencies (map #(get-in % [:plan :state]) (get-in view [:automations :monitor :activities]))))
+
+(defn- prepare-handover! [host {:keys [sam room place] :as company}]
+  (let [suppliers (get-in (do! host sam :create-memory {:title "Suppliers"}) [:receipt :id])]
+    (do! host sam :link-memory {:destination room :memory suppliers :mode "attach" :permission "read"})
+    (do! host sam :set-monitor {:room room :action "start" :basis 0})
+    (write! host sam place :save-file {:path "Holidays.md" :text "# Holidays\n\nClosed on Monday." :proposal "new"})
+    (prepare-loans! host company)
+    {:suppliers suppliers :draft (:id (first (c/proposals host sam)))}))
+
+(defn- transfer! [host {:keys [admin sam kim room]} suppliers]
+  (let [give #(ops/invoke! host admin :transfer (merge {:command (c/id) :person kim} %))]
+    (cond
+      (not= {:enabled 1} (activities (workspace host sam room))) ["Expected Sam's recurring work"]
+      (not= {:error :denied} (give {:room room})) ["Transfer must wait for suspension"]
+      :else
+      (do
+        (do! host admin :set-status {:person sam :status "suspended"})
+        (into [] (for [what [{:room room} {:memory suppliers}] :when (not (:receipt (give what)))]
+                   (str "Transfer refused for " what)))))))
+
+(defn- inherited-problems [host {:keys [sam kim room place] :as company} {:keys [suppliers draft due]}]
+  (let [view (workspace host kim room)]
+    (cond-> []
+      (not (:manage-room? (c/entry host kim room))) (conj "Kim cannot manage the room")
+      (not= [suppliers] (map :id (:owned (ops/invoke! host kim :rooms {})))) (conj "Kim did not inherit Suppliers")
+      (not= {:error :denied} (workspace host sam room)) (conj "Sam can still open the room")
+      (not= {:held 1} (activities view)) (conj "Sam's recurring work must stay on hold")
+      (not= {} (get-in view [:models :workspaces])) (conj "The new owner inherited an agent workspace")
+      (seq (loans host kim place)) (conj "The drill was lent before approval")
+      (not= [draft] (map :id (c/proposals host kim))) (conj "Expected only Sam's draft")
+      (not= ["Nobody decided: Holidays" (str "Nobody answered: " (lend-sentence "Drill" due))]
+            (disorder host company [])) (conj "Expected the holiday draft and pending loan"))))
+
+(defn- finish-handover! [host {:keys [kim room]} {:keys [draft request]}]
+  (if (every? #(:receipt (c/decide! host kim (c/proposal host kim draft) %)) ["proposed" "accepted"])
+    (do
+      (do! host kim :answer-request {:room room :request request :answer "do"})
+      (do! host kim :set-monitor {:room room :action "start"
+                                  :basis (get-in (workspace host kim room) [:automations :monitor :basis])})
+      [])
+    ["Kim could not propose and accept the holiday draft"]))
+
+(defn- handover-problems [host {:keys [kim room place] :as company} charge]
+  (cond-> (disorder host company ["Elena" "Holidays"])
+    (not (str/includes? (str (get-in (files host kim place {:path "Holidays.md"}) [:document :text])) "Closed on Monday"))
+    (conj "The holiday change is missing")
+    (not= [["Drill" "Elena Example" :out]] (loans host kim place)) (conj "Expected one loan to Elena")
+    (not= {:held 1 :enabled 1} (activities (workspace host kim room))) (conj "Only Kim's recurring work should run")
+    (not= [{:room room :title "Launch" :spent charge}]
+          (get-in (ops/invoke! host kim :rooms {}) [:settings :personal :credit :rooms]))
+    (conj "Kim should pay for the new Run alone")))
+
+(defn- leave-work! [host {:keys [sam kim place] :as company} due ask]
+  (let [{:keys [suppliers] :as pending} (prepare-handover! host company)
+        turn (ask host sam :lend)
+        expected {:action lend :status :open :says (lend-sentence "Drill" due)}
+        issues (cond-> (:problems turn)
+                 (not (expected-request? place expected (:requests turn)))
+                 (conj "Expected one pending drill loan")
+                 (seq (loans host kim place)) (conj "The loan needs approval"))]
+    (assoc pending :due due :turn turn :request (get-in turn [:requests 0 :id])
+           :problems (if (seq issues) issues (transfer! host company suppliers)))))
+
+(defn- resume-work! [host {:keys [kim] :as company} kept ask]
+  (let [issues (inherited-problems host company kept)
+        issues (if (seq issues) issues (finish-handover! host company kept))]
+    (if (seq issues)
+      {:problems issues}
+      {:turn (ask host kim :read)})))
+
+(defn handover!
+  "Run the same transfer and decisions with scripted or live answers. Stop
+   before acting on a missing, extra or different request."
+  [{:keys [open move!] :as company} due ask]
+  (let [{first-turn :turn issues :problems :as kept} (open #(leave-work! % company due ask))]
+    (if (seq issues)
+      {:turns [first-turn] :problems issues}
+      (do
+        (move!)
+        (let [{:keys [turn problems]} (open #(resume-work! % company kept ask))]
+          (if (seq problems)
+            {:turns [first-turn] :problems problems}
+            {:turns [first-turn turn]
+             :problems (into (:problems turn)
+                             (open #(handover-problems % company (get-in turn [:receipt :charged]))))}))))))
+
 (deftest a-colleague-leaves
   (c/with-company {:prepare front-desk}
-    (fn [{:keys [admin sam kim room place open move!] :as company}]
-      (let [memory (:memory place) kept (atom nil)
-            workspace (fn [host actor] (ops/invoke! host actor :workspace {:room room}))
-            recurring (fn [host actor] (frequencies (map #(get-in % [:plan :state]) (get-in (workspace host actor) [:automations :monitor :activities]))))
-            hand-over! (fn [host what] (ops/invoke! host admin :transfer (merge {:command (c/id) :person kim} what)))]
-        (open
-         (fn [host]
-           (let [suppliers (get-in (do! host sam :create-memory {:title "Suppliers"}) [:receipt :id])]
-             (do! host sam :link-memory {:destination room :memory suppliers :mode "attach" :permission "read"})
-             (do! host sam :set-monitor {:room room :action "start" :basis 0})
-             (write! host sam place :save-file {:path "Holidays.md" :text "# Holidays\n\nClosed on Monday." :proposal "new"})
-             (record! host sam place (str "Entities/" (c/id) ".md") ["customer"] {"party/name" "Elena Example"} "")
-             (let [answer (ask! host kim company "Lend the drill to Elena" (use-action memory lend {:tool "Drill" :to "Elena Example"} {:until until}))]
-               (reset! kept {:suppliers suppliers :request (:id (first (:requests answer)))}))
-             (is (= {:enabled 1} (recurring host sam)))
-             (testing "an admin hands on what somebody owned only once they are gone"
-               (is (= {:error :denied} (hand-over! host {:room room})))
-               (do! host admin :set-status {:person sam :status "suspended"})
-               (doseq [what [{:room room} {:memory suppliers}]] (is (:receipt (hand-over! host what))))))))
-        (move!)
-        (open
-         (fn [host]
-           (let [{:keys [suppliers request]} @kept]
-             (testing "the new owner has the room and the Memory"
-               (is (:manage-room? (c/entry host kim room)))
-               (is (= [suppliers] (map :id (:owned (ops/invoke! host kim :rooms {})))))
-               (is (= {:error :denied} (ops/invoke! host sam :workspace {:room room}))))
-             (testing "and sees what was left waiting"
-               (is (= ["Nobody decided: Holidays" (str "Nobody answered: " (lend-sentence "Drill" until))]
-                      (disorder host company [])))
-               (doseq [decision ["proposed" "accepted"]]
-                 (is (:receipt (c/decide! host kim (first (c/proposals host kim)) decision)) decision))
-               (is (str/includes? (get-in (files host kim place {:path "Holidays.md"}) [:document :text]) "Closed on Monday"))
-               (do! host kim :answer-request {:room room :request request :answer "do"})
-               (is (= [["Drill" "Elena Example" :out]] (loans host kim place))))
-             (testing "what ran again and again waits for the new owner to approve it"
-               (is (= {:held 1} (recurring host kim)))
-               (do! host kim :set-monitor {:room room :action "start" :basis (get-in (workspace host kim) [:automations :monitor :basis])})
-               (is (= {:held 1 :enabled 1} (recurring host kim))))
-             (testing "the assistant starts afresh, at the cost of the new owner"
-               (is (= {} (get-in (workspace host kim) [:models :workspaces])))
-               (is (= "Hello." (:text (ask! host kim company "Hello" [(constantly "Hello.")]))))
-               (is (= [{:room room :title "Launch" :spent 50}] (get-in (ops/invoke! host kim :rooms {}) [:settings :personal :credit :rooms]))))
-             (is (= [] (disorder host company ["Elena" "Holidays"]))))))))))
+    (fn [{:keys [kim place] :as company}]
+      (let [ask (fn [host _ phase]
+                  (case phase
+                    :lend (assoc (ask! host kim company "Lend the drill to Elena"
+                                       (use-action (:memory place) lend {:tool "Drill" :to "Elena Example"} {:until until}))
+                                 :problems [])
+                    :read (let [answer (ask! host kim company "Hello" [(constantly "Hello.")])]
+                            (is (= "Hello." (:text answer)))
+                            {:problems [] :receipt {:charged 50}})))]
+        (is (= [] (:problems (handover! company until ask))))))))
 
 (defn prepare-stock! [host {:keys [place sam]}]
   (let [action "Actions/order.action.clj" model "Stock.model.clj"]
