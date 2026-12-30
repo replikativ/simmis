@@ -8,6 +8,12 @@
                         ;; Links to choose a new password
                         com.sun.mail/javax.mail {:mvn/version "1.6.2"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
+  :test-diagnostics {:extra-paths ["test-diagnostics"]}
+  :diagnostics {:extra-paths ["diagnostics"]
+                :extra-deps {org.replikativ/logging {:git/url "https://github.com/replikativ/logging.git"
+                                                     :git/sha "6fe7a509b8bab20f6da22889927bbb76b192cdb3"}
+                             org.replikativ/konserve-lmdb {:mvn/version "0.1.21"}}
+                :jvm-opts ["--enable-native-access=ALL-UNNAMED"]}
   ;; Lets rooms keep programs running, with SIMMIS_MACHINES.
   :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.43"}}}
   ;; MIME parsing for offline import and optional Gmail checks. Briefkasten supplies offline IMAP copies.

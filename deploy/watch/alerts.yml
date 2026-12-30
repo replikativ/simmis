@@ -13,6 +13,15 @@ groups:
         for: 10m
         labels: {severity: today}
         annotations: {summary: "There are no measurements of {{ $labels.instance }}"}
+      - alert: DiagnosticWriterStopped
+        expr: simmis_diagnostics_up == 0
+        for: 2m
+        labels: {severity: today}
+        annotations: {summary: "The diagnostic writer on {{ $labels.instance }} has stopped"}
+      - alert: DiagnosticLoss
+        expr: increase(simmis_diagnostics_dropped_total[10m]) > 0 or increase(simmis_diagnostics_failures_total[10m]) > 0
+        labels: {severity: today}
+        annotations: {summary: "Diagnostics are incomplete on {{ $labels.instance }}. Check the log volume and writer queue."}
       - alert: OftenRestarted
         expr: changes(process_start_time_seconds{job!="watch"}[1h]) > 2
         labels: {severity: now}

@@ -992,22 +992,22 @@
         {:keys [luna? models] :as options} (options)
         address (address)
         metrics-token (health/token)
-        end-measuring! (if metrics-token (health/measure!) (fn []))
-        end-programs! (keep-programs!)
         dev-login (dev-login account address)
         streams (atom {})
         stop (promise)
-        closed (promise)]
+        closed (promise)
+        observer (health/observe! metrics-token (System/getenv "SIMMIS_DIAGNOSTICS_DIR"))
+        end-programs! (try (keep-programs!) (catch Throwable t ((:stop! observer)) (throw t)))]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. ^Runnable (fn [] (deliver stop true) @closed)))
-    ;; Dvergr treats a manually populated registry as complete. Discover native
-    ;; providers before the first room registers its rehearsal model.
-    (when (or luna? (seq models))
-      (providers/ensure-initialized!)
-      (models/keep-prices-current!))
-    (doseq [provider (models/unreachable (System/getenv "SIMMIS_MODELS"))]
-      (println (str "SIMMIS_MODELS allows " provider ", but this server has no access to it. None of its models are offered.")))
     (try
+      ;; Dvergr treats a manually populated registry as complete. Discover native
+      ;; providers before the first room registers its rehearsal model.
+      (when (or luna? (seq models))
+        (providers/ensure-initialized!)
+        (models/keep-prices-current!))
+      (doseq [provider (models/unreachable (System/getenv "SIMMIS_MODELS"))]
+        (println (str "SIMMIS_MODELS allows " provider ", but this server has no access to it. None of its models are offered.")))
       (git-sync/with-service (git-sync/configured)
         (fn [git]
           (instance/with-instance path
@@ -1065,7 +1065,8 @@
                                   :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
-                                  :health (health/service path {:sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
+                                  :health (health/service path {:diagnostic-stats (:stats observer)
+                                                               :sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
                           (parse-long port)
                           (fn [bound]
                             (let [local (str "http://127.0.0.1:" bound)]
@@ -1077,4 +1078,7 @@
       (println "Simmis desktop closed")
       (flush)
       (finally
-        (try (end-measuring!) (end-programs!) (finally (deliver closed true)))))))
+        (try (end-programs!)
+             (finally
+               (try ((:stop! observer))
+                    (finally (deliver closed true)))))))))

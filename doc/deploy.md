@@ -217,6 +217,33 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
 
+### Optional local diagnostic journal
+
+For a source installation with JDK 22+ and native LMDB, set
+`SIMMIS_DIAGNOSTICS_DIR` before running `scripts/desktop.sh`. Create a
+private local directory for each server, owned by its service account,
+on storage with its own quota outside the data volume. An invalid directory
+or another writer prevents startup. No listener or metrics token is needed.
+
+Warnings and errors retain event ID, source, time and optional Run ID,
+stage, reason and exception class. The ordinary log still receives original
+events and needs its own access and retention controls. The journal can
+drop entries during overload or storage failure. With monitoring enabled,
+check `simmis_diagnostics_up`, `simmis_diagnostics_queued` and increases in
+`simmis_diagnostics_dropped_total` or `simmis_diagnostics_failures_total`.
+
+To count recent incidents, SSH to the host and start a separate
+`clojure -M:diagnostics` from `desktop/` with the same directory setting.
+Keep reductions short because a reader can defer segment rotation.
+
+```clojure
+(require '[replikativ.logging.lmdb :as journal])
+(let [end (System/currentTimeMillis)]
+  (journal/project-reduce (System/getenv "SIMMIS_DIAGNOSTICS_DIR")
+                          (- end 3600000) end [[:kind] [:stage] [:reason]]
+                          (fn [counts key] (update counts key (fnil inc 0))) {}))
+```
+
 ### With charts and alerts in Telegram
 
 [`deploy/watch`](../deploy/watch/compose.yaml) has Prometheus, Grafana and Alertmanager set up for this, with
