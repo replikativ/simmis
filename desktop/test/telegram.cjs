@@ -57,7 +57,7 @@ async function run() {
         assert.equal(await group.getByText('Which one are you?').count(), 0);
       },
       async allow() {
-        const asked = page.locator('[data-message]').filter({hasText:'And me?'});
+        const asked = page.locator('[data-message]').filter({hasText:'And me,'});
         await asked.getByText('Kim wanted to ask @var, but only you can.').waitFor();
         await asked.scrollIntoViewIfNeeded();
         await shot('telegram-allow');

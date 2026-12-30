@@ -3348,9 +3348,10 @@
                     (wait #(= remote (get-in (last @sent) [:reply_parameters :message_id])))))
                 (testing "the owner decides who else may ask, as in the room"
                   (link! kim "Kim")
-                  (say! (message "Kim" "@var And me?"))
+                  (say! (message "Kim" "@var And me, @Kim?"))
                   (wait #(str/includes? (last (texts)) "cannot ask"))
-                  (is (= 1 (count (filter #(= "@var And me?" (:text %)) (chat ada)))))
+                  (is (= 1 (count (filter #(= "@var And me, @Kim?" (:text %)) (chat ada)))))
+                  (is (= 1 (count (:refused (look ada)))) "and the owner is told who could not")
                   (when (Boolean/getBoolean "simmis.test.room-mail")
                     (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "allow")]
                       (is (zero? exit) err)

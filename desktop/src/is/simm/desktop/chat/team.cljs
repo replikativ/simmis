@@ -256,7 +256,7 @@
         rows (external/interleaved state chat (:older workspace))
         from-group? (set (get-in state [:external :from-group]))
         unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
-        refused (when-not root (session/refused (assoc workspace :chat raw-chat)))
+        refused (session/refused (assoc workspace :chat raw-chat) (get-in state [:external :refused]))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
         (el/div {}

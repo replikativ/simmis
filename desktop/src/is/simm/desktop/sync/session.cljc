@@ -722,14 +722,17 @@
 
 (defn refused
   "For the owner of a shared room: the newest message in which somebody else asked an assistant that only
-   the owner may ask, as {:id :author :agent}."
-  [{:keys [chat manage-agents? models] :as workspace}]
+   the owner may ask, as {:id :author :agent}. `elsewhere` has the assistant, by message, of those that were
+   refused in a connected group."
+  [{:keys [chat manage-agents? models agents thread] :as workspace} elsewhere]
   (when (and manage-agents? models (not (:personal? models)))
-    (some (fn [{:keys [id author text reply own-post? may] :as message}]
-            (when (and (by-person? message) (not own-post?) (not (:edit may))
+    (some (fn [{:keys [id author text reply own-post? may model-run] :as message}]
+            (when (and (by-person? message) (not own-post?) (not (:edit may)) (not model-run)
                        (not-any? #(= id (:trigger %)) (:runs models)))
-              (when-let [agent (direct-assistant workspace {:text text} reply)]
-                (when-not (or (:unaddressed? agent) (= "room" (:ask agent)))
+              (when-let [agent (or (when-let [refused (get elsewhere id)] (some #(when (= refused (:id %)) %) agents))
+                                   (direct-assistant workspace {:text text}
+                                                     (when-not (and thread (asks-in-thread? workspace text nil)) reply)))]
+                (when-not (or (:unaddressed? agent) (= "room" (:ask agent)) (not (:active agent)))
                   {:id id :author author :agent agent}))))
           (rseq (vec chat)))))
 
