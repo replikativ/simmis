@@ -38,7 +38,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await side.locator('.thread-root').waitFor();
     await side.getByLabel('Team message').fill('Thread draft');
     await frame();
-    assert.equal(await input.inputValue(), 'Room draft');
+    assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value), 'Room draft');
     assert.equal(await side.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value), 'Thread draft');
     const delta = await log.evaluate((box, {id,y}) => {
       if (box !== window.originalBox) throw new Error('Replaced room DOM');
@@ -52,7 +52,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await side.getByRole('button',{name:/^Close Thread/}).click();
     await side.waitFor({state:'detached'});
     await frame();
-    assert.equal(await input.inputValue(),'Room draft');
+    assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'Room draft');
     assert.deepEqual(errors, []);
     console.log('Side thread, independent drafts, stable transcript and close passed');
   } finally { await browser.close(); }

@@ -306,7 +306,7 @@
 .message-box .cm-editor { background: transparent; color: inherit; } .message-box .cm-editor.cm-focused { outline: none; }
 .message-box .cm-scroller { font: inherit; line-height: 1.5; } .message-box .cm-content { padding: 4px; caret-color: var(--mono-text-primary); } .message-box .cm-line { padding: 0; overflow-wrap: anywhere; }
 .message-box .md-strong, .message-box :is(.md-h1, .md-h2, .md-h3) { font-weight: 650; } .message-box .md-em { font-style: italic; } .message-box .md-strike { text-decoration: line-through; }
-.message-box .md-inline { font-family: var(--font-mono, monospace); font-size: .92em; background: var(--mono-bg-overlay); border-radius: 4px; } .message-box .md-marker { font-size: 0; }
+.message-box .md-inline { font-family: var(--font-mono, monospace); font-size: .92em; background: var(--mono-bg-overlay); border-radius: 4px; } .message-box .md-marker { font-size: 0; } .message-box .md-link { color: var(--accent); }
 .message-tools { display: flex; gap: 2px; margin-right: auto; }
 .room-desktop .message-composer .btn {
   justify-self: end; font-size: var(--text-sm); padding: 6px 14px; border-radius: 9px;

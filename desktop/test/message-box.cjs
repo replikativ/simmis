@@ -56,7 +56,15 @@ async function run() {
     await clear();
     await paste({'text/plain':'Plan first second', 'text/html':'<b style="font-weight:normal"><h2>Plan</h2><p>See <a href="https://example.com/">this</a> <b>now</b></p><ul><li>first</li><li>second</li></ul></b>'});
     await says('**Plan**\n\nSee [this](https://example.com/) **now**\n\n- first\n- second');
+    // Away from the cursor a link shows its words only.
+    const line = box.locator('.cm-line').filter({hasText:'See'});
+    assert.equal(await line.locator('.md-link').first().evaluate(n => getComputedStyle(n).color === getComputedStyle(n.closest('.cm-line')).color), false);
+    assert.deepEqual(await line.locator('.md-marker').evaluateAll(ns => [...new Set(ns.map(n => getComputedStyle(n).fontSize))]), ['0px']);
+    assert.ok((await line.locator('.md-marker').allTextContents()).join('').includes('https://example.com/'));
     if (process.env.SHOTS) await page.screenshot({path: process.env.SHOTS + '/message-box.png'});
+    await clear();
+    await paste({'text/plain':'x', 'text/html':'<p>Run</p><pre>a  \n\n\n\n  b</pre>'});
+    await says('Run\n\n```\na  \n\n\n\n  b\n```');
     await clear();
     await paste({'text/plain':'a < b', 'text/html':'<span style="color:red">a &lt; b</span>'});
     await says('a < b');
@@ -71,7 +79,11 @@ async function run() {
     // Mentions still complete, and the message arrives as it looked.
     await page.keyboard.type('@ad');
     await page.locator('.composer-menu').getByText('@ada').waitFor();
-    await input.press('Enter');
+    await page.keyboard.down('Enter');
+    await says('@ada ');
+    // Holding the key down does not send it.
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
     await says('@ada ');
     await page.keyboard.type('**bold** news');
     await input.press('Enter');

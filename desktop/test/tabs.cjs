@@ -75,9 +75,9 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     assert.equal(await pane(1).getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value),'Other draft');
     await tab(room+'~1').locator('.tab-title').dragTo(pane(0).locator('.column-content'));
     await order([['inbox',room,room+'~1']]);
-    assert.equal(await draft.inputValue(),'Other draft');
+    assert.equal(await draft.evaluate(n=>n.closest('simmis-message-box').value),'Other draft');
     await tab(room).locator('.tab-title').click();
-    assert.equal(await draft.inputValue(),'Keep this draft');
+    assert.equal(await draft.evaluate(n=>n.closest('simmis-message-box').value),'Keep this draft');
     await button('Unpin Research studio').click();
     await button('Close Research studio').waitFor();
     await p.locator('.tab-drop-marker').waitFor({state:'hidden'});

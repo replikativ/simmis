@@ -74,7 +74,9 @@
 (defn- markdown-of
   "The Markdown of a page fragment. Only what a message can show is kept."
   [^js node]
-  (letfn [(inside [^js node] (str/join (map text (array-seq (.-childNodes node)))))
+  ;; Code stands as it is, and joins the rest only at the end.
+  (let [code (volatile! [])]
+   (letfn [(inside [^js node] (str/join (map text (array-seq (.-childNodes node)))))
           (marked [mark ^js node]
             ;; Marks next to a space do nothing.
             (let [all (inside node) inner (str/trim all)]
@@ -95,7 +97,8 @@
                 ("I" "EM") (marked "_" node)
                 ("S" "DEL" "STRIKE") (marked "~~" node)
                 "CODE" (marked "`" node)
-                "PRE" (str "\n\n```\n" (str/trimr (.-textContent node)) "\n```\n\n")
+                "PRE" (do (vswap! code conj (str/replace (.-textContent node) #"\n+$" ""))
+                          (str "\n\n```\n\u0000" (dec (count @code)) "\u0000\n```\n\n"))
                 "A" (let [href (or (.getAttribute node "href") "") label (str/trim (inside node))]
                       (if (and (re-matches web href) (not= label href) (not= "" label)) (str "[" label "](" href ")") (if (= "" label) "" (inside node))))
                 "UL" (str "\n\n" (items node false) "\n\n")
@@ -105,7 +108,8 @@
                 ("P" "DIV" "TR" "TABLE" "SECTION" "ARTICLE") (block (inside node))
                 ("TD" "TH") (str (inside node) " ")
                 (inside node))))]
-    (-> (inside node) (str/replace #"[ \t]+\n" "\n") (str/replace #"\n{3,}" "\n\n") str/trim)))
+     (-> (inside node) (str/replace #"[ \t]+\n" "\n") (str/replace #"\n{3,}" "\n\n") str/trim
+         (str/replace #"\u0000(\d+)\u0000" (fn [[_ n]] (nth @code (js/parseInt n))))))))
 
 (defn- formatted
   "Markdown for text on the clipboard that has any formatting, else nil."
@@ -141,6 +145,8 @@
        (.of keymap (.concat #js [] historyKeymap defaultKeymap))
        (.highest Prec (.domEventHandlers EditorView
                         #js {:paste paste!
+                             ;; Holding Enter down after completing a name must not send the message.
+                             :keydown (fn [^js event _] (and (= "Enter" (.-key event)) (.-repeat event) (not (.-shiftKey event))))
                              ;; CodeMirror would write the text of a dropped file into the message.
                              :drop (fn [^js event _]
                                      (boolean (some #(or (= "Files" %) (= transfer/reference-type %)) (array-seq (.. event -dataTransfer -types)))))}))

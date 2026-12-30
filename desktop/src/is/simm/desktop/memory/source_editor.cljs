@@ -51,6 +51,12 @@
   (let [state (.-state view)
         doc (.-doc state)
         line (.lineAt doc (.. state -selection -main -head))
+        away? (fn [from to] (or (< to (.-from line)) (> from (.-to line))))
+        ;; The words of a link stay, when it has any. A page of a Memory shows its links by itself.
+        link-part (fn [^js node]
+                    (let [^js link (some-> node .-node .-parent) ^js marks (when (= "Link" (some-> link .-name)) (.getChildren link "LinkMark"))]
+                      (when (and marks (.getChild link "URL") (away? (.-from link) (.-to link))
+                                 (< (.-to (aget marks 0)) (.-from (aget marks 1)))) "md-marker")))
         marks #js []]
     (.iterate (syntaxTree state)
               #js {:enter
@@ -63,7 +69,9 @@
                                    ("ATXHeading3" "ATXHeading4") "md-h3"
                                    ("HeaderMark" "EmphasisMark" "CodeMark" "StrikethroughMark")
                                    (when (and (not= "FencedCode" (some-> node .-node .-parent .-name))
-                                              (or (< to (.-from line)) (> from (.-to line)))) "md-marker")
+                                              (away? from to)) "md-marker")
+                                   "Link" (when (and (not wiki?) (some-> node .-node (.getChild "URL"))) "md-link")
+                                   ("LinkMark" "URL" "LinkTitle") (when-not wiki? (link-part node))
                                    nil)]
                        (when (and class (< from to))
                          (.push marks (.range (.mark Decoration #js {:class class}) from to)))
