@@ -273,7 +273,9 @@ added there.
   One person can follow several drives under one account or connect several
   accounts. Each selection has its own history and checkpoint. Removing
   a permission closes every selection under it, including pending previews,
-  while other accounts stay available. Leaving Settings clears previews.
+  while other accounts stay available. Filter paths only within the checked
+  inventory. Filtering keeps the original one-minute expiry. Leaving Settings
+  clears the preview and filter together.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   Only a separate R18 attachment can give a room access. No Git, agent,
   simulation or write access through a read connection. A separate personal
@@ -391,8 +393,9 @@ added there.
   | Conflict | The provider refused the update, the file disappeared or became restricted, or a new revision differs from the accepted bytes. |
 
   Refresh follows the provider and retains an unresolved local commit
-  independently. Let the owner download either version after checking
-  current access. Keep the provider version by closing exactly this
+  independently. List unresolved files first. After checking current
+  access, show both versions when available and let the owner download
+  either one. Keep the provider version by closing exactly this
   attempt, or review the local bytes against the new revision for sync.
   A new proposal can also resolve it. Recheck by reading
   after a restart or lost response. Never automatically resend a write.

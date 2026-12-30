@@ -8,6 +8,17 @@
   ;; listings and content have a shorter preview window.
   (if (:page reply) 300000 60000))
 
+;; Filtering changes the presentation, never the lifetime of a preview.
+(defn filter-mirror [state view-id query]
+  (if (and view-id (= view-id (get-in state [:enquiries :mirror-reply :view-id])))
+    (assoc-in state [:enquiries :mirror-reply :query] query)
+    state))
+
+(defn expire-mirror [state location view-id]
+  (if (and view-id (= view-id (get-in state [:enquiries location :view-id])))
+    (update state :enquiries dissoc location)
+    state))
+
 (defn forget-sources [state]
   (cond-> (update state :enquiries dissoc :room-mail :external :mirror-reply :room-mirror-reply)
     (get-in state [:enquiries :activity :data :schedule])
