@@ -95,6 +95,10 @@
         (recur (into items rows) next-token (conj seen token))
         (into items rows)))))
 
+(defn calendar-reader [token valid?]
+  (fixed-reader "https://www.googleapis.com" #"/calendar/v3/calendars/[a-zA-Z0-9._%~-]+/events"
+                #(do (check (valid?) :unavailable) token)))
+
 (defn workspace-check! [token permission]
   ;; Probe only the service, without reading event text or listing files.
   (case permission

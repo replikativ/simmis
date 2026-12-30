@@ -5,6 +5,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [is.simm.desktop.google-read :as google]
+            [is.simm.desktop.google-calendar :as calendar]
             [is.simm.desktop.mail :as mail]
             [is.simm.desktop.private-store :as private]
             [is.simm.desktop.mail-format :as fmt :refer [check]]
@@ -282,6 +283,7 @@
                      (google/workspace-check! token permission))
                    {:subject subject
                     :transport (case permission
+                                 :calendar-read (calendar/transport token valid?)
                                  :mail-read fetch
                                  :mail-send (fn [thread message]
                                               ((requiring-resolve 'is.simm.desktop.mail-send/gmail!) token thread message))
@@ -292,6 +294,7 @@
                 (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret])))
     {:person person :provider :google :label "Google" :address address
      :permission permission :description description :binding [client-id required]
+     :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
      :begin (fn [redirect state]
               (let [verifier (pkce)]
                 {:url (authorize client-id redirect state verifier required "offline") :challenge verifier}))

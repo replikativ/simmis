@@ -18,6 +18,7 @@
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
+            [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
@@ -354,6 +355,7 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
+        calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
         accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
@@ -403,6 +405,7 @@
       external (assoc :external (connections/response host external))
       connection (assoc-in [:settings :connections] connection)
       (:build host) (assoc :build (:build host))
+      calendars (assoc-in [:settings :calendars] calendars)
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
@@ -527,8 +530,11 @@
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
+        calendar-request (case uri "/observe" (:activity data) "/command" data nil)
         version #(cond-> {:directory (ops/directory-version host)
                            :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
+                   (and (:calendars host) (= :calendar (:op calendar-request)))
+                   (assoc :schedule ((get-in host [:calendars :version]) (:room calendar-request)))
                    (= uri "/observe")
                    (assoc :controlled (controlled-mail/observations host signed-in data)
                           :room-pages (controlled-mail/room-pages host signed-in data)
@@ -600,6 +606,10 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (= uri "/room-calendar")
+      (respond (if-let [change! (get-in host [:calendars :change!])]
+                 (change! signed-in #(= signed-in (:actor (active host token))) data)
+                 {:error :denied}))
       (= uri "/connections")
       (respond (connect! host exchange token signed-in data (:external-accounts host) "connections"))
       (= uri "/conversation-source")
@@ -883,12 +893,9 @@
       (subs (.formatHex (java.util.HexFormat/of)
                         (.digest (java.security.MessageDigest/getInstance "SHA-256") (Files/readAllBytes (.toPath file)))) 0 16))))
 
-(defn serve! [host port ready!]
+(defn- serve-ready! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :build (build) :reviewing (atom #{}) :clients (atom {}) :links (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
-          host (assoc host :external-accounts
-                      (external/service (assoc host :wake! #(some-> (get @(:streams host) %) channel/invalidate!))
-                                        (:private-root host) (:credential-key host) (:account-offers host)))
+    (let [host (assoc host :build (build) :clients (atom {}) :links (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
@@ -922,6 +929,22 @@
           (when (realized? live) (live/close! @live))
           (.stop server 0)
           (.shutdownNow executor))))))
+
+(defn serve! [{:keys [streams room-calendars] :as host} port ready!]
+  (let [wake! #(run! channel/invalidate! (vals @streams))
+        calendar-owners (set (keep #(get-in % [:connection :person]) (vals room-calendars)))
+        changed! (fn [actor]
+                   (if (calendar-owners actor) (wake!) (some-> (get @streams actor) channel/invalidate!)))
+        host (assoc host :reviewing (atom #{}))
+        host (assoc host :external-accounts
+                    (external/service (assoc host :wake! changed!)
+                                      (:private-root host) (:credential-key host) (:account-offers host)))]
+    (if (seq room-calendars)
+      (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
+                                             #(System/currentTimeMillis))]
+        (with-open [service (:service calendars)]
+          (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)))
+      (serve-ready! host port ready!))))
 
 (defn- setting
   "An EDN environment variable, checked."
@@ -1041,10 +1064,8 @@
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))
                     hear! (when speech-secret
                             (meeting/listener speech-secret (partial ops/hear! instance (partial meeting/conference-id id))))
-                    calendar (room-calendar/service (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")
-                                                    #(run! channel/invalidate! (vals @streams)))]
-                (with-open [calendars (:service calendar)
-                            mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to vectors of private mail sources")
+                    calendars (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")]
+                (with-open [mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to vectors of private mail sources")
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire! recordings
                                                     (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
@@ -1061,7 +1082,7 @@
                                   :link-card (link-card/cards)
                                   :telegram-files {:fetch media/fetch :send! media/send!}
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
-                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
+                                  :room-calendars calendars :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams

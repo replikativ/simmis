@@ -538,6 +538,7 @@
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization]))
+               :calendar (get-in q [:settings :calendars room]) :calendar-reply (get-in q [:calendar-replies room])
                :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])

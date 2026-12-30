@@ -1,9 +1,6 @@
 # Google Workspace pilot
 
-These optional operator tools use an externally supplied short-lived OAuth access
-token in a private local file outside all Memories and working copies. Only the
-operator or service running the tool should have access. Use test data, rotate
-tokens externally and review [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
+Use test data and review [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 and verification requirements before using real accounts.
 
 ## A calendar for a room
@@ -14,16 +11,43 @@ Use a dedicated identity. [Calendar permissions](https://developers.google.com/w
 such as `calendar.events.readonly` can cover more than the selected calendar.
 
 Set the desktop host environment variable `SIMMIS_ROOM_CALENDARS` to an EDN map.
-Replace the room UUID, calendar ID and absolute path with real values. Restart
-to change or remove a selection. Unset the variable to disable all polling.
+Replace the room UUID, calendar ID and connection details with real values.
+Restart to change or remove a selection. Unset the variable to disable all polling.
+
+### Share through a connected account
+
+Offer [calendar access](external-accounts.md) with `:permission :calendar-read`
+to the room owner. Use that person's ID and primary address below. The Google
+adapter accepts secondary calendar IDs ending in `@group.calendar.google.com`.
 
 ```clojure
 {"5253e211-a4b4-4788-a428-52d078c0a4a5"
  {:calendar "team-calendar-id@group.calendar.google.com"
-  :token-file "/run/simmis/team-calendar.access"
+  :connection {:person "00000000-0000-0000-0000-000000000001"
+               :provider :google :address "ada@example.invalid"}
   :titles? false
   :room-calls? true}}
 ```
+
+Connect in **Personal settings → Connections → External accounts**. No events
+are shared yet. In **Room settings → Team calendar**, choose **Share calendar
+in Timelines**. Check the account, calendar, fields and audience on the paired
+terminal. Type `SHARE` only if everyone who can read the room now or later
+should see the schedule.
+
+Sharing continues after sign-out. **Stop sharing calendar** ends it without
+disconnecting the account. Changing owners, removing or replacing the permission,
+or restarting the host also ends sharing. A new approval is then required.
+
+### Operator-managed alternative
+
+For an operator-managed calendar replace the entire `:connection` entry with
+`:token-file "/run/simmis/team-calendar.access"`. This explicitly starts polling
+at host startup without a room review. Only the operator or service should have
+access to this short-lived OAuth token file. Keep it outside Memories and working
+copies and rotate it externally. The same file precautions apply to Drive below.
+
+### Read the schedule
 
 Open **Timelines → Calendar**. Month shows event counts and opens a day. The
 host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)

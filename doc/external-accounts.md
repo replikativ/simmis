@@ -50,12 +50,13 @@ It requires the verified email and checks the provider account ID again on renew
 | --- | --- | --- |
 | `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
 | `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
-| `:calendar-read` | `calendar.events.readonly` | Check the type of the primary calendar's events response |
+| `:calendar-read` | `calendar.events.readonly` | Access check and separately approved team calendar in Timelines |
 | `:drive-read` | `drive.readonly` | Check the root folder ID |
 
 Calendar and Drive permissions can cover more than one calendar or folder.
-[Room timelines and staged imports](workspace-import.md) still use their own
-operator configuration. Connecting these permissions only tests access.
+The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
+to offer. The person must own the room and approve sharing there separately.
+Drive still uses an operator token file for staged imports.
 
 The host encrypts each refresh credential separately. Keep the host key
 across restarts. Disconnect before removing an offer or rotating the client.

@@ -192,6 +192,31 @@
                          (when (not= tab pane) (dispatch! [:layout :open tab]))
                          (dispatch! [:source tab {:op :program}]))))))))
 
+(defn- team-calendar [room {:keys [calendar calendar-reply]} dispatch!]
+  (when-let [{:keys [provider address calendar titles? room-calls? revision sharing observed]} calendar]
+    (el/div {:class "memory-links"}
+      (el/h3 {} "Team calendar")
+      (el/p {} (str (name provider) " · " address " · " calendar))
+      (el/p {:class "team-note"}
+        (str "All current and future readers see "
+             (if titles? "times and event titles" "busy times")
+             (when room-calls? " and links to room calls")
+             " in Timelines. Private events show only busy times. Sharing continues after sign-out until stopped or this host restarts."))
+      (when sharing
+        (el/p {:role "status"} (if observed
+                                 (str "Last updated " (.toLocaleString (js/Date. observed)))
+                                 "Waiting for a complete calendar update.")))
+      (if revision
+        (el/button {:class "thread-action" :disabled (boolean (:pending calendar-reply))
+                    :on-click #(dispatch! [:room-calendar (if sharing {:room room :stop sharing}
+                                                             {:room room :revision revision})])}
+          (if sharing "Stop sharing calendar" "Share calendar in Timelines"))
+        (el/p {:class "team-note"} "Connect calendar access in Personal settings first."))
+      (when (:pending calendar-reply)
+        (el/p {:role "status"} (if sharing "Stopping…" "Confirm on your paired terminal.")))
+      (when (:error calendar-reply)
+        (el/p {:role "alert"} "Could not change sharing. Check the account and room settings.")))))
+
 (defn view [{:keys [workspace pane directory waiting] :as state} dispatch!]
   (let [id (layout/room pane)]
     (el/div {:class "room-preferences room-settings"}
@@ -213,6 +238,7 @@
                         (str " " label " · anyone in a call can turn it off"))))
                   [["transcript" (:captions? info) (:offer-captions? info) "Write down what is said"]
                    ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
+      (team-calendar id state dispatch!)
       (external/settings state (navigation/room-info directory id) dispatch!)
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}

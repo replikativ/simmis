@@ -7,6 +7,7 @@
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.period :as period]
             [is.simm.desktop.room-calendar :as calendar]
+            [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.server-test :as server]
             [jsonista.core :as json])
   (:import [java.lang ProcessBuilder$Redirect]
@@ -50,7 +51,7 @@
             room (str (random-uuid))
             day "2026-04-02"
             now (:from (period/coordinates {:date day}))
-            refresh #(calendar/observe fetch selection now)
+            refresh #(google-calendar/observe fetch selection now)
             snapshot (atom (refresh))]
         (#'server/with-server
           (fn [post port]
