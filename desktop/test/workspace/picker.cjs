@@ -72,6 +72,12 @@ async function run() {
       page.once('dialog', dialog => dialog.accept());
       await button('Withdraw access').click();
       await page.getByRole('button', {name:/^Open Quarterly plans · /}).waitFor({state:'detached'});
+      await page.locator('button.shell-actor').click();
+      await page.getByText('Schedule private refreshes', {exact:true}).click();
+      await confirm('Start scheduled refresh');
+      await page.getByText(/Last refreshed/).waitFor({timeout:30000});
+      await button('Stop scheduled refresh').click();
+      await page.getByText('Schedule private refreshes', {exact:true}).waitFor();
     }
     assert.deepEqual(errors, []);
   } finally {

@@ -12,6 +12,7 @@
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
             [is.simm.desktop.mirror-store :as mirror]
+            [is.simm.desktop.mirror-sync :as mirror-sync]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
             [is.simm.desktop.graph-connection :as graph-connection]
@@ -1180,4 +1181,76 @@
         (reset! denied "b")
         (is (thrown? Exception (mirror/inspect host :test scan valid head nil)))
         (is (thrown? Exception (mirror/preview host :test scan valid head "a"))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest approved-mirror-refresh-resumes-and-cancels
+  (let [root (.toFile (Files/createTempDirectory "scheduled" (make-array FileAttribute 0)))
+        clock (atom 100)
+        actor (str (random-uuid))
+        now #(deref clock)
+        answer (atom :id)
+        item {:id "mirror" :revision "one" :label "Private label" :selection {:folder "private-folder"}
+              :target {:provider :example :address "private@example.invalid" :person actor}}
+        roster (atom [item])
+        host (assoc (mirror-host root) :wake! identity :reviewers {actor #(@answer %)}
+                    :reviewing (atom #{}) :external-accounts {:selections #(when (= actor %) @roster)})
+        request (assoc (select-keys item [:id :revision]) :action :schedule)
+        calls (atom 0)
+        work (atom (fn [_ valid?] (when (valid?) (swap! calls inc) {:head "new"})))
+        service #(mirror-sync/service host now (fn [item valid?] (@work item valid?)))
+        first-run (service)
+        approve #((:change! %) actor (constantly true) request)
+        task #((:status %) actor item)]
+    (try
+      ((:tick! first-run))
+      (is (zero? @calls))
+      (is (:error ((:change! first-run) actor (constantly false) request)))
+      (reset! answer (constantly ""))
+      (is (= :declined (:error (approve first-run))))
+      (reset! answer :id)
+      (is (:changed (approve first-run)))
+      (is (nil? ((:status first-run) "someone-else" item)))
+      (is (not (re-find #"private-folder|private@example|Private label" (slurp (io/file root "mirror-sync.sealed")))))
+      ((:stop! first-run))
+      (let [resumed (service)
+            start (task resumed)
+            tick (:tick! resumed)
+            cancel (assoc request :stop (:approval start))]
+        (is (string? (:approval start)))
+        (is (:error (approve resumed)))
+        (is (:error ((:change! resumed) "someone-else" (constantly true) cancel)))
+        (tick)
+        (tick)
+        (is (= 1 @calls))
+        (is (= @clock (:last-success (task resumed))))
+        (reset! work (fn [& _] (throw (ex-info "Offline" {}))))
+        (swap! clock + mirror-sync/interval)
+        (tick)
+        (is (:failed? (task resumed)))
+        (is (= 100 (:last-success (task resumed))))
+        (let [entered (promise) release (promise) delivered (promise)]
+          (reset! work (fn [_ valid?]
+                         (deliver entered (valid?))
+                         (deref release 5000 nil)
+                         (deliver delivered (valid?))
+                         {:head "too late"}))
+          (swap! clock + mirror-sync/interval)
+          (let [pending (future (tick))]
+            (try
+              (is (true? (deref entered 3000 nil)))
+              (is (:changed ((:change! resumed) actor (constantly true) cancel)))
+              (finally (deliver release true)))
+            (is (false? (deref delivered 3000 nil)))
+            (deref pending 3000 nil)))
+        (is (nil? (task (service))))
+        (is (:changed (approve resumed)))
+        (is (:error ((:change! resumed) actor (constantly true) cancel)))
+        (reset! roster [(assoc item :revision "new")])
+        (tick)
+        (is (nil? (task resumed)))
+        (reset! roster [item])
+        (is (:changed (approve resumed)))
+        (swap! clock + mirror-sync/lifetime)
+        (tick)
+        (is (nil? (task (service)))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

@@ -209,6 +209,19 @@ you can add mirrors without changing the host configuration.
    one minute or when you leave Settings. Refresh again to reopen the
    list or see source changes.
 
+### Schedule private refreshes
+
+Under a saved mirror, open **Schedule private refreshes**. Confirm with
+your password or paired terminal. The first check is due immediately.
+The host then checks every 15 minutes for seven days, including after
+you sign out or restart the host. Settings shows the next check, expiry
+and last successful refresh. A failed attempt leaves the published
+version unchanged. A busy host will try again.
+
+Choose **Stop scheduled refresh** to cancel, including during a download.
+Disconnecting the account or removing the mirror ends the schedule.
+A new version stays private until you review it for a room.
+
 ### Multiple drives and accounts
 
 For example, add your work and consulting accounts in Settings. Choose
@@ -288,8 +301,8 @@ does not read the entire drive. On loss of access, previews fail closed.
 The Drive, Dropbox and Graph fixtures exercise code exchange, renewal, identity
 checks and downloads through the production adapters. Use test accounts to
 verify your deployment. The test transports cannot be selected
-from the browser or host configuration. Scheduled refresh, history browsing,
-controlled sharing and revision-bound reads for Runs remain planned.
+from the browser or host configuration. History browsing and revision-bound
+reads for Runs remain planned.
 
 ### Verify Drive on a test deployment
 
