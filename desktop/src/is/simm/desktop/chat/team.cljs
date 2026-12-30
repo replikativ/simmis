@@ -366,7 +366,7 @@
                         (when issue (issues/room-card state dispatch! issue))
                         (requests/view state dispatch! asked)
                         (mapv #(reviews/card dispatch! %) cards)
-                        (mapv #(tried/card dispatch! info %) (:tried model-run))
+                        (mapv #(tried/card dispatch! info (assoc % :run (:run model-run))) (:tried model-run))
                         (when (and discussion (not root) (not (session/only-answered? chat message)))
                           (discussion-link pane dispatch! id discussion))
                         (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))

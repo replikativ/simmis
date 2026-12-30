@@ -521,6 +521,7 @@
             all (versions proposal)
             {:keys [shown against after base]} (sides repository proposal version)
             oid (:simmis.version/oid shown)
+            origin (some-> (first all) :simmis.version/step edn/read-string :origin)
             commits (reverse (map #(commit-of conn (:oid %))
                                   (:commits (reachable/new-commits objects [oid] (when against [(oid-of conn against)]) #{}))))]
         (cond-> (assoc (summary proposal)
@@ -536,6 +537,7 @@
                        :commit-count (count commits)
                        :changes (exchange/changes conn base {:after after :strict? false :only path
                                                               :max-text (if path (* 2 1024 1024) shown-text)}))
+          origin (assoc :origin origin)
           (:simmis.proposal/parent proposal)
           (assoc :builds-on (some-> (proposal-at repository (:simmis.proposal/parent proposal)) summary
                                     (select-keys [:id :title :status])))

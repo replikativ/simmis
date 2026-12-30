@@ -62,6 +62,19 @@
   [text]
   (str/replace text #"[ \t]+\^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}[ \t]*$" ""))
 
+(defn- web-host [href]
+  (when (re-find #"(?i)^https?://" href)
+    (try (not-empty (.-host (js/URL. href))) (catch :default _ nil))))
+
+(defn- web-link
+  "Opens another site, only when somebody chooses it. Where it leads is said unless its text does."
+  [href host text label]
+  (el/span {}
+    (el/a {:class "web-link" :href href :title href :target "_blank" :rel "noopener noreferrer"
+           :on-click (fn [e] (.stopPropagation e))}
+      label)
+    (when-not (#{href (str/replace href #"^http://" "")} text) (el/span {:class "web-host"} (str " (" host ")")))))
+
 (defn view [source & [wiki]]
   (letfn [(nodes [tokens depth]
             (vec (map-indexed (fn [i token]
@@ -75,7 +88,9 @@
                                  (el/button {:class "wiki-link" :type "button" :data-peek (some-> dest preview-address pr-str)
                                              :on-click (fn [e] (.stopPropagation e) ((:open! wiki) dest))}
                                    (children))
-                                 (.-raw token))
+                                 (if-let [host (web-host (.-href token))]
+                                   (web-link (.-href token) host text (children))
+                                   (.-raw token)))
                         ;; Only pictures of the same Memory, never from an address on the web.
                         "image" (or (picture wiki (.-href token) true text i) (.-raw token))
                         "space" nil

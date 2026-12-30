@@ -771,7 +771,11 @@ is called a simulation in Simmis becomes a use of these.
   angles in one picture, with one model call only when a question is asked.
   `art_test/a-sheet-in-the-runs-interpreter`, `camera_test/several-angles-of-one-frame`,
   `world_tools_test/several-angles-use-one-question`
-* **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
+* **S4** Copies are never merged. A person can save one action tried at the start of a published model in a new
+  draft (D3). The action and inputs come from the recorded trial, at its Memory revision. A reviewer who can
+  still read the Run sees the figures behind the first draft and comparable trials in that answer. Acceptance
+  checks the action again (C5). **Gap:** selecting several steps or a decision made during live play.
+  `work_test/order-stock-from-a-copy`, `desktop/test/work.cjs`
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.
   `worlds_test/rules-know-no-chance-of-their-own`
@@ -913,10 +917,9 @@ behind it can be replaced.
   middle and goes on from a copy in another place. What came of the work is read as people read it, and not from the
   script of the agent, so that the same checks can judge a real one (T8).
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
-  `work_test/a-colleague-leaves`
-  The first two leave their company in one folder, and the desktop opens it. Each of its people finds in the browser
+  `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
+  The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-  **Gap:** stock is not ordered yet.
 * **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
   whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
 
@@ -924,7 +927,7 @@ behind it can be replaced.
 |---|---|---|
 | An inquiry becomes a customer record | An agent reads a message and drafts a record, a person corrects and proposes it, another accepts it, others find it (C1, C6, D3) | tested |
 | A tool is lent and comes back | An agent asks, a person says yes, the owner allows it for the room (C2, C3, C5) | tested |
-| Stock is ordered | Two plans meet the same customers in a simulation, and the better one is proposed (S6, D3) | S4 to take the plan over from a copy |
+| A purchase order is prepared | Two packs meet the same demand. Kim proposes the one that fills every request and Sam accepts it (S4, S6, D3, C5) | Sending it to a supplier is a separate effect (C4) |
 | An invoice is checked, posted and corrected | An agent compares it with the order, a person posts it, a second entry corrects it (M4) | tested, C4 and M6 for an agent to post it |
 | A colleague leaves | Their rooms, Memories and recurring work get a new owner, and their agents start afresh (R4, R6, R9, A5) | tested |
 

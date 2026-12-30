@@ -1305,7 +1305,7 @@ async function media(page, call, ref) {
   };
   const save = cmd => act('save-file',{'create-only':true,...cmd});
   for (const [path,base64] of Object.entries(files)) save({path,base64});
-  save({path:'Media/Pictures.md',base64:Buffer.from('# Pictures\n\n![A dot](Dot.png)\n\n![[Media/Dot.png]]\n\n![Elsewhere](https://example.com/x.png)\n').toString('base64')});
+  save({path:'Media/Pictures.md',base64:Buffer.from('# Pictures\n\n![A dot](Dot.png)\n\n![[Media/Dot.png]]\n\n![Elsewhere](https://example.com/x.png)\n\nSee https://example.com/page or [the notes](https://example.com/notes), not [this](javascript:alert(1)).\n').toString('base64')});
   const open = async path => {
     await page.locator(`[data-file="${path}"]`).first().click();
   };
@@ -1324,6 +1324,10 @@ async function media(page, call, ref) {
   await open('Media/Pictures.md');
   await page.waitForFunction(() => { const all = [...document.querySelectorAll('.note-picture')]; return all.length === 2 && all.every(x => x.naturalWidth === 1); });
   await page.getByText('![Elsewhere](https://example.com/x.png)').waitFor();
+  const web = page.locator('.reading-view .web-link');
+  assert.deepEqual(await web.evaluateAll(xs => xs.map(x => [x.textContent, x.getAttribute('href'), x.target, x.rel])),
+    [['https://example.com/page','https://example.com/page','_blank','noopener noreferrer'],['the notes','https://example.com/notes','_blank','noopener noreferrer']]);
+  assert.deepEqual(await page.locator('.reading-view .web-host').allTextContents(), [' (example.com)']);
   await back();
   act('arrange-files',{kind:'delete',files:[...Object.keys(files),'Media/Pictures.md'].map(path => ({path}))});
   // The next step drops files on this listing.
