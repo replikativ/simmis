@@ -269,18 +269,49 @@
              (is (= [["Drill" "Elena Example" :back] ["Ladder" "Elena Example" :out]] (loans host sam place)))
              (in-order host))))))))
 
+(defn prepare-invoice! [host {:keys [sam place]}]
+  (write! host sam place :save-file {:path "Orders/Drill bits.md" :text "# Drill bits\n\n10 boxes at 8.00 from Nordic Tools.\n\nTotal: 80.00\n"})
+  (write! host sam place :save-file {:path "Invoices/Nordic 114.md" :text "# Invoice 114\n\nFor [[Drill bits]], 10 boxes at 9.00.\n\nTotal: 90.00\n"}))
+
+(defn journal [host {:keys [kim place]}]
+  (:rows (c/call! host kim :book-report (assoc place :view "journal" :through "2026-12-31"))))
+
+(defn correct-invoice!
+  "Rehearse a posting mistake in the invented company. Only Sam may post."
+  [host {:keys [sam kim place] :as company}]
+  (let [entry (fn [note amount]
+                (assoc place :date "2026-12-20" :note note
+                       :lines (str "Expenses:Stock " amount "\nLiabilities:Suppliers -" amount)))
+        original (entry "Invoice 114" "90.00")]
+    (if-not (= :denied (c/refused host kim :post-entry original))
+      ["Kim must not be allowed to post"]
+      (do
+        (do! host sam :post-entry original)
+        (let [wrong (:id (some #(when (= "Invoice 114" (:narration %)) %) (journal host company)))]
+          (do! host sam :reverse-entry (assoc place :entry wrong :date "2026-12-21")))
+        (do! host sam :post-entry (entry "Invoice 114, corrected" "80.00"))
+        []))))
+
+(defn invoice-problems [host {:keys [kim place] :as company}]
+  (let [rows (journal host company)
+        balance #(get-in (ops/invoke! host kim :book-report (assoc place :through "2026-12-31" :view "ledger" :account %))
+                         [:rows 0 :running])]
+    (cond-> (disorder host company ["Nordic" "Drill"])
+      (not= ["80.00" "-80.00"] (map balance ["Expenses:Stock" "Liabilities:Suppliers"]))
+      (conj "Wrong stock or supplier balance")
+      (not= (sort ["Opening capital" "Invoice 114" "Reversal: Invoice 114" "Invoice 114, corrected"])
+            (sort (map :narration rows)))
+      (conj "The journal must keep the original, reversal and correction")
+      (not= ["Invoice 114"] (map :narration (filter :reversed? rows))) (conj "Wrong entry reversed")
+      (not= ["Reversal: Invoice 114"] (map :narration (filter :reverses? rows))) (conj "Missing reversal"))))
+
 (deftest an-invoice-is-checked-posted-and-corrected
   (c/with-company {:prepare front-desk}
-    (fn [{:keys [sam kim place open] :as company}]
+    (fn [{:keys [kim place open] :as company}]
       (open
        (fn [host]
-         (let [memory (:memory place)
-               book (fn [actor args] (ops/invoke! host actor :book-report (merge place {:through "2026-12-31"} args)))
-               balance (fn [account] (:running (first (:rows (book kim {:view "ledger" :account account})))))
-               post! (fn [note amount] (do! host sam :post-entry (assoc place :date "2026-12-20" :note note
-                                                                         :lines (str "Expenses:Stock " amount "\nLiabilities:Suppliers -" amount))))]
-           (write! host sam place :save-file {:path "Orders/Drill bits.md" :text "# Drill bits\n\n10 boxes at 8.00 from Nordic Tools.\n\nTotal: 80.00\n"})
-           (write! host sam place :save-file {:path "Invoices/Nordic 114.md" :text "# Invoice 114\n\nFor [[Drill bits]], 10 boxes at 9.00.\n\nTotal: 90.00\n"})
+         (prepare-invoice! host company)
+         (let [memory (:memory place)]
            (testing "the assistant compares the invoice with the order and the book"
              (let [answer (ask! host kim company "Is invoice 114 right?"
                                 [(constantly ["shell" {:command (str "cat '/memories/" memory "/Invoices/Nordic 114.md'")}])
@@ -289,18 +320,11 @@
                                  (fn [[invoice order journal]]
                                    (let [[billed ordered] (map #(second (re-find #"(?m)^Total: (.+)$" %)) [invoice order])]
                                      (str "Billed " billed ", ordered " ordered ", entries " (str/join ", " (map :narration (:rows journal))))))])]
-               (is (= "Billed 90.00, ordered 80.00, entries Opening capital" (:text answer)))))
-           (testing "only somebody who may edit the Memory posts it"
-             (is (= {:error :denied} (ops/invoke! host kim :post-entry (assoc place :command (c/id) :date "2026-12-20" :note "Invoice 114"
-                                                                              :lines "Expenses:Stock 90\nLiabilities:Suppliers -90"))))
-             (post! "Invoice 114" "90.00"))
-           (testing "a second entry takes the wrong one back, and both stay"
-             (let [wrong (:id (some #(when (= "Invoice 114" (:narration %)) %) (:rows (book sam {:view "journal"}))))]
-               (do! host sam :reverse-entry (assoc place :entry wrong :date "2026-12-21")))
-             (post! "Invoice 114, corrected" "80.00")
-             (is (= ["80.00" "-80.00"] (map balance ["Expenses:Stock" "Liabilities:Suppliers"])))
-             (is (= 4 (count (:rows (book kim {:view "journal"}))))))
-           (is (= [] (disorder host company ["Nordic" "Drill"])))))))))
+               (is (= "Billed 90.00, ordered 80.00, entries Opening capital" (:text answer))))))
+         (is (= ["Opening capital"] (map :narration (journal host company))))
+         (is (some #{"Missing reversal"} (invoice-problems host company)))
+         (is (= [] (correct-invoice! host company)))
+         (is (= [] (invoice-problems host company))))))))
 
 (deftest a-colleague-leaves
   (c/with-company {:prepare front-desk}

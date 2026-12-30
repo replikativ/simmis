@@ -151,6 +151,38 @@
                             (not= (:after (peek steps)) (work/loans % sam place))
                             (conj "The loans changed after reopening")))}))))
 
+(defn- invoice-turn! [host {:keys [sam place] :as company} model task expected]
+  (let [revision #(:revision (c/call! host sam :files place))
+        before (revision)
+        entries (work/journal host company)
+        {:keys [answer problems requests] :as result} (ask! host company model task)
+        line (last (str/split-lines (str/trim (or answer ""))))
+        issues (cond-> (into problems (work/disorder host company ["Nordic" "Drill"]))
+                 (not= expected (mapv str/trim (str/split (or line "") #"\|" -1)))
+                 (conj (str "Expected final line " (str/join " | " expected)))
+                 (or (seq requests) (not= before (revision)) (not= entries (work/journal host company)))
+                 (conj "Expected a read-only comparison"))]
+    (assoc (dissoc result :tried) :task task :problems issues)))
+
+(defn- invoice! [{:keys [open] :as company} model]
+  (let [first-turn
+        (open (fn [host]
+                (work/prepare-invoice! host company)
+                (invoice-turn! host company model
+                  "Check invoice 114 against our order and December 2026 journal. Explain any discrepancy. Read only. End with a plain line of five values separated by | in this order: billed total, order total, billed minus ordered, already posted (yes or no), exact narration of the latest journal entry. Use two decimal places without currency symbols."
+                  ["90.00" "80.00" "10.00" "no" "Opening capital"])))
+        problems (if (seq (:problems first-turn))
+                   (:problems first-turn)
+                   (open #(work/correct-invoice! % company)))]
+    (if (seq problems)
+      {:turns [first-turn] :problems problems}
+      (let [second-turn
+            (open #(invoice-turn! % company model
+                     "Sam has updated the book. Recheck invoice 114 through December 31, 2026. Explain what happened to the original posting. Read only. End with a plain line of four values separated by | in this order: original reversed (yes or no), total count of December journal entries including opening capital, signed Expenses:Stock balance, signed Liabilities:Suppliers balance. Use two decimal places for amounts, minus for credits, no currency symbols."
+                     ["yes" "4" "80.00" "-80.00"]))]
+        {:turns [first-turn second-turn]
+         :problems (into (:problems second-turn) (open #(work/invoice-problems % company)))}))))
+
 (defn- reviewed! [{:keys [open] :as company} model [ask review check]]
   (let [result (open #(ask % company model))]
     (if (seq (:problems result))
@@ -165,6 +197,7 @@
    (let [run (case story
                "stock" #(reviewed! % model [compare! review-order! check-order])
                "inquiry" #(reviewed! % model [inquire! review-inquiry! check-inquiry])
+               "invoice" #(invoice! % model)
                "lending" #(lending! % model))]
      (when-not (some #{model} (models/configured "codex-subscription"))
        (throw (ex-info "Choose an available Codex subscription model" {:model model})))
