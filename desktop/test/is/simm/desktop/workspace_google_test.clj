@@ -1030,11 +1030,16 @@
               live (constantly true)
               host (mirror-host root)
               start (mirror/refresh! host :test scan live)
-              read! #(mirror/preview host :test scan live (:head start) "plan")
+              _ (mirror/accept! host :test {:action "file-manual-v1" :head (:head start) :file "plan"
+                                            :version "v1" :before "one" :after "private edit"} live live)
+              pending (mirror/refresh! host :test scan live)
+              read! #(mirror/preview host :test scan live (:head pending) "plan")
               plan (scan nil)]
           (is (= ["Delivery / Operations"] (mapv :name libraries)))
           (is (= {:site site :drive "library" :folder "folder"} folder))
           (is (= "one" (:text (read!))))
+          (is (= "private edit" (:accepted-text (read!))))
+          (is (= :awaiting-upload (:local-state (read!))))
           (is (thrown? Exception (browse (assoc library :drive "personal") nil)))
           (is (thrown? Exception (browse (assoc library :site "other") nil)))
           (doseq [bad [{:tenant "consumers"} {:sites []} {:sites ["example.sharepoint.com"]}
@@ -1612,12 +1617,19 @@
         (is (nil? (:text owner)))
         (is (not (contains? room :accepted-text)))
         (is (not (contains? room :unresolved)))
-        (is (nil? (get-in room [:files 0 :publication]))))
+        (is (nil? (get-in room [:files 0 :publication])))
+        (let [removed (mirror/refresh! host :test
+                        (fn [_] {:rows [] :finish! (constantly {:token "removed"})}) live!)
+              restored (mirror/refresh! host :test (scan "v3" (.getBytes "Local" "UTF-8")) live!)]
+          (is (empty? (:files removed)))
+          (is (= 1 (:unresolved removed)))
+          (is (= :synced (get-in restored [:files 0 :publication])))
+          (is (zero? (:unresolved restored)))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest merge-and-sync-from-settings
   (with-provider "dropbox"
-    (fn [_ _ service-port _]
+    (fn [_ advance! service-port _]
       (with-redefs [http/connect (local-provider service-port #{"api.dropboxapi.com" "content.dropboxapi.com"})]
         (#'server/with-server
           (fn [post port]
@@ -1634,8 +1646,46 @@
                                               (str "/connections/callback/dropbox?code=test&state=" state)
                                               (str "Cookie: " cookie) nil)) "/connections/connected"))))
               (is (= [:drive-read] (mapv :permission (filter :picker? (settings)))))
-              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox")]
-                (is (zero? exit) err))))
+              (let [memory (str (random-uuid))
+                    command #(post "/command" token (merge {:command (str (random-uuid))} %))]
+                (is (:receipt (command {:op :create-memory :title "Private plans" :command memory})))
+                (is (:receipt (command {:op :create-memory :title "Private plans"})))
+                (let [uploads (atom 0)
+                      request http/request!
+                      ;; Race the binary replacement after the last metadata
+                      ;; check. The provider moves the file and edits its bytes.
+                      race! (fn [method url & args]
+                              (when (and (str/ends-with? url "/upload") (= 2 (swap! uploads inc)))
+                                (advance!)
+                                (advance!))
+                              (apply request method url args))
+                      {:keys [exit err]} (with-redefs [http/request! race!]
+                                           (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox" memory))]
+                  (is (zero? exit) err)
+                  (is (= 3 @uploads) "Only fresh approval can retry a conflicting replacement"))
+                (let [view (post "/observe" token {})
+                      {:keys [tip id]} (first (filter #(= memory (:memory %)) (:proposals view)))
+                      decide #(command {:op :decide-proposal :memory memory :proposal id :tip tip :decision %})
+                      account (first (get-in view [:settings :personal :file-mirrors]))
+                      act #(post "/file-mirror" token (merge (select-keys account [:id :revision]) %))
+                      request {:file "id:plan" :memory memory :path "plan.txt" :action :propose
+                               :publish? true :head (:head (act {:confirm "correct horse"}))}]
+                  (is (some? id))
+                  (is (:error (act request)) "Unaccepted draft cannot be published")
+                  (is (:receipt (decide "proposed")))
+                  (is (:receipt (decide "accepted")))
+                  (let [pending (act request)
+                        room (get-in (command {:op :create-room :title "Finance"}) [:receipt :id])
+                        link #(command {:op :link-memory :memory memory :destination room :mode %})]
+                    (is (:change-id pending))
+                    (is (:receipt (link "attach")))
+                    (is (:receipt (link "detach")))
+                    (is (:error (act {:action :merge-proposal :change-id (:change-id pending)
+                                      :confirm "correct horse"})) "Temporary room access invalidates the proposal"))
+                  (let [review (act request)]
+                    (is (= memory (get-in review [:proposal :source :memory])))
+                    (is (= :synced (:publication (act {:action :merge-proposal :change-id (:change-id review)
+                                                        :confirm "correct horse"})))))))))
           {:origin "https://desk.invalid" :authority "desk.invalid"
            :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
            :organization-id (random-uuid)
@@ -1688,3 +1738,42 @@
       (signal) (swap! clock + mirror-sync/interval) (tick!)
       (is (= 3 @calls))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
+
+(deftest manual-replacements-follow-provider-revisions
+  (doseq [[drive accepted outcome] [["personal" "two" :synced] ["library" "six" :conflict]]]
+    (with-provider "graph"
+      (fn [_ advance! port root]
+        (let [actor (str (random-uuid))
+              source (surrogate port "graph" (atom 0))
+              item {:id "approved" :revision "read" :selection {:drive drive}
+                    :target {:provider :microsoft :address "ada@example.invalid" :person actor :permission :drive-read}}
+              approve (atom nil)
+              host (assoc (mirror-host root) :reviewers {actor #(do (reset! approve (:review %)) (:id %))}
+                          :reviewing (atom #{})
+                          :external-accounts
+                          {:picker true :selections (constantly [item])
+                           :current #(when (= :drive-read (:permission %)) {:subject "me" :revision "read"})
+                           :transport (fn [target _ _] (is (= :drive-read (:permission target))) source)})
+              service (atom (file-mirror/service host))
+              act #((:change! @service) actor (constantly true) (merge (select-keys item [:id :revision]) %))
+              start (act {})
+              proposal {:action :propose :head (:head start) :file "plan" :text accepted :manual? true}
+              _ (is (:error (act (assoc proposal :publish? true))))
+              review (act proposal)
+              decision {:action :merge-manual :change-id (:change-id review)}]
+          (is (= "file-manual-v1" (get-in review [:proposal :action])))
+          (is (:error (act (assoc decision :action :merge-proposal))))
+          (is (= :awaiting-upload (:publication (act decision))))
+          (is (= "file-manual-v1" (:action @approve)))
+          (is (:error (act decision)))
+          (reset! service (file-mirror/service host))
+          (let [pending (act {})
+                preview (act {:file "plan" :head (:head pending)})]
+            (is (= :awaiting-upload (:local-state preview)))
+            (is (= "one" (:text preview)))
+            (is (= accepted (:accepted-text preview))))
+          (advance!)
+          (advance!)
+          (let [fresh (act {})]
+            (is (= outcome (get-in fresh [:files 0 :publication])))
+            (is (= (if (= outcome :synced) 0 1) (:unresolved fresh)))))))))

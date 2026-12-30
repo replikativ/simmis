@@ -270,7 +270,8 @@ added there.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   Only a separate R18 attachment can give a room access. No Git, agent,
   simulation or write access through a read connection. A separate personal
-  permission can publish one approved change (R21). Keeping an independent
+  permission can publish one approved change (R21). A local merge for
+  manual upload (R23) cannot use that permission. Keeping an independent
   copy still requires R12. Google Drive, Dropbox and OneDrive work with
   personal connections. Dropbox checks current visibility even when
   its change cursor is quiet. OneDrive checks the configured directory
@@ -377,9 +378,10 @@ added there.
 
   | State | What establishes it |
   |---|---|
+  | Awaiting upload | The owner merged for manual upload (R23). The reviewed provider revision remains current. |
   | Unverified | The local merge committed. The request may be in flight, interrupted or awaiting read-back. |
   | Synced | A refresh finds the same provider file ID at a new revision with the exact accepted bytes. A later revision retires this status. |
-  | Conflict | The provider refused the update, the file disappeared or became restricted, or a new revision differs from the accepted text. |
+  | Conflict | The provider refused the update, the file disappeared or became restricted, or a new revision differs from the accepted bytes. |
 
   Refresh follows the provider and retains an unresolved local commit
   independently. Let the owner download either version after checking
@@ -387,6 +389,30 @@ added there.
   attempt, or review the local bytes against the new revision for sync.
   A new proposal can also resolve it. Recheck by reading
   after a restart or lost response. Never automatically resend a write.
+
+* **R22** A private mirror owner can copy one checked original into
+  a new draft in an unattached file Memory they own. Require R16 approval
+  for the file, destination and independent retention. Recheck the source,
+  destination and basis before writing through R12 and C6. Disconnecting
+  cannot recall the copy. Only the accepted head of such a Memory may
+  supply a replacement to R21. Review the source Memory, path and revision.
+  A change in source authority or revision invalidates that decision,
+  even if temporary room access has already ended.
+  `organization_test/private-import-destinations`,
+  `workspace_google_test/merge-and-sync-from-settings`
+
+* **R23** The owner may merge a reviewed replacement for manual upload.
+  Apply R21's file limits, exact review, single-use approval, local commit,
+  end of previous sharing and read-back checks. R22 still applies to a
+  Memory source. Distinguish this decision from download and automatic
+  publishing. Never obtain a writer or send a replacement for it. Retain
+  the accepted bytes for a checked owner download. A later refresh can
+  confirm the upload only at a new revision of the same provider file
+  with matching bytes. This can resolve an earlier conflict. Simmis
+  never sends another replacement without a new decision.
+  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
+  `workspace_google_test/manual-replacements-follow-provider-revisions`,
+  `workspace_google_test/instance-connectors-isolate-people`
 
 ## Pages and blocks
 
@@ -1153,7 +1179,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
-| Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
+| Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

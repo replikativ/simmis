@@ -416,6 +416,11 @@
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
       room-mirrors (assoc-in [:settings :room-mirrors] room-mirrors)
       mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
+      mirrors (assoc-in [:settings :personal :mirror-memories]
+                        (into [] (keep (fn [{:keys [id title]}]
+                                        (when (organization/private-file-destination @(:organization host)
+                                                (parse-uuid actor) (parse-uuid id))
+                                          {:id id :title title}))) (:owned roster)))
       imports (assoc-in [:settings :personal :file-imports] imports)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))

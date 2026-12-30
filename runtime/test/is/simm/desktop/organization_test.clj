@@ -551,9 +551,11 @@
 
 (deftest private-import-destinations
   (let [destination #(org/private-file-destination @*conn* (ids %1) %2)]
-    (is (= {:title "Private" :ownership private} (destination :owner private)))
+    (is (= {:title "Private" :ownership private :last-attachment nil} (destination :owner private)))
     (is (nil? (destination :admin private)))
     (is (nil? (destination :owner native)))
     (is (nil? (destination :owner shared)))
     (run! :owner :attach :room room :memory private :level :read)
-    (is (nil? (destination :owner private)))))
+    (is (nil? (destination :owner private)))
+    (run! :owner :detach :room room :memory private)
+    (is (uuid? (:last-attachment (destination :owner private))))))
