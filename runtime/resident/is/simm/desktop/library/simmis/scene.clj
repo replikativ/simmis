@@ -4,7 +4,8 @@
             [simmis.camera :as camera]))
 
 (defn render
-  "Each call starts a new trial. For several scenes from one trial, keep the result of simmis.simulation/trial and call simmis.camera/draw for each scene. Options are :seconds, :inputs, :assets, :from, :at and :views. Check :rules and :scene if :png is missing."
+  "Each call starts a trial. Reuse :frames from simmis.simulation/trial with simmis.camera/draw. Without a model, try (simmis.camera/draw code [\"{\\\"tick\\\":0,\\\"state\\\":{}}\"] {}). Read this SCI wrapper with (simmis.library/source 'simmis.scene).
+   Options are :seconds, :inputs, :assets, :from, :at and :views. Check :rules and :scene if :png is missing."
   [rules code options]
   (when-not (map? options)
     (throw (ex-info "Give options as a map" {})))

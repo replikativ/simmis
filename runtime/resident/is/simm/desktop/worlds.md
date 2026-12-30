@@ -146,8 +146,13 @@ Use (require '[simmis.simulation :as sim] '[simmis.camera :as camera]).
 Call (sim/trial rules {:seconds 2}) once. Check :failure, then use
 (camera/draw code (:frames trial) {}) for each scene. :frames holds the last
 1–3 public JSON strings with tick and state. Keep :frame-sha256 in the receipt.
-You may also draw synthetic frames. Label them as such. A digest identifies
-bytes and cannot prove their origin.
+To test a scene without a model, supply a synthetic frame that fits the scene:
+
+```clojure
+(camera/draw code ["{\"tick\":0,\"state\":{\"filled\":0}}"] {})
+```
+
+Label synthetic frames as such. A digest identifies bytes and cannot prove their origin.
 
 Use (require '[simmis.library :as lib]) then (lib/source) for the shipped SCI
 sources and their hashes, and (lib/source 'simmis.scene) to read render.

@@ -434,3 +434,14 @@
       (is (empty? @jobs))
       (is (bytes? (:png (world-tools/draw-frames "code" [frame] {}))))
       (is (= [[frame]] (mapv :frames @jobs))))))
+
+(deftest the-short-docs-show-how-to-draw-without-a-model
+  (let [ctx (sandbox/create-base-ctx)
+        _ (library/inject! ctx nil)
+        ;; sandbox/doc shows only the first line of a function's docstring.
+        text (sandbox/ns-doc-md ctx 'simmis.scene)
+        sample (re-find #"\(simmis.camera/draw code \[.*?\] \{\}\)" text)]
+    (is (str/includes? text "simmis.library/source"))
+    (is (some? sample))
+    (with-redefs [world-tools/camera (atom (fn [_] {:png (png true)}))]
+      (is (= 200 (:value (sandbox/eval-code ctx (str "(def code \"scene\") (:width " sample ")"))))))))
