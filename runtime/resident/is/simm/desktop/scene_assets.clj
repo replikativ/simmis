@@ -3,7 +3,11 @@
    once before startup, so loading a frame never needs a network capability."
   (:require [clojure.string :as str]
             [is.simm.desktop.large :as large])
-  (:import [java.util Base64]))
+  (:import [java.security MessageDigest]
+           [java.util Base64 HexFormat]))
+
+(defn sha256 [^bytes raw]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") raw)))
 
 (def ^:private formats
   {"glb" "model/gltf-binary" "webp" "image/webp" "jpg" "image/jpeg" "jpeg" "image/jpeg"
@@ -21,7 +25,7 @@
     (get formats (some-> (second (re-find #"\.([^.]+)$" path)) str/lower-case))))
 
 (defn bundle
-  "read! is restricted to the source of code. Return no partial set on failure."
+  "Resolve declared assets under base.assets, or by name for supplied data when base is nil."
   [base code read!]
   (try
     (let [names (->> (str/split-lines code)
@@ -34,9 +38,9 @@
            (mapv (fn [name]
                    (let [mime (media-type name)
                          _ (when-not mime (problem! (str "Invalid scene asset name or format: " (subs name 0 (min 160 (count name))))))
-                         path (str base ".assets/" name)
+                         path (if base (str base ".assets/" name) name)
                          ^bytes raw (read! path)]
-                     (when (or (nil? raw) (large/pointer raw))
+                     (when (or (not (bytes? raw)) (large/pointer raw))
                        (problem! (str "Scene asset unavailable: " path)))
                      (when (or (> (alength raw) max-size) (neg? (vswap! left - (alength raw))))
                        (problem! (str "Scene asset exceeds 4 MiB per file or 8 MiB in total: " path)))

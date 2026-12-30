@@ -72,8 +72,11 @@ button. Verify the account, service, original, subject, recipient and
 text in the terminal. It can retain them in scrollback. Type `SEND`
 once. The host checks the original against Gmail or the local Briefkasten
 snapshot. A missing or unsupported Message-ID, changed content or moved
-message can prevent submission. Later incoming messages can still cross
-your reply. The recipient receives the original Message-ID as the only
+message can prevent submission. For Gmail, even with SMTP delivery, the
+original must be the unique latest message by Gmail time across the whole
+thread. If that check fails, open the thread in Gmail, refresh the private
+copy and review the latest message. Mail can still arrive after the check.
+The recipient receives the original Message-ID as the only
 reply reference. There are no attachments, Cc or Bcc.
 
 Check **Settings → Connections → Mail** if the result is unclear.
@@ -291,7 +294,9 @@ in the original mailbox. The selection excludes new replies. Start the paired
 reviewer and enter one recipient. **Confirm send in terminal** opens a
 separate decision about a **real email**. Verify the room, wording, original,
 sender, recipient and delivery route before typing `SEND`. Edits or access
-loss before the host claims the send cancel the approval.
+loss before the host claims the send cancel the approval. The same Gmail
+thread check applies here. Sharing the latest message requires a separate
+decision. The room never receives new messages through this check.
 
 Once claimed, the suggestion disappears. This does not prove delivery.
 Only the sender sees the result. If uncertain, check **Settings →

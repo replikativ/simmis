@@ -61,6 +61,7 @@ start() {
 if [[ ${1:-} != --built ]]; then
   ./scripts/build.sh release
 fi
+if [[ ${2:-} == --google ]]; then ./scripts/test-google.sh; exit; fi
 # Without a pass of its own, this runs the units and the main one.
 if [[ -z ${2:-} || ${2:-} == --units ]]; then
   (cd desktop && clojure -M:server:test -m is.simm.desktop.test-runner)

@@ -40,7 +40,7 @@
     (write! host actor place :save-entity
             (merge {:path path :text (json/write-value-as-string {:roles roles :values (update-keys values ids) :body body})} more))))
 
-(defn- front-desk
+(defn front-desk
   "The company before its first customer."
   [host admin]
   (let [{:keys [sam room agent] :as team} (c/team host admin) place (c/native host sam room)
@@ -86,7 +86,7 @@
     (set (for [{:keys [cells]} (get-in (domain host actor place "loan") [:table :rows]) :let [cells (update-keys cells ids)]]
            [(text (cells "loan/tool")) (text (cells "loan/to")) (if (seq (cells "loan/returned")) :back :out)]))))
 
-(defn- disorder
+(defn disorder
   "What nobody would want to find when work is done: links to nothing, work
    that waits, credit that is nowhere, and things that strangers can see."
   [host {:keys [admin sam kim room place]} secrets]
@@ -308,7 +308,48 @@
                (is (= [{:room room :title "Launch" :spent 50}] (get-in (ops/invoke! host kim :rooms {}) [:settings :personal :credit :rooms]))))
              (is (= [] (disorder host company ["Elena" "Holidays"]))))))))))
 
-(defn- compare-packs! [host {:keys [place sam kim] :as company}]
+(defn prepare-stock! [host {:keys [place sam]}]
+  (let [action "Actions/order.action.clj" model "Stock.model.clj"]
+    (write! host sam place :extend-crm {:path types :kind "type" :property "order"})
+    (write! host sam place :extend-crm {:path types :kind "integer" :as-type "order" :property "quantity"})
+    (write! host sam place :save-file {:path action :text (actions-test/example "order.action.clj")})
+    (write! host sam place :save-file {:path model :text (actions-test/example "../worlds/stock.model.clj")})))
+
+(defn orders [host {:keys [sam place]}]
+  (let [{:keys [fields table]} (domain host sam place "order")
+        quantity (some #(when (= "order/quantity" (:key %)) (:id %)) fields)]
+    (mapv #(get-in % [:cells quantity 0]) (:rows table))))
+
+(defn pack-trials
+  "The last selectable trial for each pack, independent of the order and titles
+   the agent chose. A claim in chat or a model metric alone is not an action."
+  [{:keys [place]} tried]
+  (into {}
+        (for [{:keys [memory generation path seconds decision with] :as card} tried
+              :let [n (get with "ordered")]
+              :when (and (= [(:memory place) (:generation place) "Stock.scene.js"]
+                            [memory generation path])
+                         (== 7 seconds)
+                         (= 70 (:tick decision))
+                         (= "Actions/order.action.clj" (:action decision))
+                         (#{20 40} n)
+                         (= {"quantity" n} (json/read-value (:text decision))))]
+          [n card])))
+
+(defn pack-problems [{small 20 large 40}]
+  (cond-> []
+    (not small) (conj "No selectable week for 20")
+    (not large) (conj "No selectable week for 40")
+    (and small large
+         (not= (get-in small [:decision :revision]) (get-in large [:decision :revision])))
+    (conj "Different Memory revisions")
+    (and small large (or (not= (:without small) (:without large))
+                         (not= (get-in small [:with "requests"]) (get-in large [:with "requests"]))))
+    (conj "Different demand or baseline")
+    (and small (not (pos? (get-in small [:with "missed"] 0)))) (conj "20 should miss requests")
+    (and large (not= 0 (get-in large [:with "missed"]))) (conj "40 should fill every request")))
+
+(defn- compare-packs! [host {:keys [place kim] :as company}]
   (let [action "Actions/order.action.clj"
         model "Stock.model.clj"
         trial (fn [n]
@@ -317,10 +358,7 @@
                               :from "start" :seconds 7 :title (str "Order " n)
                               :inputs (json/write-value-as-string
                                        [{:at 0 :value {:action action :inputs {:quantity n}}}])}]))]
-    (write! host sam place :extend-crm {:path types :kind "type" :property "order"})
-    (write! host sam place :extend-crm {:path types :kind "integer" :as-type "order" :property "quantity"})
-    (write! host sam place :save-file {:path action :text (actions-test/example "order.action.clj")})
-    (write! host sam place :save-file {:path model :text (actions-test/example "../worlds/stock.model.clj")})
+    (prepare-stock! host company)
     (:model-run (ask! host kim company "Compare both packs. Fill every request."
                       [(trial 20) (trial 40) (constantly "Two plans for drill bits.")]))))
 
@@ -333,27 +371,26 @@
 (deftest order-stock-from-a-copy
   (c/with-company {:prepare front-desk}
     (fn [{:keys [open sam kim admin place] :as company}]
-      (let [orders (fn [host]
-                     (let [{:keys [fields table]} (domain host sam place "order")
-                           quantity (some #(when (= "order/quantity" (:key %)) (:id %)) fields)]
-                       (mapv #(get-in % [:cells quantity 0]) (:rows table))))
-            id (c/id)]
+      (let [id (c/id)]
         (open
          (fn [host]
            (let [{:keys [run tried]} (compare-packs! host company)
-                 [small large] tried
+                 {small 20 large 40 :as packs} (pack-trials company tried)
                  args (assoc place :run run :trial (get-in large [:decision :id]) :command id)]
-             (is (= [20 40] (map #(get-in % [:with "ordered"]) tried)) (pr-str tried))
-             (is (= (:without small) (:without large)))
-             (is (= (get-in small [:with "requests"]) (get-in large [:with "requests"])))
-             (is (pos? (get-in small [:with "missed"])))
-             (is (zero? (get-in large [:with "missed"])))
+             (is (= [] (pack-problems packs)) (pr-str tried))
+             (testing "the evaluation follows actions, not titles, order or simulated sales alone"
+               (is (= packs (pack-trials company (reverse tried))))
+               (is (= ["No selectable week for 40"]
+                      (pack-problems (pack-trials company [small (dissoc large :decision)]))))
+               (is (= ["Different demand or baseline"]
+                      (pack-problems (update-in packs [20 :with "requests"] inc)))))
+             (is (= [20 40] (map #(get-in % [:with "ordered"]) tried)))
              (is (= :denied (c/refused host admin :draft-trial args)))
              (is (= :denied (c/refused host kim :draft-trial (assoc args :trial (c/id)))))
              (is (= :invalid (c/refused host kim :draft-trial (assoc args :text "{}"))))
              (dotimes [_ 2]
                (is (= id (get-in (do! host kim :draft-trial args) [:receipt :proposal]))))
-             (is (empty? (orders host)))
+             (is (empty? (orders host company)))
              (let [p (c/proposal host kim id)]
                (is (= [:draft 1] ((juxt :status :version) p)))
                (is (= large (dissoc (:trial p) :room :run)))
@@ -368,7 +405,7 @@
              (is (= :stale (c/refused host kim :draft-trial (assoc args :command (c/id))))))))
         (open
          (fn [host]
-           (is (= ["40"] (orders host)))
+           (is (= ["40"] (orders host company)))
            (let [{:keys [trial alternatives]} (c/proposal host sam id)
                  answer (some #(when (= "Two plans for drill bits." (:text %)) (:id %))
                               (:chat (ops/invoke! host sam :workspace {:room (:room place)})))]

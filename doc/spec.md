@@ -125,11 +125,12 @@ added there.
 * **R11** An operator may dedicate a team calendar to one room. Current readers of that room
   can see its schedule. A stale or failed refresh serves no events. An event never issues a
   meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
-  `room_calendar_test/one-complete-room-schedule`
+  `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
 * **R12** A Drive copy is an explicit independent import. The operator reviews a selection
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
-  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
+  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`,
+  `workspace_google_test/nested-drive-folder-import`
 * **R13** Each connected mail copy is a private, read-only conversation Memory.
   Each offer binds one person, provider, address, scope and file. A Gmail
   account copy requires an explicit offer separate from any folder. Its
@@ -429,8 +430,13 @@ file would be exported from, so every part of the tree has a place in the text:
   version through the claim. Editing, even back to identical text, or losing
   source access before the claim cancels approval. A claim consumes the
   suggestion. Readers see neither the recipient nor the delivery outcome.
-  This pilot checks the chosen original. Later mail can be missing. Use test
-  mail only. An attachment never forwards posts (C4, C5, D8).
+  For either reply from a Gmail copy, check the live thread after confirmation
+  and before claiming, including when submitting through SMTP. Only the unique
+  latest message by Gmail time is eligible. Never include newly discovered
+  mail in a fixed selection. Mail can still arrive after the check. Briefkasten
+  checks only the original in the local snapshot. Use test mail only.
+  An attachment never forwards posts (C4, C5, D8).
+  `google_test/gmail-reply-and-later-correction`,
   `server_test/google-check-through-a-private-preview`, `desktop/test/shared-reply.cjs`
 * **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
@@ -698,7 +704,10 @@ the others follow. An organization is such a room together with the rooms that f
   A Run can explicitly include trusted file Memories when loading code in its REPL.
   The selection lasts for the call. Definitions stay in the workspace. Each source
   read sees that Run's own edits and checks its current access, also in a helper.
-  Attaching a Memory alone never loads its code.
+  Attaching a Memory alone never loads its code. A Run can inspect the source
+  and digest of the SCI library shipped with Simmis. The linter uses that same source.
+  `kondo_test/lint-the-same-library-that-runs-in-sci`,
+  `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
@@ -751,6 +760,17 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  A Run can also render supplied model and scene text with declared asset bytes
+  through the same trial and camera. It receives the picture and digests for
+  the scene, supplied frames, declared media and PNG without a file write or model call.
+  The trial returns its last three public frames, or fewer when unavailable.
+  A Run can draw several scenes from them or supply synthetic frames. A frame
+  digest identifies the bytes. It proves neither origin nor replay. Drawing
+  supplied frames never creates a room trial or a decision.
+  `world_tools_test/a-run-can-read-the-composition-and-reuse-public-frames`,
+  `world_tools_test/a-supplied-frame-is-data-for-the-camera`,
+  `world_tools_test/capture-a-draft-from-supplied-data`,
+  `world_tools_test/the-sandbox-receives-bytes-without-a-file-write`
   Scenes can address a region of one loaded image in pixels. A region outside
   the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never
@@ -952,8 +972,11 @@ behind it can be replaced.
   `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-* **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
-  whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
+* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent the stock
+  comparison from T7 in a fresh company. Its score requires two selectable trials, the right recommendation,
+  no premature change and a reviewed order that survives reopening. The evaluator plays Kim and Sam.
+  It costs credit, varies, and never decides about a pull request. **Gap:** the other four company stories.
+  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|

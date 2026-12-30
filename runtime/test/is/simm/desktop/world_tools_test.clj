@@ -5,12 +5,15 @@
             [dvergr.chat.tool-schema :as tool-schema]
             [dvergr.media.vision :as vision]
             [dvergr.model.registry :as registry]
+            [dvergr.sandbox :as sandbox]
             [dvergr.tools :as tools]
+            [is.simm.desktop.library :as library]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
-            [muschel.fs.virtual :as virtual])
+            [muschel.fs.virtual :as virtual]
+            [sci.core :as sci])
   (:import [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream ByteArrayOutputStream]
            [javax.imageio ImageIO]))
@@ -335,3 +338,110 @@
           (is (= [[4 1 0] [-4 1 0]] (:views (last @jobs))))
           (is (= 1 (count @asked)))
           (is (str/includes? (first @asked) "row order")))))))
+
+(defn- render [rules code options]
+  (let [ctx (sandbox/create-base-ctx)]
+    (library/inject! ctx nil)
+    (sci/add-namespace! ctx 'draft {'rules rules 'code code 'options options})
+    (sci/eval-string* ctx "(simmis.scene/render draft/rules draft/code draft/options)")))
+
+(deftest capture-a-draft-from-supplied-data
+  (let [calls (atom [])
+        pixels (png true)
+        code "// @asset tex/a.png\nexport default function () {}"
+        rules (example "clojure")
+        options {:seconds 1 :views [[6 2 0] [0 2 6]] :at [0 1 0]
+                 :assets {"tex/a.png" (byte-array [0 1 2]) "unused.png" (byte-array [3])}}
+        sha (fn [^bytes raw]
+              (.formatHex (java.util.HexFormat/of) (.digest (java.security.MessageDigest/getInstance "SHA-256") raw)))]
+    (with-redefs [world-tools/camera (atom (fn [job] (swap! calls conj job) {:png pixels}))
+                  vision/describe (fn [& _] (throw (AssertionError. "No model call")))]
+      (let [result (render rules code options)
+            job (first @calls)]
+        (is (= [200 100 (sha pixels)] ((juxt :width :height :sha256) result)))
+        (is (= (sha (.getBytes code "UTF-8")) (:scene-sha256 result)))
+        (is (= {"tex/a.png" (sha (byte-array [0 1 2]))} (:asset-sha256 result)))
+        (is (identical? pixels (:png result)))
+        (is (= [["tex/a.png" "image/png" "AAEC"]] (get-in job [:assets :items])))
+        (is (= (:views options) (:views job)))
+        (is (= 1.0 (get-in result [:rules :seconds])))
+        (is (seq (:frames job)))
+        (is (not (contains? (:rules result) :frames))))
+      (doseq [bad [{:seconds 601} {:from [1 2 3]} {:at nil} {:views [[1 2 3]]}
+                   {:question "Spend"} {:inputs "invalid"} {:assets {}} {:assets {"tex/a.png" "path.png"}}]]
+        (is (thrown? clojure.lang.ExceptionInfo (render rules code (merge options bad)))))
+      (let [bad (render "(ns incomplete)" code options)]
+        (is (get-in bad [:rules :failure]))
+        (is (nil? (:png bad))))
+      (is (= 1 (count @calls))))
+    (with-redefs [world-tools/camera (atom nil)]
+      (let [result (render rules code options)]
+        (is (re-find #"no browser" (first (get-in result [:scene :problems]))))
+        (is (nil? (:png result)))))))
+
+(deftest the-sandbox-receives-bytes-without-a-file-write
+  (let [ctx (sandbox/create-base-ctx)
+        _ (library/inject! ctx nil)
+        pixels (png true)]
+    (with-redefs [world-tools/camera (atom (fn [_] {:png pixels}))]
+      (let [source (str "(require '[simmis.scene :as scene])"
+                        "(let [r (scene/render " (pr-str (example "clojure")) " \"export default function(){}\" {:seconds 1})]"
+                        "  [(:width r) (:height r) (count (:png r))])")
+            {:keys [value error]} (sandbox/eval-code ctx source)]
+        (is (nil? error))
+        (is (= [200 100 (alength pixels)] value))))))
+
+(deftest a-run-can-read-the-composition-and-reuse-public-frames
+  (let [ctx (sandbox/create-base-ctx)
+        jobs (atom [])
+        calls (atom 0)
+        run worlds/trial]
+    (library/inject! ctx nil)
+    (with-redefs [worlds/trial (fn [rules opts] (swap! calls inc) (run rules opts))
+                  world-tools/camera (atom (fn [job] (swap! jobs conj job) {:png (png true)}))]
+      (let [program (str "(require '[simmis.library :as lib] '[simmis.simulation :as sim] '[simmis.camera :as cam])
+                          (let [t (sim/trial " (pr-str (example "clojure")) " {:seconds 1})]
+                            [(lib/source 'simmis.scene) (get (lib/source) 'simmis.scene)
+                             (lib/source 'other.project)
+                             (mapv #(dissoc (cam/draw % (:frames t) {}) :png) [\"front\" \"side\"])])")
+            {:keys [value error]} (sandbox/eval-code ctx program)
+            [source version unknown [a b]] value]
+        (is (nil? error))
+        (is (str/includes? source "(defn render"))
+        (is (= version (assets/sha256 (.getBytes ^String source "UTF-8"))))
+        (is (nil? unknown))
+        (is (= 1 @calls))
+        (is (= ["front" "side"] (mapv :code @jobs)))
+        (is (= (:frames (first @jobs)) (:frames (last @jobs))))
+        (is (= 3 (count (:frame-sha256 a))))
+        (is (= (:frame-sha256 a) (:frame-sha256 b)
+               (mapv #(assets/sha256 (.getBytes ^String % "UTF-8")) (:frames (first @jobs)))))
+        (is (not= (:scene-sha256 a) (:scene-sha256 b)))
+        (is (not (contains? a :rules)))))))
+
+(deftest a-supplied-frame-is-data-for-the-camera
+  (let [frame "{\"tick\":0,\"state\":{}}"
+        jobs (atom [])]
+    (with-redefs [worlds/trial (fn [& _] (throw (AssertionError. "No simulation")))
+                  world-tools/camera (atom (fn [job] (swap! jobs conj job) {:png (png true)}))]
+      (doseq [bad [nil [] [1] [nil] [frame frame frame frame] ["[]"] ["{}"]
+                   ["{\"tick\":0}"] ["{\"tick\":-1,\"state\":{}}"]
+                   ["{\"tick\":0,\"tick\":1,\"state\":{}}"]
+                   [(str frame " false")] [(str frame (.repeat " " 1048576))]]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"frame" (world-tools/draw-frames "code" bad {}))))
+      (is (thrown? clojure.lang.ExceptionInfo (world-tools/draw-frames "code" [frame] {:seconds 1})))
+      (is (thrown? clojure.lang.ExceptionInfo (world-tools/trial "rules" {:at [0 0 0]})))
+      (is (empty? @jobs))
+      (is (bytes? (:png (world-tools/draw-frames "code" [frame] {}))))
+      (is (= [[frame]] (mapv :frames @jobs))))))
+
+(deftest the-short-docs-show-how-to-draw-without-a-model
+  (let [ctx (sandbox/create-base-ctx)
+        _ (library/inject! ctx nil)
+        ;; sandbox/doc shows only the first line of a function's docstring.
+        text (sandbox/ns-doc-md ctx 'simmis.scene)
+        sample (re-find #"\(simmis.camera/draw code \[.*?\] \{\}\)" text)]
+    (is (str/includes? text "simmis.library/source"))
+    (is (some? sample))
+    (with-redefs [world-tools/camera (atom (fn [_] {:png (png true)}))]
+      (is (= 200 (:value (sandbox/eval-code ctx (str "(def code \"scene\") (:width " sample ")"))))))))

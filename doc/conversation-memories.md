@@ -565,9 +565,14 @@ the sender from the attachment, then checks its exact path and suggestion
 through terminal confirmation and preflight. Both kinds of reply use the
 same sender lock and durable claim. Removal before the claim prevents sending.
 After the claim, the room loses the suggestion even if submission is uncertain.
-The sender checks the outcome privately. Only the original message is checked
-at the provider. A later reply can escape notice, even before confirmation.
-Keep this pilot on synthetic mail.
+The sender checks the outcome privately. After terminal confirmation, both
+private and suggested replies from Gmail require a fresh [thread read](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.threads/get)
+limited to IDs, thread IDs and Gmail timestamps. Resolve it privately through
+the sender's read credential. Reject an older or tied target, malformed data
+or a failed read before claiming. The new correspondence stays outside the
+fixed selection. This checks inbox order at one instant. It cannot detect
+a backdated import or prevent mail arriving after the check. Briefkasten
+only checks its local snapshot. Keep this pilot on synthetic mail.
 
 **Planned extensions.** Use the [existing draft delivery contract](connector-authority.md#delivery-and-recovery)
 for the whole lifecycle. A human edits a local versioned draft. The sender reviews the sending identity, all recipients,
