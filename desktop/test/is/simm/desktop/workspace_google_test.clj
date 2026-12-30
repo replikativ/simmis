@@ -672,6 +672,19 @@
         source (graph/transport request nil)
         scan #((:mirror! source) {:drive "library" :folder "team"} nil)
         plan (scan)]
+    (let [url "https://graph.microsoft.com/v1.0/drives/library/items/team/children"
+          more (str url "?page=2")
+          last-page (atom [])
+          list! (fn [path]
+                  (cond
+                    (= path url) {:status 200 :value [child] (keyword "@odata.nextLink") more}
+                    (= path more) {:status 200 :value @last-page}
+                    :else (assoc-in root [:folder :childCount] 2)))
+          reader (:mirror! (graph/transport list! nil))
+          read! #(reader {:drive "library" :folder "team"} nil)]
+      (is (thrown? Exception (read!)) "A stable but truncated listing cannot replace the head")
+      (reset! last-page [(assoc child :id "remote" :remoteItem {})])
+      (is (= 2 (count (:rows (read!)))) "Count skipped children on later pages"))
     (reset! response {:status 200 :value []})
     (is (thrown? Exception ((:finish! plan))))
     (doseq [page [{:status 403 :value []}
@@ -692,9 +705,24 @@
         source (dropbox/transport request nil)
         scan #((:mirror! source) {:folder "id:team"} nil)
         plan (scan)]
+    (let [wrong-parent (fn [path _]
+                         (if (= path "/2/files/get_metadata") root
+                           {:status 200 :has_more false
+                            :entries [{(keyword ".tag") "folder" :id "id:reports" :name "Reports"
+                                       :path_lower "/other/reports" :path_display "/Other/Reports"}]}))
+          browse! (:browse! (dropbox/transport wrong-parent nil))]
+      (is (thrown? Exception (browse! {:folder "id:team"} "next"))))
     (is (= ["Team"] (get-in plan [:rows 0 :folders])))
     (is (not (str/includes? (pr-str ((:finish! plan))) "/work")))
     (reset! result (assoc child :rev "2"))
     (is (thrown? Exception ((:finish! plan))))
+    (let [pages (fn [path _]
+                  (case path
+                    "/2/files/get_metadata" root
+                    "/2/files/list_folder" {:status 200 :cursor "next" :has_more true :entries [child]}
+                    "/2/files/list_folder/continue"
+                    {:status 200 :cursor "done" :has_more false
+                     :entries [{(keyword ".tag") "deleted" :path_lower "/work"}]}))]
+      (is (thrown? Exception ((:mirror! (dropbox/transport pages nil)) {:folder "id:team"} nil))))
     (reset! result (assoc child :path_lower "/work/team2/plan"))
     (is (thrown? Exception (scan)))))

@@ -81,13 +81,18 @@
     [rows more]))
 
 (defn- browse [request {:keys [drive folder]} token]
-  (let [[rows more] (page request (if drive (children-url drive folder) (str api "/me/drives")) token)]
+  (let [parent (when drive
+                 (or folder
+                     (let [root (request (str api "/drives/" (identifier drive) "/root"))]
+                       (check (and (= 200 (:status root)) (:root root) (:folder root)))
+                       (identifier (:id root)))))
+        [rows more] (page request (if drive (children-url drive folder) (str api "/me/drives")) token)]
     {:more more
      :choices (mapv (fn [{:keys [name id parentReference]}]
                       (check (and (string? name) (not (str/blank? name))))
                       (when drive
                         (check (and (= drive (:driveId parentReference))
-                                    (or (nil? folder) (= folder (:id parentReference))))))
+                                    (= parent (:id parentReference)))))
                       {:name name :selection (if drive {:drive drive :folder (identifier id)}
                                                 {:drive (identifier id)})})
                     (if drive (filter #(and (:folder %) (not (:remoteItem %)) (not (:deleted %))) rows)
@@ -99,11 +104,13 @@
   (let [root (request (str api "/drives/" (identifier drive) "/items/" (identifier folder)))]
     (check (and (= 200 (:status root)) (= folder (:id root)) (:folder root) (not (:remoteItem root))
                 (not (:deleted root)) (= drive (get-in root [:parentReference :driveId]))))
-    (loop [todo [[folder nil]] nodes (update-node drive {} (assoc root :root {})) seen #{}]
-      (if-let [[id token :as key] (peek todo)]
+    (loop [todo [[folder nil (get-in root [:folder :childCount]) 0]]
+           nodes (update-node drive {} (assoc root :root {})) seen #{}]
+      (if-let [[id token expected prior] (peek todo)]
         (do
-          (check (and (< (count seen) 500) (not (seen key))))
+          (check (and (< (count seen) 500) (not (seen [id token]))))
           (let [[rows more] (page request (children-url drive id) token)
+                total (+ prior (count rows))
                 new-nodes (reduce (fn [acc row]
                                     (check (and (= id (get-in row [:parentReference :id]))
                                                 (not (contains? acc (:id row))) (not (:root row))
@@ -111,9 +118,12 @@
                                     (update-node drive acc row))
                                   nodes rows)
                 pending (into (pop todo) (for [row rows :when (:folder (new-nodes (:id row)))]
-                                           [(:id row) nil]))]
+                                           [(:id row) nil (get-in row [:folder :childCount]) 0]))]
+            ;; Count every direct child across pages, including skipped items.
+            (check (or (nil? expected)
+                       (and (nat-int? expected) (if more (<= total expected) (= total expected)))))
             (check (<= (count new-nodes) 2500))
-            (recur (cond-> pending more (conj [id more])) new-nodes (conj seen key))))
+            (recur (cond-> pending more (conj [id more expected total])) new-nodes (conj seen [id token]))))
         {:nodes nodes}))))
 
 (defn- scan [request download {:keys [drive folder]} cursor]

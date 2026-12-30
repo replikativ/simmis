@@ -28,24 +28,35 @@
   (check (and (string? s) (re-matches #"id:[a-zA-Z0-9_-]+" s)))
   s)
 
+(defn- directory [request id]
+  (let [{:keys [status path_lower path_display] :as dir}
+        (request "/2/files/get_metadata" {:path (folder-id id)})]
+    (check (and (= 200 status) (= id (:id dir)) (= "folder" (get dir (keyword ".tag")))
+                (every? #(and (string? %) (str/starts-with? % "/") (> (count %) 1))
+                        [path_lower path_display])))
+    dir))
+
 (defn- browse [request selection token]
   (if-not selection
     {:choices [{:name "Dropbox" :selection {:root true}}]}
-    (let [path (if (:root selection) "" (folder-id (:folder selection)))
+    (let [folder (:folder selection)
+          dir (when folder (directory request folder))
           {:keys [status cursor has_more entries]}
           (if token
             (request "/2/files/list_folder/continue" {:cursor token})
-            (request "/2/files/list_folder" {:path path :recursive false :include_mounted_folders false
+            (request "/2/files/list_folder" {:path (or folder "") :recursive false :include_mounted_folders false
                                              :include_deleted false :limit 100}))]
       (check (and (= 200 status) (vector? entries) (boolean? has_more)
                   (or (not has_more) (and (string? cursor) (seq cursor) (not= token cursor)))))
       {:more (when has_more cursor)
-       :choices (mapv (fn [{:keys [id name]}]
-                        (check (and (string? name) (not (str/blank? name))))
+       :choices (mapv (fn [{:keys [id name path_lower path_display]}]
+                        (check (and (string? name) (not (str/blank? name)) (not (str/includes? name "/"))
+                                    (string? path_lower) (= (or (:path_lower dir) "") (subs path_lower 0 (str/last-index-of path_lower "/")))
+                                    (= path_display (str (:path_display dir) "/" name))))
                         {:name name :selection {:folder (folder-id id)}})
                       (filter #(= "folder" (get % (keyword ".tag"))) entries))})))
 
-(defn- listing [request path cursor]
+(defn- listing [request path prefix cursor]
   (loop [token (:token cursor) nodes (or (:nodes cursor) {}) seen #{}]
     (check (and (< (count seen) 100) (not (seen token))))
     (let [{:keys [entries has_more cursor error status]}
@@ -57,6 +68,9 @@
         (recur nil {} (conj seen token))
         (do
           (check (and (= 200 status) (vector? entries) (boolean? has_more) (string? cursor) (seq cursor)))
+          ;; Reject out-of-scope tombstones before they can erase a subtree.
+          (doseq [entry entries]
+            (check (and (string? (:path_lower entry)) (str/starts-with? (:path_lower entry) prefix))))
           (let [nodes (reduce apply-entry nodes entries)]
             (check (<= (count nodes) 500))
             (if has_more
@@ -64,25 +78,19 @@
               {:token cursor :nodes nodes})))))))
 
 (defn- subtree [request id]
-  (let [dir (request "/2/files/get_metadata" {:path (folder-id id)})
-        path (:path_lower dir)
-        display (:path_display dir)]
-    (check (and (= 200 (:status dir)) (= id (:id dir)) (= "folder" (get dir (keyword ".tag")))
-                (string? path) (str/starts-with? path "/") (> (count path) 1)
-                (string? display) (str/starts-with? display "/") (> (count display) 1)))
-    (let [result (listing request id nil)
-          ancestors (vec (rest (str/split display #"/")))
-          depth (count ancestors)]
-      ;; Only keep paths relative to this selection in the checkpoint.
-      (check (= (count (:nodes result)) (count (set (map :id (vals (:nodes result)))))))
-      (assoc result :nodes
-             (into {} (for [[file {:keys [folders] :as row}] (:nodes result)]
-                        (do (check (and (str/starts-with? file (str path "/"))
-                                        (= ancestors (take depth folders))))
-                            [(:id row) (assoc row :folders (vec (drop (dec depth) folders)))])))))))
+  (let [{path :path_lower display :path_display} (directory request id)
+        result (listing request id (str path "/") nil)
+        ancestors (vec (rest (str/split display #"/")))
+        depth (count ancestors)]
+    ;; Only keep paths relative to this selection in the checkpoint.
+    (check (= (count (:nodes result)) (count (set (map :id (vals (:nodes result)))))))
+    (assoc result :nodes
+           (into {} (for [{:keys [folders] :as row} (vals (:nodes result))]
+                      (do (check (= ancestors (take depth folders)))
+                          [(:id row) (assoc row :folders (vec (drop (dec depth) folders)))]))))))
 
 (defn- scan [request download selection cursor]
-  (let [read! #(if (= selection {:root true}) (listing request "" %) (subtree request (:folder selection)))
+  (let [read! #(if (= selection {:root true}) (listing request "" "/" %) (subtree request (:folder selection)))
         {:keys [nodes] :as current} (read! cursor)]
     {:rows (vec (vals nodes))
      :download! (fn [{:keys [id version max-bytes]}]

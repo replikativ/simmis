@@ -67,6 +67,7 @@ export async function files(provider) {
       const node = (id, name, parent, data) => ({id, name, parentReference:{id:parent,driveId:drive}, ...data});
       const parent = node('folder', folder, 'root', {folder:{}});
       const file = node('plan','plan.txt','folder',{file:{}, size:3, eTag:rev});
+      if (url.pathname === base + '/root') return json({id:'root', name:'root', folder:{}, root:{}});
       if (url.pathname === base + '/root/children')
         return json({value:[parent, node('external','Mounted','root',{folder:{},remoteItem:{}})]});
       if (url.pathname === base + '/items/folder' && step !== 3) return json(parent);
