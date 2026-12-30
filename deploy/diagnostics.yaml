@@ -1,0 +1,11 @@
+# One existing, private directory on separately quota-controlled storage per instance.
+services:
+  simmis:
+    environment:
+      SIMMIS_DIAGNOSTICS_DIR: /diagnostics
+    volumes:
+      - type: bind
+        source: ${SIMMIS_JOURNAL_PATH:?Set an absolute path for this instance}
+        target: /diagnostics
+        bind:
+          create_host_path: false

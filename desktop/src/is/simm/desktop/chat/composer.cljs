@@ -4,15 +4,14 @@
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.sync.session :as session]
+            [is.simm.desktop.chat.message-box :as message-box]
             [is.simm.desktop.chat.timeline :as timeline]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.workspace.navigation :as navigation]
             [clojure.string :as str]
             [org.replikativ.spindel.dom.elements :as el]))
 
-(defn focus-composer! [event]
-  (when-let [box (some-> (.-currentTarget event) (.closest ".conversation") (.querySelector "textarea"))]
-    (.focus box)))
+(defn- focus-composer! [event] (message-box/focus! (.-currentTarget event)))
 
 (defn- picker [{:keys [pane directory editor files] :as state} dispatch!]
   (let [room (layout/room pane)
@@ -79,6 +78,7 @@
                                          (when-not (and (:thread workspace)
                                                         (= replying (:thread workspace))
                                                         (session/asks-in-thread? workspace text proposal)) replying))
+     :long? (< 4000 (count text))
      :blank? (str/blank? text)
      :paused? (and (false? (:guide-enabled workspace))
                    (boolean (re-find #"^\s*@guide(?:[\s,:]|$)" (str/lower-case text))))
@@ -119,7 +119,7 @@
         proposal (session/thread-proposal state (layout/room pane) (:thread workspace))
         revising (when (and (session/pending? proposal) (= :review (:space proposal))) (:id proposal))
         parent (when (:reply draft) (some #(when (= replying (:id %)) %) (conj chat root)))
-        {:keys [addressed paused? blank? token prefix shortcuts] :as mode} (chat-mode workspace draft replying proposal)
+        {:keys [addressed paused? blank? long? token prefix shortcuts] :as mode} (chat-mode workspace draft replying proposal)
         routes (get-in workspace [:models :routes])
         {:keys [blocked? runs unfunded]} (:models workspace)
         run-busy? (boolean (or blocked? unfunded (models/running? (first runs))))
@@ -136,7 +136,7 @@
         thread-run (session/thread-steering workspace draft addressed)
         adding (when (and direct? (not aside?) (= (:agent working) (:id addressed))) working)
         disabled? (or (and direct? run-busy? (not adding))
-                      waiting paused? blank?)
+                      waiting paused? blank? long?)
         post [:send-chat (cond-> {:op :post :room (layout/room pane)}
                            replying (assoc :reply replying)) pane]
         send (cond
@@ -178,45 +178,40 @@
                     (el/strong {} handle)
                     (el/span {} (str name (when (= policy "manual") " · use /ask to wake")))))
                 suggestions)))
-      (el/element :textarea
-        {:aria-label "Team message"
-         :placeholder (cond replying "Reply in this thread…"
-                            working (if (get-in workspace [:models :personal?])
-                                      (str (:name working) " is working · add something")
-                                      (str "Message the room · " (:handle working) " to add to its work"))
-                            (some #(and (:active %) (= "always" (:policy %))) agents)
-                            (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
-                            :else "Message the room · @ to mention")
-         ;; Chat is native between semantic changes. A controlled :value
-         ;; would restore the last published string after every input. What
-         ;; was typed since this view was made is newer than its text.
-         :on-commit (fn [^js box] (dispatch! [:show-draft pane box]) nil)
+      (message-box/view
+        {:id (str "message-box" pane) :label "Team message"
+         :hint (cond replying "Reply in this thread…"
+                     working (if (get-in workspace [:models :personal?])
+                               (str (:name working) " is working · add something")
+                               (str "Message the room · " (:handle working) " to add to its work"))
+                     (some #(and (:active %) (= "always" (:policy %))) agents)
+                     (str "Message " (str/join ", " (map :name (filter #(and (:active %) (= "always" (:policy %))) agents))) "…")
+                     :else "Message the room · @ to mention")
+         ;; The box keeps its own text between semantic changes. What was
+         ;; typed since this view was made is newer than its text.
+         :on-commit (fn [box] (dispatch! [:show-draft pane box]) nil)
          :on-paste (fn [event]
                      (when-let [files (transfer/pasted event)]
                        (.preventDefault event)
                        (if upload! (upload! files)
                          (js/alert "This room has no Memory that you can add files to."))))
-         :rows 2 :maxlength 4000
-         :on-input (fn [event]
-                     (let [next (changed (.. event -target -value))
-                           native? (= mode (chat-mode workspace next replying proposal))]
-                       (dispatch! [(if native? :typing :draft) pane next])))
+         :on-change (fn [text]
+                      (let [next (changed text)
+                            native? (= mode (chat-mode workspace next replying proposal))]
+                        (dispatch! [(if native? :typing :draft) pane next])))
          :on-keydown (fn [e]
-                       (when-not (or (.-isComposing e) (= 229 (.-keyCode e)))
-                         (cond
-                           (and (or (seq suggestions) (seq shortcuts)) (= "Escape" (.-key e)))
-                           (do (.stopPropagation e)
-                               (dispatch! [:draft pane (assoc draft :dismissed? true)]))
-                           (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
-                           (do (.preventDefault e)
-                               (when-not (.-repeat e)
-                                 (cond
-                                   (or (seq suggestions) (seq shortcuts)) (complete!)
-                                   (not disabled?) (dispatch! send)))))))})
+                       (when (and (or (seq suggestions) (seq shortcuts)) (= "Escape" (.-key e)) (not (.-isComposing e)))
+                         (.stopPropagation e)
+                         (dispatch! [:draft pane (assoc draft :dismissed? true)])))
+         :on-enter #(cond
+                      (or (seq suggestions) (seq shortcuts)) (complete!)
+                      (not disabled?) (dispatch! send))})
       (el/div {:class "file-toolbar" :style {:justify-content "space-between"}}
         (picker state dispatch!)
+        (message-box/tools)
         (el/element :small {:style {:color "var(--mono-text-secondary)"}}
             (cond
+              long? "Too long. A message has at most 4000 characters."
               paused? "Guide is paused. Remove @guide to post to the room."
               adding (str (:name adding) " receives this at the next step")
               (and direct? unfunded) (models/unfunded unfunded)
@@ -233,14 +228,14 @@
           (el/button {:class "thread-action" :title "No assistant takes part in this room, so only people answer. Add one in Room settings."
                       :on-click #(dispatch! [:layout :open (layout/settings-tab pane)])} "Add an assistant"))
         (when thread-run
-          (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))
+          (el/button {:class "thread-action" :disabled (boolean (or waiting blank? long?))
                       :title "Send this text to the current Run at its next model step."
                       :on-click #(dispatch! [:send-chat {:op :steer-model :room (layout/room pane)
                                                          :run (:run thread-run)} pane])}
             (str "Add to " (:handle thread-run) "’s Run")))
         (models/stop state dispatch!)
         (when direct?
-          (el/button {:class "thread-action" :disabled (boolean (or waiting blank?))
+          (el/button {:class "thread-action" :disabled (boolean (or waiting blank? long?))
                       :title "Ask nobody. Assistants read it when they are asked something later."
                       :on-click #(dispatch! post)} "Post only"))
         (el/button {:class "btn desk-action" :disabled (boolean disabled?)

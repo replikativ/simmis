@@ -570,7 +570,7 @@
   (cond
     (map? x) (let [more (- (count x) 12)]
                (cond-> (into {} (map (fn [[k v]] [k (outline v)])) (take 12 x))
-                 (pos? more) (assoc '... (symbol (str more "-more")))))
+                 (pos? more) (assoc '... (str more "-more"))))
     (coll? x) (let [n (count x)]
                 (cond-> (mapv outline (take 2 x)) (> n 2) (conj (symbol (str "..." (- n 2) "-more")))))
     (string? x) (if (> (count x) 120) (str (subs x 0 120) " ...") x)

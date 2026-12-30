@@ -304,3 +304,12 @@
     (doseq [call ["(clojure.math/random)" "(rand)" "(rand-int 3)" "(rand-nth [1 2])" "(shuffle [1 2])" "(random-uuid)" "(Math/random)"
                   "(System/nanoTime)" "(slurp \"/etc/hosts\")"]]
       (is (thrown? Exception (rules call)) call))))
+
+(deftest a-large-trial-summary-can-be-read-back-as-edn
+  (let [model "(defn init [_] {})
+               (defn step [s _ _] s)
+               (defn view [_] (zipmap (range 18) (repeat 18 [1 2 3])))"
+        trial (worlds/trial model {:seconds 1})]
+    (is (nil? (:failure trial)))
+    (is (= "6-more" (get-in trial [:shows '...])))
+    (is (= trial (edn/read-string (pr-str trial))))))

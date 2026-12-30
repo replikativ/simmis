@@ -534,6 +534,8 @@ file would be exported from, so every part of the tree has a place in the text:
   that stand in a message the reader can see, and never for one inside a private network.
   A video plays only after a click, which contacts YouTube.
   `server_test/a-linked-page-has-a-card`, `link_card_test/only-public-sites-are-asked`, `link_card_test/a-site-is-asked-once`
+* **E19** A message is Markdown, as written. The box shows its formatting while one types, and changes nothing about it.
+  `server_test/a-message-looks-as-it-will-while-typing`
 
 ## Decisions
 
@@ -799,6 +801,9 @@ is called a simulation in Simmis becomes a use of these.
   through the same trial and camera. It receives the picture and digests for
   the scene, supplied frames, declared media and PNG without a file write or model call.
   The trial returns its last three public frames, or fewer when unavailable.
+  When the summary shortens a map, it records the omitted count as text
+  so an agent can save and read the summary as EDN. The frames keep the full view.
+  `worlds_test/a-large-trial-summary-can-be-read-back-as-edn`
   A Run can draw several scenes from them or supply synthetic frames. A frame
   digest identifies the bytes. It proves neither origin nor replay. Drawing
   supplied frames never creates a room trial or a decision.
@@ -951,6 +956,10 @@ What makes a simulation something that others can build on:
   people, files and Runs. **Gap:** Datahike metrics still include database ids.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
   read rooms, repeat actions or spend money.
+* **O8** An instance can keep a local diagnostic journal on a separate volume. The journal
+  receives selected fields from the existing log handler. It excludes message text and arbitrary
+  event data. If enabled, its health and losses appear in the measurements without Run ids.
+  It is best effort and never determines settlement or recovery. `diagnostics_test/independent-journals`.
 
 ## One mechanism for each concern
 
