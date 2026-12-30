@@ -1,6 +1,6 @@
 (ns is.simm.desktop.mirror-proposal
-  "A short-lived proposal for a private file. Download and merge
-   are separate decisions. Only merge allows one conditional upload."
+  "A short-lived proposal for a private file. Export, manual upload and
+   conditional publishing each require their own approval."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.mirror-draft :as draft]

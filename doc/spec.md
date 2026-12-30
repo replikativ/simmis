@@ -408,7 +408,9 @@ added there.
   publishing. Never obtain a writer or send a replacement for it. Retain
   the accepted bytes for a checked owner download. A later refresh can
   confirm the upload only at a new revision of the same provider file
-  with matching bytes. A conflicting change requires a new decision.
+  with matching bytes. This can resolve an earlier conflict. Simmis
+  never sends another replacement without a new decision.
+  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
   `workspace_google_test/manual-replacements-follow-provider-revisions`,
   `workspace_google_test/instance-connectors-isolate-people`
 

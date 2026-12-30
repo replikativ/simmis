@@ -1030,11 +1030,16 @@
               live (constantly true)
               host (mirror-host root)
               start (mirror/refresh! host :test scan live)
-              read! #(mirror/preview host :test scan live (:head start) "plan")
+              _ (mirror/accept! host :test {:action "file-manual-v1" :head (:head start) :file "plan"
+                                            :version "v1" :before "one" :after "private edit"} live live)
+              pending (mirror/refresh! host :test scan live)
+              read! #(mirror/preview host :test scan live (:head pending) "plan")
               plan (scan nil)]
           (is (= ["Delivery / Operations"] (mapv :name libraries)))
           (is (= {:site site :drive "library" :folder "folder"} folder))
           (is (= "one" (:text (read!))))
+          (is (= "private edit" (:accepted-text (read!))))
+          (is (= :awaiting-upload (:local-state (read!))))
           (is (thrown? Exception (browse (assoc library :drive "personal") nil)))
           (is (thrown? Exception (browse (assoc library :site "other") nil)))
           (doseq [bad [{:tenant "consumers"} {:sites []} {:sites ["example.sharepoint.com"]}
@@ -1612,7 +1617,14 @@
         (is (nil? (:text owner)))
         (is (not (contains? room :accepted-text)))
         (is (not (contains? room :unresolved)))
-        (is (nil? (get-in room [:files 0 :publication]))))
+        (is (nil? (get-in room [:files 0 :publication])))
+        (let [removed (mirror/refresh! host :test
+                        (fn [_] {:rows [] :finish! (constantly {:token "removed"})}) live!)
+              restored (mirror/refresh! host :test (scan "v3" (.getBytes "Local" "UTF-8")) live!)]
+          (is (empty? (:files removed)))
+          (is (= 1 (:unresolved removed)))
+          (is (= :synced (get-in restored [:files 0 :publication])))
+          (is (zero? (:unresolved restored)))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest merge-and-sync-from-settings

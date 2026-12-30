@@ -750,12 +750,13 @@
   (when original
     (let [request {:head head :file (:id original)}
           decide #(send! (merge request {:attempt attempt} %))]
-      (el/div {}
-        (el/strong {} (str (:name result) " · " (:size result) " bytes"))
+      (el/div {:class "mirror-file"}
+        (el/strong {} (str (str/join " / " (:path original)) " · " (:size result) " bytes"))
+        (el/p {} (str "File ID " (:id original) " · Current revision " (:version original)))
         (when-let [text (:text result)] (el/pre {} text))
         (el/button {:on-click #(decide {:action :download :side :provider})} "Download provider version")
         (when attempt
-          (el/div {}
+          (el/div {:class "mirror-accepted"}
             (el/strong {} (str "Accepted locally · " local-size " bytes"))
             (when accepted-text (el/pre {} accepted-text))
             (el/p {} (if (= :awaiting-upload (:local-state result))
@@ -768,25 +769,25 @@
               (el/button {:on-click #(decide {:action :propose :publish? true})} "Review local version for sync"))))
         (mirror-memory item memories request (:name result) send!)
         (el/element :details {}
-            (el/element :summary {} (if (:publish? item) "Replace with a file" "Prepare a file for manual upload"))
-            (el/p {} "Choose any file up to 16 MiB. Check its name, size and checksum before merging.")
-            (el/element :input
-              {:type "file" :aria-label "Replacement file"
-               :on-change (fn [event]
-                            (let [input (.-target event) file (aget (.-files input) 0)]
-                              (set! (.-value input) "")
-                              (when file
-                                (if (> (.-size file) 16777216)
-                                  (js/alert "Choose a file up to 16 MiB.")
-                                  (transfer/read-file! file
-                                    (fn [{:keys [base64 path]}]
-                                      (when (.-isConnected input)
-                                        (send! (assoc request :action :propose :base64 base64 :filename path
-                                                      (if (:publish? item) :publish? :manual?) true))))
-                                    (fn [_] (js/alert "Could not read the selected file.")))))))}))))))
+          (el/element :summary {} (if (:publish? item) "Replace with a file" "Prepare a file for manual upload"))
+          (el/p {} "Choose any file up to 16 MiB. Check its name, size and checksum before merging.")
+          (el/element :input
+            {:type "file" :aria-label "Replacement file"
+             :on-change (fn [event]
+                          (let [input (.-target event) file (aget (.-files input) 0)]
+                            (set! (.-value input) "")
+                            (when file
+                              (if (> (.-size file) 16777216)
+                                (js/alert "Choose a file up to 16 MiB.")
+                                (transfer/read-file! file
+                                  (fn [{:keys [base64 path]}]
+                                    (when (.-isConnected input)
+                                      (send! (assoc request :action :propose :base64 base64 :filename path
+                                                    (if (:publish? item) :publish? :manual?) true))))
+                                  (fn [_] (js/alert "Could not read the selected file.")))))))}))))))
 
 (defn- file-mirrors [offers rooms memories reply dispatch!]
-  (el/section {}
+  (el/section {:class "file-mirrors"}
     (el/strong {} "Private file mirrors")
     (el/p {:class "team-note"}
       "Confirm each refresh to download and keep private versions on this host. Disconnecting ends access. Encrypted versions stay on this host.")
@@ -830,7 +831,12 @@
             (when-let [rows (:files result)]
               (el/div {}
                 (when (pos? (or (:unresolved result) 0))
-                  (el/p {:role "alert"} (str "Unresolved local changes · " (:unresolved result))))
+                  (let [visible (count (filter #(and (not (:skipped %))
+                                                     (#{:awaiting-upload :conflict :unverified} (:publication %))) rows))]
+                    (el/p {:role "alert"}
+                      (str "Unresolved local changes · " (:unresolved result)
+                           (when (< visible (:unresolved result))
+                             ". Some originals are missing or restricted. Restore access to the original files and refresh. A new file with the same name cannot resolve a change.")))))
                 (el/p {:role "status"} (str (if (:updated? result) "New version" "Current provider files")
                                             " · " (count rows) " entries · preview closes in one minute"))
                 (when (and (:name result) (not (:original result)))
