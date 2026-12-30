@@ -31,7 +31,10 @@
 
 (defn- occurrence [created {:keys [uid from until all-day? title]}]
   ["BEGIN:VEVENT" (str "UID:" uid) (str "DTSTAMP:" created)
-   (boundary "DTSTART" from all-day?) (boundary "DTEND" until all-day?)
+   (boundary "DTSTART" from all-day?)
+   ;; RFC 5545 has whole-second precision. Preserve a positive duration
+   ;; even when both instants fall within one second.
+   (boundary "DTEND" (if all-day? until (max until (+ 1000 (* 1000 (js/Math.floor (/ from 1000)))))) all-day?)
    (fold-line (str "SUMMARY:" (summary title))) "END:VEVENT"])
 
 (defn download! [events]

@@ -137,7 +137,12 @@ async function run() {
     await cell(day).waitFor();
     await period.selectOption('year');
     await agenda.getByRole('status').filter({hasText:'Only part'}).waitFor();
-    await button('Download listed events (.ics)').waitFor();
+    const partial = await download('Download listed events (.ics)');
+    const uids = text => new Set(text.match(/UID:[a-f0-9-]{36}/g));
+    const milestone = await download('Download Milestone (.ics)');
+    assert.match(milestone, /DTSTART:20260421T063000Z\r\nDTEND:20260421T063001Z/);
+    assert.deepEqual(uids(partial), new Set([...uids(week), ...uids(milestone)]));
+    assert.equal(uids(partial).size, await agenda.locator('.agenda-event').count());
     await period.selectOption('month');
     await cell('2026-03-31').waitFor();
     await button('Next period').click();
