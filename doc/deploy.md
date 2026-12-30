@@ -191,9 +191,10 @@ checkout. It mounts a test initializer in the two disposable servers, fills only
 8 MiB temporary journal, then checks message delivery, loss counters, isolation and recovery.
 For the combined check, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --pressure`.
 It prints elapsed milliseconds for eight posts and eight saves per installation before and during
-two CPU loops in separate guest accounts on A, each holding 64 MiB. It exercises a local scheduled observation,
-the journal check, and a restart of A with receipt replay and file readback. This is a smoke test,
-not a throughput target. To inspect the synthetic events later, export
+two CPU loops in separate guest accounts on A, each holding 64 MiB. It checks that the server
+refuses a third account and reports both slot occupancy and the refusal on A alone. It exercises
+a local scheduled observation, the journal check, and a restart of A with receipt replay and file
+readback. This is a smoke test, not a throughput target. To inspect the synthetic events later, export
 `SIMMIS_TEST_JOURNALS=$(mktemp -d)` before the check. It leaves a copy under `a/` and `b/`.
 The checks only change the disposable installations.
 

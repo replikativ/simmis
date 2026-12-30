@@ -1,16 +1,39 @@
 ;; Loaded only in the two disposable, network-isolated test installations.
 (ns check-pressure
   (:require [ableger.gvisor :as m]
+            [ableger.shell :as shell]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [is.simm.desktop.health :as health]))
 
+;; Capture the server's own pool during startup. A second runtime under the
+;; same cgroup would generate load without exercising admission or its metrics.
+(def pool (atom nil))
+(alter-var-root #'m/open-runtime
+                (fn [open]
+                  (fn [opts]
+                    (let [rt (open opts)]
+                      (reset! pool rt)
+                      rt))))
+
+(defn machine [rt account]
+  (assoc (shell/base! (io/file (:store rt) "root") (io/file (:store rt) "guest"))
+         :account account :command ["sleep" "180"]))
+
+(defn refuse []
+  (let [rt @pool]
+    (try
+      (let [live (m/start-live! rt (machine rt "third"))]
+        (m/end! rt live)
+        (throw (ex-info "A third account entered the full pool" {})))
+      (catch clojure.lang.ExceptionInfo e
+        (if (= ::m/pool-busy (:type (ex-data e))) :refused (throw e)))
+      (finally (m/close-account! rt "third")))))
+
 (defn guest []
-  (let [opts (edn/read-string (System/getenv "SIMMIS_MACHINES"))
-        rt (m/open-runtime (assoc opts :store "/tmp/guest-test"
-                                  :account-cpus 2 :flags ["--ignore-cgroups"]))
+  (let [rt (or @pool (throw (ex-info "Server did not open its pool" {})))
         accounts ["sample-a" "sample-b"]
-        boot #(m/boot! rt {:account % :rootfs "/" :command ["sleep" "180"] :ready ["true"]})
+        machines (atom [])
         work {:seed :same :ms 90000 :keep? false
               :command ["python3" "-c"
                         "import time
@@ -19,8 +42,9 @@ end = time.monotonic()+45
 while time.monotonic()<end: sum(range(100000))
 print(len(data))"]}]
     (try
-      (let [machines (mapv boot accounts)
-            jobs (mapv (fn [machine] (future (m/step rt machine work))) machines)
+      (doseq [account accounts]
+        (swap! machines conj (m/boot! rt (assoc (machine rt account) :ready ["true"]))))
+      (let [jobs (mapv (fn [machine] (future (m/step rt machine work))) @machines)
             results (mapv #(try @% (catch Exception e e)) jobs)
             spent (select-keys (m/spent rt) accounts)]
         (doseq [result results]
@@ -29,11 +53,13 @@ print(len(data))"]}]
           (assert (zero? (:exit result))))
         (doseq [account accounts]
           (assert (= 268435456 (:limit (m/usage rt account))))
-          (assert (= "25000 100000\n" (slurp (io/file (:cgroup opts) (str "a-" account) "cpu.max"))))
+          (assert (= "25000 100000\n" (slurp (io/file (:cgroup rt) (str "a-" account) "cpu.max"))))
           (assert (pos? (get-in spent [account :cpu-us])))
           (assert (pos? (get-in spent [account :byte-seconds]))))
         spent)
-      (finally (m/close-runtime! rt)))))
+      (finally
+        (run! #(m/discard! rt %) @machines)
+        (run! #(m/close-account! rt %) accounts)))))
 
 (def client (java.net.http.HttpClient/newHttpClient))
 
@@ -100,7 +126,7 @@ print(len(data))"]}]
    (fn [& args]
      (let [serve (apply service args)]
        (fn [uri auth]
-         (doseq [[id f] [["guest" guest] ["exercise" #(exercise false)] ["verify" #(exercise true)]]
+         (doseq [[id f] [["guest" guest] ["refuse" refuse] ["exercise" #(exercise false)] ["verify" #(exercise true)]]
                  :when (.delete (io/file "/data" (str id ".start")))]
            (future
              (let [result (try (f) (catch Throwable e

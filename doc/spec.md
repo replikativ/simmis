@@ -1168,8 +1168,9 @@ What makes a simulation something that others can build on:
   when opening each room, keep it for its forks and close the dispatcher after all owners join.
   It orders worker entry. Inline turns, machine slots and monetary accounts remain independent.
   `scheduling_test/a-fork-submits-through-its-rooms-account`, `scheduling_test/queued-until-entry`.
-  The pressure test checks per-account CPU and memory ceilings. It does not establish a bound
-  on waiting time for a room when all slots are occupied.
+  The pressure test checks per-account CPU and memory ceilings, refuses a third account while
+  both slots are busy, and checks the occupancy and refusal counters on both instances. It does
+  not establish a bound on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
