@@ -98,6 +98,7 @@
                   (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
                 (doseq [exercise (remove nil? [f (:again extra)])]
                   (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                                      :file-imports (when-let [setup (:import-setup extra)] (setup conn))
                                       :room-calendars (when-let [setup (:calendar-setup extra)] (setup conn))
                                       :private-root root :account-offers (when-let [setup (:account-setup extra)] (setup conn))
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
@@ -3205,8 +3206,9 @@
                 (when (Boolean/getBoolean "simmis.test.room-mail")
                   (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "me")]
                     (is (zero? exit) err)
-                    (wait #(= 2 (told "Ada")))
-                    (is (true? (:linked? (look ada))))
+                    ;; The fake records the send before the bridge publishes the link.
+                    (wait #(true? (:linked? (look ada))))
+                    (is (= 2 (told "Ada")))
                     (is (:changed (act ada {:action :unlink})))))
                 (testing "nobody takes over an account that is linked, and its author can end the link"
                   (let [id (link! ada "Ada")]

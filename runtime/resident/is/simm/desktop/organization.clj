@@ -457,6 +457,12 @@
 (defn ownership [db memory-id]
   (or (:simmis.memory/ownership (memory db memory-id)) memory-id))
 
+(defn private-file-destination
+  "A standalone file Memory owned by this person with no room grants."
+  [db actor id]
+  (when (and (can? db actor :manage [:memory id]) (empty? (memory-grants db id)))
+    {:title (:system/name (memory db id)) :ownership (ownership db id)}))
+
 (defmethod change :change-credit [db actor {:keys [command microdollars]}]
   (check (can? db actor :manage-people :organization) :denied)
   (check (int? microdollars) :invalid)

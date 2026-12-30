@@ -508,6 +508,49 @@
           accounts)
     (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
+(defn- file-imports [offers reply dispatch!]
+  (el/section {}
+    (el/strong {} "File imports")
+    (el/p {:class "team-note"}
+      "Preview counts files without downloading their contents. Check the file list on your paired terminal before copying a batch into a draft. Disconnecting leaves the copy in Simmis.")
+    (mapv (fn [{:keys [id revision label provider address destination] :as item}]
+            (let [result (when (and (= id (:selection reply)) (= revision (:grant reply))) reply)
+                  request (select-keys item [:id :revision])
+                  pending? (boolean (:pending reply))]
+              (el/div {:key id}
+                (el/p {} (str label " · " (name provider) " · " address " → " destination))
+                (el/button {:class "thread-action" :disabled pending?
+                            :on-click #(dispatch! [:file-import request])} "Preview import")
+                (when (:pending result)
+                  (el/p {:role "status"} "Checking the selection. Confirm any copy on your paired terminal."))
+                (when-let [preview (:preview result)]
+                  (el/div {}
+                    (el/p {} (str (:files result) (if (= 1 (:files result)) " file in " " files in ")
+                                  (:batches result) (if (= 1 (:batches result)) " batch · " " batches · ")
+                                  (:skipped result) " skipped · up to " (:max-bytes result) " bytes"))
+                    (when (pos? (:batches result))
+                      (el/form {:on-submit (fn [event]
+                                             (.preventDefault event)
+                                             (let [data (js/FormData. (.-currentTarget event))]
+                                               (dispatch! [:file-import (assoc request :preview preview
+                                                                                :batch (js/parseInt (.get data "batch")))])))}
+                        (el/label {} "Batch number "
+                          (el/input {:name "batch" :type "number" :required true :min 1
+                                     :max (:batches result) :value "1"}))
+                        (el/button {:type "submit" :disabled pending?} "Review and copy to draft")))))
+                (when-let [{:keys [memory proposal]} (:receipt result)]
+                  (el/button {:class "thread-action"
+                              :on-click #(dispatch! [:layout :open (layout/proposal-tab memory proposal)])}
+                    "Open import draft"))
+                (when-let [error (:error result)]
+                  (el/p {:role "alert"}
+                    (case error
+                      :declined "Copy declined."
+                      :busy "Another import is in progress."
+                      :hidden "This Memory has hidden files. Ask the host to map a different Memory."
+                      "Import unavailable or unchanged. Check your drafts and preview again."))))))
+          offers)))
+
 (defn- mail-sync [{:keys [sync] :as source} pending dispatch!]
   (let [{:keys [id until failed? last-success partial]} sync
         stamp #(.toLocaleString (js/Date. %))]
@@ -676,6 +719,8 @@
       (when (or (seq (:mail personal)) (seq (:external-accounts personal))) (el/h3 {} "Connections"))
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) dispatch!))
+      (when-let [offers (seq (:file-imports personal))]
+        (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
         (el/section {}
           (el/strong {} "Mail")

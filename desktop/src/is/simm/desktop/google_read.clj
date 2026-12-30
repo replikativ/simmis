@@ -95,6 +95,10 @@
         (recur (into items rows) next-token (conj seen token))
         (into items rows)))))
 
+(defn drive-reader [token valid?]
+  (fixed-reader "https://www.googleapis.com" #"/drive/v3/files(?:/[a-zA-Z0-9_-]+(?:/export)?)?"
+                #(do (check (valid?) :unavailable) token)))
+
 (defn calendar-reader [token valid?]
   (fixed-reader "https://www.googleapis.com" #"/calendar/v3/calendars/[a-zA-Z0-9._%~-]+/events"
                 #(do (check (valid?) :unavailable) token)))

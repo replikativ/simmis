@@ -56,7 +56,7 @@
       reason (assoc :skipped reason)
       (not reason) (assoc :path path :max-bytes bytes :export export))))
 
-(defn- inventory [fetch selection]
+(defn- selected-ids [selection]
   (let [modes (keys selection)
         _ (check (= 1 (count modes)) :invalid)
         ids (case (first modes)
@@ -66,7 +66,15 @@
               :files (:files selection)
               (check false :invalid))
         _ (check (and (vector? ids) (<= 1 (count ids) 200)) :invalid)
-        roots (mapv #(metadata fetch %) ids)]
+        _ (run! id! ids)]
+    ids))
+
+(defn accepts? [selection]
+  (try (boolean (and (map? selection) (selected-ids selection)))
+       (catch Exception _ false)))
+
+(defn- inventory [fetch selection]
+  (let [roots (mapv #(metadata fetch %) (selected-ids selection))]
     (doseq [row roots]
       (check (= (not (contains? selection :files)) (= folder (:mimeType row))) :invalid)
       (when-let [drive (:shared-drive selection)] (check (= drive (:driveId row)) :invalid)))
@@ -83,25 +91,26 @@
             (recur (pop todo) (conj seen id) (conj result (item row ancestors)))))
         (vec (sort-by :id result))))))
 
-(defn plan [fetch selection]
-  (let [;; Reserve room for Git framing and metadata. The same limit must be
-        ;; in effect at preview and staging so batch numbers cannot shift.
-        target (quot (* 3 git/max-pack) 4)
-        rows (mapv (fn [row]
-                     (if (> (or (:max-bytes row) 0) target)
-                       (assoc row :skipped :batch-limit)
-                       row))
-                   (inventory fetch selection))
+(defn- inventory-plan [fetch selection target batch-count]
+  (let [rows (mapv (fn [row]
+                    (if (> (or (:max-bytes row) 0) target)
+                      (assoc row :skipped :batch-limit)
+                      row))
+                  (inventory fetch selection))
         copies (remove :skipped rows)
         batches (loop [[row & more :as remaining] (seq copies) result [] batch [] total 0]
                   (cond
                     (nil? row) (cond-> result (seq batch) (conj batch))
-                    (or (>= (count batch) 500) (> (+ total (:max-bytes row)) target))
+                    (or (>= (count batch) batch-count) (> (+ total (:max-bytes row)) target))
                     (recur remaining (conj result batch) [] 0)
                     :else (recur more result (conj batch row) (+ total (:max-bytes row)))))]
-    {:revision (str (hasch/uuid [selection target rows]))
+    {:revision (str (hasch/uuid [selection target batch-count rows]))
      :files (count copies) :max-bytes (reduce + 0 (map :max-bytes copies))
      :skipped (filterv :skipped rows) :batches batches}))
+
+(defn plan [fetch selection]
+  ;; Leave room for Git framing and metadata when staging for an external push.
+  (inventory-plan fetch selection (quot (* 3 git/max-pack) 4) 500))
 
 (defn- bytes! [fetch {:keys [id export max-bytes path] :as row}]
   (let [read-current #(item (metadata fetch id) (:folders row))
@@ -112,6 +121,23 @@
                 (= row (read-current))) :changed)
     (files/binary-path! path)
     (files/binary-bytes path data)))
+
+(defn transport [token valid?]
+  (let [fetch (google/drive-reader token valid?)]
+    (fn [selection]
+      ;; A draft holds its whole batch in memory. Keep the total within one
+      ;; ordinary upload, and the list short enough for a terminal review.
+      (let [scan #(inventory-plan fetch selection files/max-bytes 25)
+            {:keys [revision batches] :as preview} (scan)
+            recheck! #(check (= revision (:revision (scan))) :changed)]
+        (assoc preview :read!
+               (fn [index]
+                 (let [batch (get batches index)]
+                   (check (seq batch) :invalid)
+                   (recheck!)
+                   (let [values (into {} (map (fn [row] [(:path row) (bytes! fetch row)])) batch)]
+                     (recheck!)
+                     values))))))))
 
 (defn stage! [fetch selection revision index destination]
   (let [preview (plan fetch selection)

@@ -70,6 +70,16 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "file-import-v1":
+        for name in ("provider", "address", "label", "selection", "destination", "memory", "basis"):
+            field(name, review[name])
+        for name in ("batch", "total", "skipped"):
+            field(name, review[name])
+        for row in review["files"]:
+            field("File", row)
+        print("Copy only these files into a new draft. Existing paths can be replaced on acceptance.", file=tty)
+        print("The copy can remain in history after disconnect and may be shared with future readers.", file=tty)
+        return "Type COPY to keep this independent copy", "COPY"
     if review["action"] == "team-calendar-v1":
         for name in ("provider", "address", "calendar", "room", "room-id", "readers"):
             field(name, review[name])

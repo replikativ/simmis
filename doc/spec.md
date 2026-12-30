@@ -132,8 +132,19 @@ added there.
   Stop sharing, a change of owner or permission, or a host restart ends it.
   An old refresh cannot publish after sharing ends.
   `server_test/a-room-calendar-needs-its-own-decision`
-* **R12** A Drive copy is an explicit independent import. The operator reviews a selection
-  and stages a bounded batch. Only normal Memory changes and proposals publish files.
+* **R12** A file copy from a connected source is an independent import. The
+  operator can still review and stage a Drive batch offline. With a personal
+  permission (R16), the host offers a fixed selection and destination. Only
+  the account holder can preview it, into an unattached file Memory they own.
+  Preview reads metadata only. A separate paired decision names the files and
+  versions, destination paths and Memory, and permits independent retention.
+  Recheck the account, selection and destination before saving one bounded
+  batch as a draft (C6). A failed or stale import publishes no draft. Disconnect
+  cannot recall an approved copy. Only ordinary proposal acceptance changes
+  the published Memory. No automatic deletion or write back.
+  `workspace_google_test/connected-import-makes-a-draft`,
+  `organization_test/private-import-destinations`,
+  `drive_import_test/a-connected-batch-is-bounded-and-rechecked`,
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
   `drive_import_test/independent-imports-can-be-versioned-in-a-memory`,
   `workspace_google_test/nested-drive-folder-import`
@@ -970,6 +981,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
+| Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
