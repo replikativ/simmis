@@ -334,13 +334,15 @@
     (when (can? desk actor :read) (conversation/words desk ids))))
 
 (defn assistants
-  "The assistants of a room that can answer, as {:id :handle}."
+  "The assistants of a room. `:ready?` says whether one can answer, with a model of its own or that of the
+   room, `:answering?` whether its Answers setting counts, and `:asks?` whether this person may start it."
   [host actor room]
-  (when-let [desk (room-host host room)]
+  (when-let [{:keys [state] :as desk} (room-host host room)]
     (when (can? desk actor :read)
-      (for [{:keys [id handle active route removed]} (sort-by :handle (vals (:roster @(:state desk))))
-            :when (and active route (not removed))]
-        {:id id :handle handle}))))
+      (let [s @state]
+        (for [{:keys [id handle name active policy route removed answers]} (sort-by :handle (map #(agents/effective s %) (vals (:roster s))))
+              :when (not removed)]
+          {:id id :handle handle :name name :ready? (boolean (and active route)) :answering? (and active (= "contextual" policy)) :answers answers :asks? (access/asks? desk actor id)})))))
 
 (defn discuss-conversation!
   "Desktop only. The host supplies the current source check, never a

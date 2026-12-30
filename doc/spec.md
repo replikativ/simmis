@@ -516,14 +516,14 @@ file would be exported from, so every part of the tree has a place in the text:
 * **E16** A person of the room can link their Telegram account by saying which author in the group they are. It counts
   once the group was told, the author can end it there, and a linked account cannot be taken over. From then on what they write in the group is said by them in the
   main chat, with their rights and like every post there read by assistants. That is their
-  consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
-  is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
-  pays. A message that waited ten minutes for a busy room starts nothing. Who asks without a linked account is told each time how to link it. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
+  consent to the use of AI. A message that names an assistant or the bot, begins with the name of an assistant, or answers one,
+  is a request of that person. So is one that names nobody, if an assistant takes it by its **Answers** setting. A1, A3 and A4 decide who may start it, with whose rights and who
+  pays. A message that waited ten minutes for a busy room starts nothing. Who names or answers an assistant without a linked account is told each time how to link it. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
 * **E17** A file that a linked person sends to the group is saved as theirs in the Memory
   that attachments of the room come from, and named in their message, which waits for it. Whoever connected the group lets
   people of the room add files so, but not replace any. If this owner could not hide files in that Memory again, it is the room's own. What is said in a voice message
-  stands in the message, which asks an assistant if it begins with its name. A longer recording gets a page beside it. Files of
+  stands in the message, which asks an assistant like a written one. A longer recording gets a page beside it. Files of
   others are only mentioned. Pictures, sound, video and other files that nobody edits here lie beside the history, however small.
   After /forget they are erased for good. Documents, texts and pages of what is said are ordinary files, so /forget
   deletes and hides them. What others brought or saved later under the same name stays. A file that a person names in a message of the main chat is sent after it, as far as

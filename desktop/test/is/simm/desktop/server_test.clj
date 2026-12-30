@@ -3033,7 +3033,7 @@
               (testing "what arrives while the bot is being disconnected is not kept, though the history can be read"
                 (let [receive (fn [s]
                                 (telegram/receive! {:external (assoc @external :bot 3377 :handle "@FoundersBot" :state (atom s) :write! identity)
-                                                    :fence (Object.) :organization @organization :notify! (fn [])}
+                                                    :fence (Object.) :organization @organization :lookup (constantly nil) :notify! (fn [])}
                                                    (message "Sam" "Too late")))]
                   (is (true? (receive (state))))
                   (is (nil? (receive (dissoc (state) :online?))))))
@@ -3064,6 +3064,18 @@
                                  (update :create #(comp capture %))
                                  (update :saved #(mapv capture %)))))}))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest an-assistant-is-called-by-its-name
+  (let [known [{:handle "@var" :name "Vár"} {:handle "@research" :name "Mira Holm"}]
+        said (comp second (partial #'telegram-bridge/by-name known))]
+    (is (= ["@var, hi" "Hey @var hi" "@research, what is due?" "@research: go" "@var"]
+           (map said ["Vár, hi" "Hey var hi" "Mira Holm, what is due?" "research: go" "VAR"])))
+    (is (= ["@holm, hi" "@mira, hi"]
+           (map (comp second (partial #'telegram-bridge/by-name [{:handle "@mira" :name "Mira"} {:handle "@holm" :name "Mira Holm"}]))
+                ["Mira Holm, hi" "Mira, hi"])))
+    (is (= "@research, what is due?" (second (#'telegram-bridge/by-name [{:handle "@research" :name "O'Neil"}] "o'neil, what is due?"))))
+    (is (= "@var, hi" (said "Va\u0301r, hi")))
+    (is (every? nil? (map said ["Various things" "Mira, hello" "Who is Vár?" "" nil "var-iable" "var@example.com is mine" "Var's idea" "var.txt"])))))
 
 (deftest a-room-and-its-telegram-group-are-one
   (let [root (.toFile (Files/createTempDirectory "mirror-test" (make-array FileAttribute 0)))
@@ -3134,8 +3146,8 @@
                 (member :add-member)
                 (is (:receipt (post "/command" ada {:op :add-agent :command agent :room room :basis 0 :handle "var" :name "Vár"
                                                       :persona "secretary" :policy "contextual"})))
-                (is (:receipt (command ada {:op :set-agent :room room :agent agent :basis (:agent-version (workspace ada))
-                                            :policy "contextual" :route "rehearsal"})))
+                ;; Like most assistants, this one uses the model of its room.
+                (is (:receipt (command ada {:op :set-room-model :room room :basis (get-in (workspace ada) [:models :version]) :route "rehearsal"})))
                 (is (string? (write! ada "Before it was connected")))
                 (testing "only the owner connects a room, and is told what is wrong"
                   (is (= :invalid (:error (post "/conversation-source" kim request))))
@@ -3177,7 +3189,7 @@
                 (testing "who has not linked an account is told each time how to ask"
                   (say! (message "Lee" "@FoundersBot Who are you?"))
                   (wait #(= 4 (count @sent)))
-                  (say! (message "Lee" "@var Hello?"))
+                  (say! (message "Lee" nil {:photo [{}] :caption "Var, what is this?"}))
                   (wait #(= 5 (count @sent)))
                   (wait #(= 5 (count (shown))))
                   (is (str/includes? (last (texts)) "This is me")))
@@ -3290,6 +3302,45 @@
                         (say! (message "Ada" "And next week?" {:reply_to_message {:message_id (+ 1000 n) :from {:id 3377}}}))
                         (wait #(= (inc n) (count @sent)))
                         (is (str/includes? (last (texts)) "Local rehearsal"))))))
+                (testing "its name is enough, and the room decides who takes what names nobody"
+                  (let [asks (fn [said posted]
+                               (let [n (count (filter #(str/includes? % "Local rehearsal") (texts)))]
+                                 (say! (message "Ada" said))
+                                 (wait #(boolean (some #{posted} (map :text (chat ada)))))
+                                 (wait #(= (inc n) (count (filter (fn [text] (str/includes? text "Local rehearsal")) (texts)))))))
+                        setting #(is (:receipt (command ada {:op :set-agent :room room :agent agent :basis (:agent-version (workspace ada))
+                                                             :policy "contextual" :answers %})))
+                        quiet (fn [said]
+                                (let [n (count @sent)]
+                                  (say! (message "Ada" said))
+                                  (wait #(boolean (some #{said} (map :text (chat ada)))))
+                                  (wait #(empty? (:inbox (state))))
+                                  (is (empty? (:asked (state))))
+                                  (is (= n (count @sent)))))]
+                    (asks "Var do you see this" "@var do you see this")
+                    (quiet "Does anybody know?")
+                    (setting "questions")
+                    (asks "Who has the key?" "Who has the key?")
+                    (quiet "I have it")
+                    (reset! heard {(seq sound) "Who brings the ladder?"})
+                    (let [n (count (filter #(str/includes? % "Local rehearsal") (texts)))]
+                      (say! (message "Ada" nil {:voice {:duration 2 :file_size 90 :file_id "voice"}}))
+                      (wait #(= (inc n) (count (filter (fn [text] (str/includes? text "Local rehearsal")) (texts))))))
+                    (setting "decides")
+                    (asks "Then we are done" "Then we are done")
+                    (quiet "@Kim are you there?")
+                    (setting "mentions")
+                    (testing "and somebody who names it is told when none can answer"
+                      (let [route #(is (:receipt (command ada {:op :set-room-model :room room :basis (get-in (workspace ada) [:models :version]) :route %})))]
+                        (route "off")
+                        (say! (message "Ada" "@FoundersBot hello?"))
+                        (wait #(str/starts-with? (last (texts)) "Nobody can answer this"))
+                        (setting "decides")
+                        (let [n (count (filter #(str/starts-with? % "Nobody can answer this") (texts)))]
+                          (say! (message "Ada" "Vár, are you there?"))
+                          (wait #(= (inc n) (count (filter (fn [text] (str/starts-with? text "Nobody can answer this")) (texts))))))
+                        (setting "mentions")
+                        (route "rehearsal")))))
                 (testing "and so is one from the room"
                   (is (:receipt (command ada {:op :ask-model :room room :agent agent :text "@var And here?"})))
                   (went "Ada: @var And here?")
@@ -3349,7 +3400,7 @@
                   (wait #(empty? (:forget (state))))
                   (is (= [] (:kept (state))))
                   (let [conn ((:file-conn @hosted) (:memory (first @forgotten)))]
-                    (is (= 4 (count @forgotten)))
+                    (is (= 5 (count @forgotten)))
                     (let [left (filter #(str/starts-with? % "Telegram/") (map :path (:files (files/tree conn))))]
                       (is (= 1 (count left)) "a later file of the same name is not theirs")
                       (is (str/ends-with? (first left) "Our  plan 2.md")))
