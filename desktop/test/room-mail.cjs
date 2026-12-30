@@ -58,7 +58,7 @@ async function run() {
     const room = member.locator('section.column').filter({has:member.locator('.conversation-list')});
     const draft = room.getByLabel('Team message', {exact:true});
     await draft.waitFor();
-    assert.equal(await draft.inputValue(), 'Unsent room note');
+    assert.equal(await draft.evaluate(n=>n.closest('simmis-message-box').value), 'Unsent room note');
     await room.getByText('Discussion of shared mail', {exact:true}).waitFor();
     assert.equal(await room.locator('.conversation-item').count(), 1);
     assert.equal(await member.locator('.shared-mail').count(), 0);

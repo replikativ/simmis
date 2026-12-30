@@ -1,19 +1,24 @@
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.5"}
-        org.replikativ/spindel {:mvn/version "0.2.237"}
+        org.replikativ/spindel {:mvn/version "0.3.243"}
         is.simm/sheet {:local/root "../sheet"}}
  :aliases
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
-                        org.replikativ/kabel {:mvn/version "0.3.150"}}
+                        org.replikativ/kabel {:mvn/version "0.3.150"}
+                        ;; Links to choose a new password
+                        com.sun.mail/javax.mail {:mvn/version "1.6.2"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
+  :diagnostics {:extra-paths ["diagnostics"]
+                :extra-deps {org.replikativ/logging {:mvn/version "0.1.8"}}}
   ;; Lets rooms keep programs running, with SIMMIS_MACHINES.
-  :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.43"}}}
+  :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.46"}}}
   ;; MIME parsing for offline import and optional Gmail checks. Briefkasten supplies offline IMAP copies.
   :mail {:extra-paths ["mail"]
          :extra-deps {org.replikativ/briefkasten {:git/url "https://github.com/replikativ/briefkasten.git"
                                                    :git/sha "717bbffeba9d46f721bb411d02e5a6420b4b178b"}
                       ;; Match the runtime, including support for compressed mirrors.
-                      org.replikativ/datahike {:mvn/version "0.8.2080"}
+                      org.replikativ/datahike {:mvn/version "0.8.2083"
+                                               :exclusions [is.simm/partial-cps]}
                       org.replikativ/konserve {:mvn/version "0.9.427"}
                       org.jsoup/jsoup {:mvn/version "1.24.1"}
                       metosin/jsonista {:mvn/version "1.1.1"}

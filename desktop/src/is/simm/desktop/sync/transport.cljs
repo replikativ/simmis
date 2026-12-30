@@ -9,10 +9,10 @@
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
-                                   (#{"/mail-review" "/conversation-source" "/mail-sync"} path) 135000
+                                   (#{"/room-calendar" "/connections" "/mail-review" "/conversation-source" "/mail-sync"} path) 135000
                                    (= path "/google/verify") 195000
                                    (= path "/google/share") 315000
-                                   (= path "/mail-send") 335000
+                                   (#{"/file-import" "/file-mirror" "/mail-send"} path) 335000
                                    (= path "/google/refresh") 255000
                                    (or (:proposal data) (#{:save-draft :draft-trial :decide-proposal} (:op data))) 300000
                                    :else 30000)
@@ -24,8 +24,11 @@
                                            token (assoc "Authorization" (str "Bearer " token))))})
         (.then (fn [r]
                  (cond
+                   (and (= path "/file-mirror") (= :download (:action data))
+                        (.-ok r) (= "application/octet-stream" (.get (.-headers r) "Content-Type")))
+                   (.then (.blob r) (fn [blob] {:download blob}))
                    ;; Signing in explains why it was refused.
-                   (#{"/login" "/join"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
+                   (#{"/login" "/join" "/reset" "/forgot"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
                                                 (-> (.text r) (.then edn/read-string)) {:error :unavailable})
                    (= 401 (.-status r)) {:error :signed-out}
                    (or (= 400 (.-status r)) (.-ok r)) (-> (.text r) (.then edn/read-string))
@@ -85,7 +88,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/share" "/google/refresh" "/ticket"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/file-import" "/file-mirror" "/room-calendar" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/share" "/google/refresh" "/ticket" "/link-card"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -124,13 +127,19 @@
                      (post! token "/meeting" data (js/AbortController.))
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
-       :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :login! (fn [credentials reply!] (request! nil (cond (:invitation credentials) "/join" (:reset credentials) "/reset" :else "/login") credentials reply!))
+       :forgotten! (fn [data reply!] (request! nil "/forgot" data reply!))
+       :reset-link! (fn [token data reply!] (request! token "/reset-link" data reply!))
+       :account! (fn [token data reply!] (request! token "/connections" data reply!))
        :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
        :mail-send! (fn [token data reply!] (request! token "/mail-send" data reply!))
        :mail-sync! (fn [token data reply!] (request! token "/mail-sync" data reply!))
        :refresh-gmail! (fn [token data reply!] (request! token "/google/refresh" data reply!))
        :share-gmail! (fn [token data reply!] (request! token "/google/share" data reply!))
        :verify-gmail! (fn [token data reply!] (request! token "/google/verify" data reply!))
+       :mirror! (fn [token data reply!] (request! token "/file-mirror" data reply!))
+       :import! (fn [token data reply!] (request! token "/file-import" data reply!))
+       :calendar! (fn [token data reply!] (request! token "/room-calendar" data reply!))
        :source! (fn [token data reply!] (request! token "/conversation-source" data reply!))
        :mail-reply! (fn [token data reply!] (request! token "/mail-reply" data reply!))
        :review-mail! (fn [token data reply!] (request! token "/mail-review" data reply!))
@@ -151,5 +160,6 @@
                                     (send-file! (str "/upload/" ticket) file #(swap! requests assoc ticket %)
                                                 #(when (current?) (progress! %))
                                                 #(when (current?) (swap! requests dissoc ticket) (reply! %)))))))))
+       :link-card! (fn [token target reply!] (request! token "/link-card" target reply!))
        :write-down! (fn [token file reply!] (request! token "/transcribe" file reply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

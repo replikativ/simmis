@@ -1,8 +1,7 @@
 (ns is.simm.desktop.memory-query
   "Room and published Memory databases as native Datahike query inputs. The interpreter
    retains identifiers only. Resolve the live Run on every source use."
-  (:require [is.simm.desktop.office-api :as office-api]
-            [is.simm.desktop.art :as art]
+  (:require [is.simm.desktop.library :as library]
             [is.simm.desktop.kondo :as kondo]
             [datahike.api :as d]
             [dvergr.sandbox.mounts :as mounts]
@@ -117,24 +116,18 @@
     (when-not commit (throw (ex-info "Room snapshot unavailable" {:reason :stale})))
     (sdh/query-source #(snapshot-at (resolve! run :room-db {}) commit))))
 
-(defn- exposed [v]
-  ;; Dvergr uses the function metadata for sandbox/doc and sandbox/namespaces.
-  (with-meta @v (select-keys (meta v) [:arglists :doc])))
-
 (defn- query [question]
   (with-meta (ask question) {:arglists '([memory name])}))
 
 (defn inject! [ctx _]
-  (sci/merge-opts ctx {:namespaces {'simmis.memory {'open (exposed #'open-source)
-                                                    'with-sources (exposed #'with-sources)
-                                                    'large-bytes (exposed #'large-bytes)
-                                                    'lint (exposed #'kondo/lint)
+  (sci/merge-opts ctx {:namespaces {'simmis.memory {'open (library/exposed #'open-source)
+                                                    'with-sources (library/exposed #'with-sources)
+                                                    'large-bytes (library/exposed #'large-bytes)
+                                                    'lint (library/exposed #'kondo/lint)
                                                     'definitions (query "definitions")
                                                     'uses (query "uses")
                                                     'impact (query "impact")
                                                     'history (query "history")}
-                                    'simmis.office (update-vals office-api/functions exposed)
-                                    'simmis.art (update-vals art/functions exposed)
                                     'is.simm.memory-query {'rules memory-query/rules}
                                     'is.simm.room-query {'rules room-query/rules
                                                          'db room-db}}}))

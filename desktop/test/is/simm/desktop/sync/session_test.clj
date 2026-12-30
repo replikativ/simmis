@@ -255,6 +255,27 @@
     (is (nil? (view agent [(assoc ask :assignment "bot")])) "agents do not wait for an answer")
     (is (nil? (session/unanswered {:agents [agent] :chat [ask]})) "a room without agents' models")))
 
+(deftest the-owner-sees-who-could-not-ask
+  (let [agent {:id "a" :active true :handle "@var" :policy "contextual" :ask "owner"}
+        ask {:id "q" :author "Kim" :text "@var hello"}
+        view (fn [chat & [change elsewhere]]
+               (session/refused (merge {:agents [agent] :chat chat :manage-agents? true :models {:routes ["rehearsal"]}} change) elsewhere))]
+    (is (= {:id "q" :author "Kim" :agent agent} (view [ask {:id "later" :text "thanks"}])))
+    (is (= "again" (:id (view [ask (assoc ask :id "again")]))) "only the newest question")
+    (is (nil? (view [ask] {:manage-agents? false})) "nobody else is told")
+    (is (nil? (view [ask] {:agents [(assoc agent :ask "room")]})))
+    (is (nil? (view [ask] {:models {:runs [{:trigger "q"}]}})))
+    (is (nil? (view [(assoc ask :model-run {:run "old"})])) "it was answered, before the last Runs that are listed")
+    (is (= "q" (:id (view [(assoc ask :reply "root")] {:thread "root"}))) "in a thread too")
+    (testing "a group knows an assistant by its name"
+      (let [named (assoc ask :text "Var, can you help @Kim?")]
+        (is (nil? (view [named])))
+        (is (= agent (:agent (view [named] {} {"q" "a"}))))
+        (is (nil? (view [named] {:agents [(assoc agent :ask "room")]} {"q" "a"})))))
+    (is (nil? (view [(assoc ask :text "Who knows?")] {:agents [(assoc agent :answers "decides")]})) "it was asked of nobody")
+    (doseq [change [{:own-post? true} {:may {:edit true}} {:assignment "bot"} {:deleted true} {:reply "x"}]]
+      (is (nil? (view [(merge ask change)]))))))
+
 (deftest personal-routing-requires-one-contextual-assistant
   (let [agent {:handle "@var" :active true :policy "contextual"}
         pick (fn [agents draft]
@@ -809,3 +830,41 @@
                                  [:editors :file :program])))
     (is (= preview (get-in (session/finish-command state cmd {:error :unavailable} true)
                            [:editors :file :program])))))
+
+(deftest resync-forgets-only-the-external-part-of-a-timeline
+  (let [local {:enquiries {:activity {:data {:journal ["local"]}}}}
+        shown (assoc-in local [:enquiries :activity :data :schedule] {:events [{:title "Planning"}]})]
+    (is (= local (session/forget-sources shown)))
+    (is (= local (session/forget-sources local)))))
+
+(deftest private-file-previews-leave-with-settings
+  (is (= 300000 (session/mirror-timeout-ms {:page "folder"})))
+  (is (= 60000 (session/mirror-timeout-ms {:head "revision" :text "confidential"})))
+  (let [state {:enquiries {:mirror-reply {:view-id :current :files []}}}
+        filtered (session/filter-mirror state :current "confidential")]
+    (is (= "confidential" (get-in filtered [:enquiries :mirror-reply :query])))
+    (is (= filtered (session/filter-mirror filtered :previous "stale")))
+    (is (= filtered (session/expire-mirror filtered :mirror-reply :previous)))
+    (is (= {:enquiries {}} (session/expire-mirror filtered :mirror-reply :current)))
+    (is (= {:enquiries {}} (session/forget-sources filtered))))
+  (doseq [reply [{:pending true} {:page "folder"} {:text "confidential"}]]
+    (let [shown {:layout (layout/step (layout/initial) [:open :settings])
+                 :enquiries {:mirror-reply reply}}
+          step #(session/change-layout %1 layout/step %2)
+          again #(get-in (step % [:open :settings]) [:enquiries :mirror-reply])]
+      (is (= reply (again shown)))
+      (is (nil? (again (session/forget-sources shown))))
+      (is (nil? (again (step shown [:open :feed]))))
+      (is (nil? (again (step shown [:close :settings])))))))
+
+(deftest shared-file-previews-leave-with-the-room
+  (let [settings (layout/settings-tab (layout/pane :room "sales"))
+        other (layout/settings-tab (layout/pane :room "legal"))
+        preview {:room "sales" :shared-view "id" :text "private"}
+        shown {:layout (layout/step (layout/initial) [:open settings])
+               :enquiries {:room-mirror-reply preview}}
+        after #(get-in (session/change-layout %1 layout/step [:open %2]) [:enquiries :room-mirror-reply])]
+    (is (= preview (after shown settings)))
+    (is (nil? (after shown other)))
+    (is (nil? (after shown :settings)))
+    (is (nil? (after (session/forget-sources shown) settings)))))

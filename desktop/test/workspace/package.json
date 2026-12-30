@@ -1,0 +1,7 @@
+{
+  "name": "simmis-workspace-tests",
+  "private": true,
+  "dependencies": {
+    "emulates": "1.9.2"
+  }
+}

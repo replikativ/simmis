@@ -44,7 +44,7 @@ a simulation. These four principles keep the whole simple:
 | Instance | One running Simmis with its people, rooms and admins |
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
-| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
+| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). A shared mirror gives a room read access to one approved external version (R18). |
 | Conversation | A room thread or a group of messages at a source. Showing mail together with a room keeps their audiences separate (E7–E9, E14). A Telegram group shares the main chat (E11). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
@@ -100,6 +100,13 @@ added there.
   original ceiling for every path, including those outside the prompt.
   Withdrawal or replacement closes that path. An agent can read all or part of a large file by
   its path at a published revision. Its rights are checked again before returning the bytes.
+  An idle workspace may attach a newly authorized Memory before its next Run.
+  A revoked or missing attachment cannot resolve to scratch or to a host path.
+  A new Run can omit a withdrawn attachment. The change cannot drop a guard
+  from an existing review or erase what the agent already learned (R9).
+  `memory_fs_test/an-absent-memory-never-resolves-to-private-scratch`,
+  `memory_mount_test/withdrawal-closes-a-cached-mount`,
+  `memory_mount_test/reject-dirty-origin-and-missing-binding`,
   `run_tools_test/an-agent-reads-selected-large-file-bytes`
   `run_proposals_test/an-authorized-attachment-beyond-the-prompt-can-be-proposed`
   `discovery_test/a-runs-rights-have-a-ceiling-even-outside-the-prompt` `asking_test/an-agent-reaches-what-its-room-gets-later`
@@ -125,11 +132,29 @@ added there.
 * **R11** An operator may dedicate a team calendar to one room. Current readers of that room
   can see its schedule. A stale or failed refresh serves no events. An event never issues a
   meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
-  `room_calendar_test/one-complete-room-schedule`
-* **R12** A Drive copy is an explicit independent import. The operator reviews a selection
-  and stages a bounded batch. Only normal Memory changes and proposals publish files.
+  `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
+  With a personal connection (R16), only its owner who also owns the room can
+  start sharing the offered team calendar. A separate terminal decision covers
+  the calendar, visible fields and all current and future room readers.
+  Stop sharing, a change of owner or permission, or a host restart ends it.
+  An old refresh cannot publish after sharing ends.
+  `server_test/a-room-calendar-needs-its-own-decision`
+* **R12** A file copy from a connected source is an independent import. The
+  operator can still review and stage a Drive batch offline. With a personal
+  permission (R16), the host offers a fixed selection and destination. Only
+  the account holder can preview it, into an unattached file Memory they own.
+  Preview reads metadata only. A separate paired decision names the files and
+  versions, destination paths and Memory, and permits independent retention.
+  Recheck the account, selection and destination before saving one bounded
+  batch as a draft (C6). A failed or stale import publishes no draft. Disconnect
+  cannot recall an approved copy. Only ordinary proposal acceptance changes
+  the published Memory. No automatic deletion or write back.
+  `workspace_google_test/connected-import-makes-a-draft`,
+  `organization_test/private-import-destinations`,
+  `drive_import_test/a-connected-batch-is-bounded-and-rechecked`,
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
-  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
+  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`,
+  `workspace_google_test/nested-drive-folder-import`
 * **R13** Each connected mail copy is a private, read-only conversation Memory.
   Each offer binds one person, provider, address, scope and file. A Gmail
   account copy requires an explicit offer separate from any folder. Its
@@ -198,6 +223,206 @@ added there.
   address alone. Signing out ends it in all tabs of the browser. A new password or a suspension
   ends it everywhere, and being active again does not bring it back.
   `server_test/a-browser-stays-signed-in-over-a-restart`
+* **R15** Whoever reads the mail of an account can choose a new password for it, with a link that works once,
+  for an hour. An admin can have one sent to that address, but never sees it, since it opens private rooms. Asking for one
+  does not tell whether there is such an account, and changes nothing. The new password signs out every other browser.
+  A restart ends all links. Whoever runs a server without a mail account finds them there.
+  `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
+  `server_test/account-mail-needs-an-encrypted-connection`
+
+* **R16** A signed-in person can connect external accounts in Personal settings,
+  one permission at a time. The host enables a provider and permission once
+  for the instance. Each person chooses their own accounts. This includes
+  people who join later. Confirm a connection with the current Simmis password
+  and sign in with the provider. For a person paired under D1, the terminal
+  must approve instead. A failed or missing terminal cannot be bypassed.
+  Accept the callback only on the path registered for that provider.
+  The verified primary address must match. Each permission belongs to its
+  owner and a stable provider identity. Renewal can replace a credential
+  without replacing the grant or resurrecting a disconnected account.
+  Only the host keeps the credential, encrypted. It survives sign-out and restart.
+  A connection alone starts no work and shares nothing. Checking it verifies the
+  same account and permission. Removing access here, changing identity or permission,
+  or suspending the owner ends its use. Reconnecting cannot resume an old approval.
+  A private mail sync (R13) or a shared team calendar (R11) can use a matching
+  read connection by separate approval.
+  Each real reply (E9) still needs its own review and separate sending permission.
+  A definitive provider rejection ends that permission even if the person has
+  left the check. A temporary outage allows a retry. An open conversation offers
+  sending only while the required connections are available.
+  `workspace_google_test/instance-connectors-isolate-people`,
+  `workspace_google_test/drive-accounts-are-selected-in-settings`,
+  `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
+  `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
+
+* **R17** A private file mirror follows one fixed selection and one connected
+  person's permission (R16). The owner browses drive and folder names
+  and chooses each location in Settings. Bind
+  each choice to the owner and current permission. Saving a selection
+  downloads no files. Removing it ends access through that mirror.
+  The owner confirms each manual refresh as in R16, or a schedule under R19. Keep
+  encrypted versions in a separate Geschichte repository. Publish a complete
+  inventory with explicit skips and its checkpoint together. Interrupted
+  work cannot replace the head. A newly authorized attempt may reuse complete
+  encrypted downloads only for the same grant, selection, file, representation
+  and revision after rechecking the current source. Drop stale work on
+  removal, restriction or reversion. Follow file IDs across renames and remove
+  missing or restricted content from the current tree. Check the session,
+  grant and source again for each preview. Never serve a previous revision
+  or fall back to cached data on failure. Disconnect closes the mirror.
+  One person can follow several drives under one account or connect several
+  accounts. Each selection has its own history and checkpoint. Removing
+  a permission closes every selection under it, including pending previews,
+  while other accounts stay available. Filter paths only within the checked
+  inventory. Filtering keeps the original one-minute expiry. Leaving Settings
+  clears the preview and filter together.
+  Reconnecting starts a separate history. Encrypted data stays on the host.
+  Only a separate R18 attachment can give a room access. No Git, agent,
+  simulation or write access through a read connection. A separate personal
+  permission can publish one approved change (R21). A local merge for
+  manual upload (R23) cannot use that permission. Keeping an independent
+  copy still requires R12. Google Drive, Dropbox and OneDrive work with
+  personal connections. Dropbox checks current visibility even when
+  its change cursor is quiet. OneDrive checks the configured directory
+  and stable account ID. Never send credentials to a download redirect
+  or retain a temporary download link. SharePoint discovery needs a
+  separate delegated permission. Show libraries only from sites selected
+  by the host and accessible to this person. Check the site and library
+  again on each use. A folder refresh must stay within its selected subtree and
+  reject an incomplete listing or a change during transfer.
+  `workspace_google_test/selected-sharepoint-libraries-follow-user-access`,
+  `workspace_google_test/google-drive-through-local-service`,
+  `workspace_google_test/onedrive-through-local-service`,
+  `workspace_google_test/graph-downloads-follow-one-private-link`,
+  `workspace_google_test/dropbox-oauth-through-local-service`,
+  `workspace_google_test/dropbox-rechecks-identity-permission-and-sharing`,
+  `workspace_google_test/folder-pickers-follow-provider-identities`,
+  `workspace_google_test/folder-inventories-reject-unrelated-results`,
+  `workspace_google_test/choose-private-mirrors-without-host-mappings`,
+  `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
+  `session_test/private-file-previews-leave-with-settings`,
+  `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
+  `workspace_google_test/resumable-private-mirrors-check-every-reused-revision`,
+  `workspace_google_test/larger-mirror-inventories-stay-bounded`,
+  `workspace_google_test/mirror-metadata-checks-run-in-bounded-groups`,
+  `workspace_google_test/unreadable-scratch-is-replaced-before-staging`,
+  `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
+  `workspace_google_test/file-services-follow-the-same-private-history`,
+  `workspace_google_test/connected-import-makes-a-draft`
+
+* **R18** After a private refresh, the owner can review one version for
+  a room they own. Show the room, fixed readers, mirror name and included
+  files. Confirm with the same password or paired terminal as R16. A new
+  approval creates a read-only Memory attachment. Keep only its opaque
+  reference in the organization. Never register the private repository as
+  a room filesystem. Exclude skipped files, credentials and provider IDs.
+  Room Settings lists opaque attachments. Before disclosing names or text,
+  check the exact room path, fixed audience, active grant, selection,
+  approved head and current source. Check access again before delivery.
+  Allow only the bounded R17 preview. Clear it on leaving the room settings
+  or after one minute. Withdrawal, a roster or ownership change, a new
+  mirror version, removing the selection, disconnecting or restarting ends
+  access. Restoring membership cannot restore approval. Readers can copy
+  what they see. Sharing grants no history, Git, agent, simulation or write
+  access. The private mirror remains independently usable.
+  `organization_test/selected-mirror-reference`,
+  `workspace_google_test/sharing-a-checked-mirror-with-one-room`,
+  `workspace_google_test/a-mirror-listing-checks-each-disclosed-name`,
+  `workspace_google_test/instance-connectors-isolate-people`,
+  `session_test/shared-file-previews-leave-with-the-room`
+
+* **R19** A person can approve automatic private refreshes for one saved
+  mirror through R16. Check every 15 minutes for seven days, including
+  after sign-out or restart. Keep the instruction and progress encrypted.
+  Show the owner when the next attempt is due, the last successful refresh
+  and any failure. Pause scheduling if stored approvals cannot be read.
+  Do not replace an unreadable roster. Recheck the selection and grant while reading
+  and before publishing. Withdrawal during a refresh prevents publication.
+  Expiry, disconnection, suspension or removal ends the schedule. Never
+  reuse it after reconnection. A new version remains private and ends
+  approval for the previous one under R18. No scheduled write back.
+  A verified provider notification may bring a check forward for matching
+  approved accounts. Coalesce duplicates, limit starts to once every 30
+  seconds per selection, and recheck authority at execution. A notification
+  supplies no files, cursor or authority. Polling covers missed events.
+  `workspace_google_test/notifications-only-accelerate-approved-mirrors`,
+  `workspace_google_test/schedule-storage-recovery-and-independent-workers`,
+  `workspace_google_test/approved-mirror-refresh-resumes-and-cancels`,
+  `workspace_google_test/instance-connectors-isolate-people`
+
+* **R20** The owner of a private mirror can review a proposed replacement
+  for one complete UTF-8 text or Markdown file. Bind the immutable review to
+  that person, selection, current grant, Geschichte head, provider file ID,
+  revision, path and exact text. Identify the file by ID during review.
+  Preserve LF or CRLF and exclude mixed line endings. Show both versions. A review
+  expires after one minute and can be confirmed once, using R16. Recheck
+  access and the source after confirmation. Only then offer the reviewed download
+  containing the target and proposed replacement. The document carries no
+  permission. Downloading never changes the mirror, a room or the provider.
+  Never use a truncated preview, binary or converted export.
+  `workspace_google_test/only-complete-plain-files-offer-a-replacement`,
+  `workspace_google_test/folder-pickers-follow-provider-identities`,
+  `workspace_google_test/instance-connectors-isolate-people`
+
+* **R21** The owner may choose **Merge and sync** for one R20 proposal or
+  replace a complete provider file of any format within the 16 MiB mirror
+  limit. Never replace a converted export. A whole-file review binds the
+  same target and expiry as R20, showing the replacement name and both byte
+  lengths and SHA-256 digests. The original name stays unchanged.
+  Require independent read and write permissions for the same provider
+  identity (R16). Bind both to the review. Approval by password or paired
+  terminal authorizes one merge, one conditional replacement and a refresh.
+  A download decision, room attachment or schedule never authorizes a write.
+  Offer this operation only on connectors that can enforce the reviewed
+  revision during the write. Dropbox also checks the file ID and path,
+  refuses automatic renaming and treats deletion as a conflict.
+  `workspace_google_test/accepted-mirror-changes-publish-once`,
+  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
+  `workspace_google_test/merge-and-sync-from-settings`
+
+  Merge against exactly the reviewed private Geschichte head. Commit the
+  encrypted replacement and its attempt record together before sending.
+  End previous room access (R18). Keep the provider checkpoint unchanged
+  until a verified refresh. Local acceptance and sync have separate outcomes.
+
+  | State | What establishes it |
+  |---|---|
+  | Awaiting upload | The owner merged for manual upload (R23). The reviewed provider revision remains current. |
+  | Unverified | The local merge committed. The request may be in flight, interrupted or awaiting read-back. |
+  | Synced | A refresh finds the same provider file ID at a new revision with the exact accepted bytes. A later revision retires this status. |
+  | Conflict | The provider refused the update, the file disappeared or became restricted, or a new revision differs from the accepted bytes. |
+
+  Refresh follows the provider and retains an unresolved local commit
+  independently. List unresolved files first. After checking current
+  access, show both versions when available and let the owner download
+  either one. Keep the provider version by closing exactly this
+  attempt, or review the local bytes against the new revision for sync.
+  A new proposal can also resolve it. Recheck by reading
+  after a restart or lost response. Never automatically resend a write.
+
+* **R22** A private mirror owner can copy one checked original into
+  a new draft in an unattached file Memory they own. Require R16 approval
+  for the file, destination and independent retention. Recheck the source,
+  destination and basis before writing through R12 and C6. Disconnecting
+  cannot recall the copy. Only the accepted head of such a Memory may
+  supply a replacement to R21. Review the source Memory, path and revision.
+  A change in source authority or revision invalidates that decision,
+  even if temporary room access has already ended.
+  `organization_test/private-import-destinations`,
+  `workspace_google_test/merge-and-sync-from-settings`
+
+* **R23** The owner may merge a reviewed replacement for manual upload.
+  Apply R21's file limits, exact review, single-use approval, local commit,
+  end of previous sharing and read-back checks. R22 still applies to a
+  Memory source. Distinguish this decision from download and automatic
+  publishing. Never obtain a writer or send a replacement for it. Retain
+  the accepted bytes for a checked owner download. A later refresh can
+  confirm the upload only at a new revision of the same provider file
+  with matching bytes. This can resolve an earlier conflict. Simmis
+  never sends another replacement without a new decision.
+  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
+  `workspace_google_test/manual-replacements-follow-provider-revisions`,
+  `workspace_google_test/instance-connectors-isolate-people`
 
 ## Pages and blocks
 
@@ -284,6 +509,9 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
   its own changes since that revision, even when the workspace has a different history.
+  When catch-up requires a private write, a read-only workspace keeps its
+  version and reports that the Memory has advanced. A fresh workspace opens
+  the latest authorized version.
   `files_test/exact-source-history-and-acknowledgement-recovery`, `memory_fs_test/propose-after-catching-up`
 * **C8** A commit, its records, links and search appear together or not at all.
   `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
@@ -367,8 +595,8 @@ file would be exported from, so every part of the tree has a place in the text:
   scope even briefly ends the authorization. Unrelated mail does not change
   the room view. A gap in history, failed or late verification, changed
   selection or disconnect also ends that authorization. Start the deadline
-  before the first request. Expiry, withdrawal and mailbox shutdown interrupt
-  the ongoing verification and discard verified text and approvals. Late
+  before the first request. Expiry, withdrawal and mailbox shutdown discard
+  verified text and approvals before interrupting the ongoing verification. Late
   results cannot restore access. An idle selection expires even if a private
   file read is blocked. A later successful check, including after restart,
   needs a new authorization and room decision.
@@ -429,8 +657,13 @@ file would be exported from, so every part of the tree has a place in the text:
   version through the claim. Editing, even back to identical text, or losing
   source access before the claim cancels approval. A claim consumes the
   suggestion. Readers see neither the recipient nor the delivery outcome.
-  This pilot checks the chosen original. Later mail can be missing. Use test
-  mail only. An attachment never forwards posts (C4, C5, D8).
+  For either reply from a Gmail copy, check the live thread after confirmation
+  and before claiming, including when submitting through SMTP. Only the unique
+  latest message by Gmail time is eligible. Never include newly discovered
+  mail in a fixed selection. Mail can still arrive after the check. Briefkasten
+  checks only the original in the local snapshot. Use test mail only.
+  An attachment never forwards posts (C4, C5, D8).
+  `google_test/gmail-reply-and-later-correction`,
   `server_test/google-check-through-a-private-preview`, `desktop/test/shared-reply.cjs`
 * **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
@@ -480,21 +713,29 @@ file would be exported from, so every part of the tree has a place in the text:
   who cannot ask the bot. No assistant, search of Simmis or export reads what came from people
   who have not linked an account.
   `server_test/a-kept-telegram-history`
-* **E16** A person of the room can link their Telegram account by opening a link that only they
-  see in Simmis, in a private chat with the bot. From then on what they write in the group is said by them in the
+* **E16** A person of the room can link their Telegram account by saying which author in the group they are. It counts
+  once the group was told, the author can end it there, and a linked account cannot be taken over. From then on what they write in the group is said by them in the
   main chat, with their rights and like every post there read by assistants. That is their
-  consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
-  is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
-  pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
+  consent to the use of AI. A message that names an assistant or the bot, begins with the name of an assistant, or answers one,
+  is a request of that person. So is one that names nobody, if an assistant takes it by its **Answers** setting. A1, A3 and A4 decide who may start it, with whose rights and who
+  pays. A message that waited ten minutes for a busy room starts nothing. Who names or answers an assistant without a linked account is told each time how to link it. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
 * **E17** A file that a linked person sends to the group is saved as theirs in the Memory
   that attachments of the room come from, and named in their message, which waits for it. Whoever connected the group lets
   people of the room add files so, but not replace any. If this owner could not hide files in that Memory again, it is the room's own. What is said in a voice message
-  stands in the message, which asks an assistant if it begins with its name. A longer recording gets a page beside it. Files of
+  stands in the message, which asks an assistant like a written one. A longer recording gets a page beside it. Files of
   others are only mentioned. Pictures, sound, video and other files that nobody edits here lie beside the history, however small.
   After /forget they are erased for good. Documents, texts and pages of what is said are ordinary files, so /forget
   deletes and hides them. What others brought or saved later under the same name stays. A file that a person names in a message of the main chat is sent after it, as far as
   Telegram takes it. What an assistant names is not. `server_test/a-room-and-its-telegram-group-are-one`
+
+* **E18** A web page linked in a message of a person gets a card with its title and picture. Showing it makes no
+  reader's browser contact the site: the server asks, once for all readers, and keeps the card for up to a day. It asks for https addresses
+  that stand in a message the reader can see, and never for one inside a private network.
+  A video plays only after a click, which contacts YouTube.
+  `server_test/a-linked-page-has-a-card`, `link_card_test/only-public-sites-are-asked`, `link_card_test/a-site-is-asked-once`
+* **E19** A message is Markdown, as written. The box shows its formatting while one types, and changes nothing about it.
+  `server_test/a-message-looks-as-it-will-while-typing`
 
 ## Decisions
 
@@ -607,6 +848,7 @@ the others follow. An organization is such a room together with the rooms that f
   refills or automatic repair.
   `draft_evaluation_test/a-limited-revision-cannot-refill-between-calls`
 * **A4** Others than the owner start an agent only if the owner allowed it, and a new owner decides again.
+  The owner sees in the room who asked without being allowed. `session_test/the-owner-sees-who-could-not-ask`
   They can ask for the next version of a proposal only if it is their own.
   `asking_test/the-owner-decides-who-may-ask`
 * **A5** Recurring work belongs to who approved it. It stops when their access changes, also if
@@ -686,19 +928,41 @@ the others follow. An organization is such a room together with the rooms that f
   `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`
 * **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
   leaves there is private and waits for the next one. It ends when the agent is paused or removed.
+  A Run takes a private version of each attached Memory. On success its
+  workspace receives those versions, including any uncommitted files.
+  The room cannot publish them by merging a workspace. Only an accepted
+  proposal changes the shared Memory. A restart reopens scratch and stages
+  authorized Memories on demand. An interrupted Run's checkpoint protects
+  the last completed step and its original versions for review. Only an
+  authorized workspace holding these Memories can resume that work.
+  During shutdown the owner keeps the room and borrowed Memories open
+  until its workers stop, the ledger drains and its workspaces unload.
+  `memory_mount_test/shutdown-keeps-borrowed-memories-until-unloaded`,
+  `run_proposals_test/interrupted-composite-checkpoint`,
+  `memory_mount_test/forks-carry-files-and-never-into-the-memory`,
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of
   another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
   A Run can explicitly include trusted file Memories when loading code in its REPL.
   The selection lasts for the call. Definitions stay in the workspace. Each source
   read sees that Run's own edits and checks its current access, also in a helper.
-  Attaching a Memory alone never loads its code.
+  Attaching a Memory alone never loads its code. A Run can inspect the source
+  and digest of the SCI library shipped with Simmis. The linter uses that same source.
+  Workspaces without programs can still load the library and use functions
+  such as workbook analysis. `office_test/workbook-forks`,
+  `kondo_test/lint-the-same-library-that-runs-in-sci`,
+  `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
   another image ends what runs. The selected image can name extra commands to tell agents about
   when programs are enabled. These names give no additional rights. `room_memory_test/the-owner-chooses-an-image`,
   `room_memory_test/the-owner-chooses-what-programs-reach`, and with gVisor `machines_test`
+  A Run can inspect its current program settings and shared capacity through the same
+  authorization as the shell. A [foreground command](room-agents.md#check-one-command)
+  can report its exit and the observed contents of named files separately. These
+  observations grant no rights and certify no proposal. The Run can complete even
+  if a command failed. `run_tools_test/a-run-checks-the-command-and-its-files-separately`
 
 ## Money
 
@@ -735,6 +999,14 @@ is called a simulation in Simmis becomes a use of these.
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
   original would. At every tick, rules see the same map order in a live world, a trial
   and a copy as they would after saving and reopening it.
+  Collection keeps the set of branches fixed until the sweep finishes.
+  Existing branches can still record inputs and save ticks.
+  `store_test/collection-keeps-the-branch-set-stable`
+  A simulation review records the exact store versions in that copy, along
+  with the source and evidence selected by its host. Adopting a version
+  never imports the interpreter that ran it.
+  `history_test/approved-store-merge-does-not-adopt-the-interpreter`,
+  `room_test/nested-review-and-recovery`,
   `store_test/a-copy-shares-the-past-and-nothing-after`
   `worlds_test/a-copy-between-saves-makes-the-same-next-choice`
 * **S3** Other rules, another room, another place of the file or another Memory make another simulation.
@@ -745,6 +1017,24 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  A Run can also render supplied model and scene text with declared asset bytes
+  through the same trial and camera. It receives the picture and digests for
+  the scene, supplied frames, declared media and PNG without a file write or model call.
+  A failed trial reports the phase and, when available, the line in the rules.
+  A stack overflow is reported as `StackOverflowError` even when the JVM adds a diagnostic.
+  `world_tools_test/a-trial-says-what-is-wrong-and-where`,
+  `worlds_test/a-trial-identifies-stack-overflow-with-or-without-a-jvm-message`
+  The trial returns its last three public frames, or fewer when unavailable.
+  When the summary shortens a map, it records the omitted count as text
+  so an agent can save and read the summary as EDN. The frames keep the full view.
+  `worlds_test/a-large-trial-summary-can-be-read-back-as-edn`
+  A Run can draw several scenes from them or supply synthetic frames. A frame
+  digest identifies the bytes. It proves neither origin nor replay. Drawing
+  supplied frames never creates a room trial or a decision.
+  `world_tools_test/a-run-can-read-the-composition-and-reuse-public-frames`,
+  `world_tools_test/a-supplied-frame-is-data-for-the-camera`,
+  `world_tools_test/capture-a-draft-from-supplied-data`,
+  `world_tools_test/the-sandbox-receives-bytes-without-a-file-write`
   Scenes can address a region of one loaded image in pixels. A region outside
   the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never
@@ -861,6 +1151,26 @@ What makes a simulation something that others can build on:
 
 ## Operating an instance
 
+* **O7** With the optional container limits, all machines of the instance together have CPU and
+  memory ceilings below those of the instance. Room capacities still apply inside the pool.
+  With optional room slots, Ableger caps each resident account at one equal share of the pool.
+  Forks share the account. A full pool refuses new accounts before execution with a retryable
+  result. A frozen machine holds no slot. Idle live machines do.
+  Reject a configuration that leaves no room for the server. Limits do not guarantee a minimum
+  share for a room. Keep accounting and admission independent of diagnostics.
+  `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
+  checks that a post keeps its receipt over a restart. With `--pressure` it also checks concurrent
+  writes under guest load, loss and recovery of diagnostics, scheduled work and a saved file after
+  restart. `room_memory_test/programs-have-a-limit-of-their-own` checks room limits.
+  On the server, each room asks Spindel to yield between work items after 5 ms, even before
+  the item budget is spent. A single callback can run longer. This sets no latency guarantee.
+  An instance can opt into Spindel's round-robin JVM dispatcher. Allocate one executor account
+  when opening each room, keep it for its forks and close the dispatcher after all owners join.
+  It orders worker entry. Inline turns, machine slots and monetary accounts remain independent.
+  `scheduling_test/a-fork-submits-through-its-rooms-account`, `scheduling_test/queued-until-entry`.
+  The pressure test checks per-account CPU and memory ceilings, refuses a third account while
+  both slots are busy, and checks the occupancy and refusal counters on both instances. It does
+  not establish a bound on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
@@ -874,24 +1184,37 @@ What makes a simulation something that others can build on:
   the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
   Silence alone never declares a failure.
   `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
-* **O6** Report failures to restore or checkpoint a Run, record its result and publish its reply
-  by stage. Distinguish a failed post from a failed journal acknowledgement after insertion.
-  Keep the Run id, bounded reason and exception class in the operator log and omit exception text
-  from these events. Sample enabled schedules in open rooms. Only fixed schedules contribute to
-  delay. A wiki awaiting review has no deadline. Both kinds can report faults.
-  `runs_test/failed-boundaries-preserve-the-error-without-logging-its-contents`,
-  `runs_test/failed-program-transfers-report-once`,
-  `upkeep_test/schedule-health-distinguishes-a-deadline-from-a-review`, `server_test/schedule-measurements-follow-open-rooms`
-* **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
+* **O3** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
   waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
   recording the result and settling its cost. A scheduled task is overdue only while enabled and due.
-  Report the age of outstanding work, including work that never finishes.
-* **O4 Planned** For an operational failure, count the operation and a bounded reason in the component
+  Sample open desks without acquiring the room lock, opening a Memory or replaying history.
+  Report elapsed time in a worker phase, time since publication of an unanswered request
+  (using the recorded result time), and lateness from the effective schedule including idle wakeups.
+  A source read is outstanding only on the clock performing it. A lost result never restarts a read.
+  `server_test/outstanding-work-has-bounded-labels`, `automation_test/scheduled-waits`.
+  During execution, distinguish Dvergr's tracked model calls, individual tool executions and
+  checkpoint attempts of the top-level Run. Time each to exit including errors. Measurement
+  cannot turn a completed call into a retry. Count pending dispatcher submissions until entry.
+  Report kernel pressure separately for the instance and machine pool, and slot occupancy
+  and refusals from Ableger's admission state. `server_test/instance-and-machine-pressure`.
+* **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
-  people, files and Runs. **Gap:** Datahike metrics still include database ids.
+  people, files and Runs. Use the same stage and reason vocabulary for counters and the restricted journal.
+  Distinguish program restoration before hire from handover after execution, and result recording
+  from reply insertion and publication acknowledgement. On recovery, reuse the recorded response
+  identity. Reporting a failure must never dispatch work again or change settlement.
+  `runs_test/failed-boundaries-preserve-the-error-without-logging-its-contents`,
+  `runs_test/lost-publication-acknowledgement-replays-neither-hire-nor-post`,
+  `diagnostics_test/independent-journals`. **Gap:** Datahike metrics still
+  include database ids. Other operations do not all classify failures yet.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
   read rooms, repeat actions or spend money.
+* **O8** An instance can keep a local diagnostic journal on a separate volume. The journal
+  receives selected fields from the existing log handler. It excludes message text and arbitrary
+  event data. If enabled, its health and losses appear in the measurements without Run ids.
+  Sample queue capacity and usable space on the journal volume independently of the data disk.
+  The journal is best effort and never determines settlement or recovery. `diagnostics_test/independent-journals`.
 
 ## One mechanism for each concern
 
@@ -900,8 +1223,11 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
+| Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
+| Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
@@ -954,8 +1280,29 @@ behind it can be replaced.
   `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-* **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
-  whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
+* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
+  T7 or the whole week in T9 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
+  inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
+  Both leave the Memory unchanged until review. Lending requires an exact request for the drill, a ladder loan
+  under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
+  Invoice review requires the overcharge and posting status before Sam acts, then the reversal, entry count
+  and signed balances after correction (M4). The agent only reads the book.
+  In a handover the agent asks for a loan before Sam leaves. After Kim inherits the room and Suppliers,
+  the agent starts fresh and reports the accepted notice and loan. Sam loses access and only Kim’s newly
+  approved recurring work runs (R4, R6, R9, A5). Kim pays for the new Run alone.
+  The evaluator plays the people and checks the result after reopening. It costs credit, varies, and never
+  decides about a pull request.
+  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
+  `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
+  `work_test/a-colleague-leaves`
+
+* **T9** One working week keeps the same company through five stages. The loans use the customer
+  accepted on Monday. The invoice is checked against Wednesday’s accepted trial order and the
+  supplier quote. The drill return waits for the new owner. After transfer, relocation and review,
+  the new owner’s agent reports the closure day, remaining loan, order quantity and corrected expense.
+  The evaluator checks the records again after reopening. The days order the work without changing
+  the clock. The scripted week runs in CI. The real agent is optional (T8).
+  `company_eval_test/one-week-at-harbour-tools`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|

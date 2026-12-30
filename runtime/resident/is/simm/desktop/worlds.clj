@@ -557,9 +557,14 @@
 
 (defn- failure [phase tick ^Throwable e]
   (let [{:keys [line column]} (ex-data e)
-        names (when line (into [] (comp (keep :name) (distinct) (take 6)) (sci/stacktrace e)))]
-    (cond-> {:in (if (= ::store/not-data (:type (ex-data e))) :save phase) :message (let [root (root e)]
-                                  (or (ex-message e) (ex-message root) (.getSimpleName (class root))))}
+        names (when line (into [] (comp (keep :name) (distinct) (take 6)) (sci/stacktrace e)))
+        cause (root e)
+        ;; SCI can wrap a stack overflow and copy the JVM's optional diagnostic.
+        message (if (instance? StackOverflowError cause)
+                  "StackOverflowError"
+                  (or (ex-message e) (reason cause)))]
+    (cond-> {:in (if (= ::store/not-data (:type (ex-data e))) :save phase)
+             :message message}
       tick (assoc :second (/ tick (double hz)))
       line (assoc :line line :column column)
       (seq names) (assoc :called (mapv str names)))))
@@ -570,7 +575,7 @@
   (cond
     (map? x) (let [more (- (count x) 12)]
                (cond-> (into {} (map (fn [[k v]] [k (outline v)])) (take 12 x))
-                 (pos? more) (assoc '... (symbol (str more "-more")))))
+                 (pos? more) (assoc '... (str more "-more"))))
     (coll? x) (let [n (count x)]
                 (cond-> (mapv outline (take 2 x)) (> n 2) (conj (symbol (str "..." (- n 2) "-more")))))
     (string? x) (if (> (count x) 120) (str (subs x 0 120) " ...") x)

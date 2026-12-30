@@ -2,7 +2,7 @@
   (:require [clojure.test :refer [deftest is]]
             [dvergr.sandbox :as sandbox]
             [is.simm.desktop.art :as art]
-            [is.simm.desktop.memory-query :as memory])
+            [is.simm.desktop.library :as library])
   (:import [java.io ByteArrayInputStream]
            [java.security MessageDigest]
            [java.util HexFormat]
@@ -14,7 +14,7 @@
 
 (deftest a-sheet-in-the-runs-interpreter
   (let [ctx (sandbox/create-base-ctx)
-        _ (memory/inject! ctx nil)
+        _ (library/inject! ctx nil)
         result (sandbox/eval-code ctx (str "(require '[simmis.art :as art]) (art/sheet 16 16 2 " (pr-str tiles) ")"))
         {:keys [png width height regions sha256]} (:value result)
         image (ImageIO/read (ByteArrayInputStream. png))
@@ -49,7 +49,7 @@
 
 (deftest compose-in-the-runs-interpreter
   (let [ctx (sandbox/create-base-ctx)
-        _ (memory/inject! ctx nil)
+        _ (library/inject! ctx nil)
         {:keys [value]} (sandbox/eval-code
                          ctx "(require '[simmis.art :as art])
                               (let [src (art/compose 2 1 [[:rect \"#ff0000\" 0 0 1 1]

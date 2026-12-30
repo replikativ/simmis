@@ -532,7 +532,7 @@
   {
    "id": 16,
    "type": "timeseries",
-   "title": "Longest fixed schedule delay",
+   "title": "Longest outstanding wait by phase",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -546,8 +546,8 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "simmis_schedule_lag_seconds",
-     "legendFormat": "{{instance}}"
+     "expr": "max by (instance, phase) (simmis_work_oldest_seconds{phase=~\"due|source|capacity|held|review|answer|recovery\"}) > 0",
+     "legendFormat": "{{instance}} · {{phase}}"
     }
    ],
    "fieldConfig": {
@@ -562,7 +562,7 @@
   {
    "id": 17,
    "type": "timeseries",
-   "title": "Schedules reporting a fault",
+   "title": "Operation failures since server start",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -576,8 +576,8 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "simmis_schedule_faults",
-     "legendFormat": "{{instance}}"
+     "expr": "sum by (instance, stage, reason) (simmis_operation_failures_total)",
+     "legendFormat": "{{instance}} · {{stage}} · {{reason}}"
     }
    ],
    "fieldConfig": {

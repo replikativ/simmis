@@ -63,13 +63,15 @@
   ;; the readers.
   (meaning/index! conn))
 
+(defn- memory-store-id [id] (hasch/uuid [::store (str id)]))
+
 (defn- open! [root id]
   (check (uuid-text? id) :invalid)
   (let [folder (io/file (.getCanonicalFile (io/file root)) (str "memory-" id))
         _ (check (= folder (.getCanonicalFile folder)) :invalid)
         path (.getPath folder)
         config {:schema-flexibility :write :keep-history? true
-                :store {:backend :file :path path :id (hasch/uuid [::store (str id)])}}]
+                :store {:backend :file :path path :id (memory-store-id id)}}]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
       (try (install! conn) (books/guard! conn) (hidden/open! conn) conn
@@ -80,6 +82,11 @@
   (atom {}))
 
 (defn- store-id [conn] (get-in (:config @conn) [:store :id]))
+
+(defn connection-for?
+  "A borrowed file store must belong to the authorized Memory."
+  [conn id]
+  (and conn (= (memory-store-id id) (store-id conn))))
 
 (defn author
   "Whom a commit names as its author, for Git: the person's name, with their id

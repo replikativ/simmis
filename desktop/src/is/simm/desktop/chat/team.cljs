@@ -3,6 +3,7 @@
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.external :as external]
+            [is.simm.desktop.chat.link-card :as link-card]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.chat.share :as share]
@@ -255,6 +256,7 @@
         rows (external/interleaved state chat (:older workspace))
         from-group? (set (get-in state [:external :from-group]))
         unanswered (when-not root (session/unanswered (assoc workspace :chat raw-chat)))
+        refused (session/refused (assoc workspace :chat raw-chat) (get-in state [:external :refused]))
         target (some #(when (:default? %) %) (:memories info))]
     [(el/div {:class "conversation-heading"}
         (el/div {}
@@ -371,6 +373,9 @@
                           (discussion-link pane dispatch! id discussion))
                         (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))
                         (when-not transcript? (library/citation state info id text dispatch!))
+                        ;; An assistant names many sources. A card for each would hide its answer.
+                        (when-not (or author-kind transcript? deleted call shared (:assignment message))
+                          (link-card/view state id text dispatch!))
                         (when-not transcript? (reviews/references proposals text dispatch!))
                         (when (and model-run (= id (:trigger model-run)))
                           (el/div {} (steps/view state dispatch! model-run)
@@ -378,6 +383,7 @@
                             (models/additions state dispatch! model-run)))
                         (models/stream state id)
                         (when (= id (:id unanswered)) (models/silence state dispatch! unanswered))
+                        (when (and (= id (:id refused)) (not= id (:id unanswered))) (models/allow state dispatch! refused))
                         (when evidence (guide-activity state dispatch! evidence))
                         (el/div {:class "message-actions"}
                           (when (:edit may)

@@ -30,7 +30,9 @@ Both are settings of one agent in one room, under **Room settings → Agents**.
 
 **Who can ask** starts as *Only me*, the owner of the room. *Everyone in the
 room* lets the others start this agent too, and the owner pays. They use the
-model and instructions the owner chose and can only send words, in the room or
+model and instructions the owner chose. When somebody asks an agent that they may not start, also from
+[Telegram](conversation-memories.md#write-from-telegram-as-yourself), the owner sees that under
+their message and can allow everyone there. The others can only send words, in the room or
 in a thread. They can also ask for the next version of a draft or proposal of
 their own. One-off models, pinned files, handoffs, revisions of what belongs to
 others and wiki work stay with the owner. They can add to and stop their own Runs. The
@@ -398,6 +400,52 @@ The last line needs your own script. Have it export a self-contained GLB without
 Keep the script next to the project. Put only the files a [scene](worlds.md) uses under its
 `NAME.assets/` directory and declare each with `// @asset`. Test small exports first. Two Blender
 threads still share the room's memory with every other program.
+
+### Check one command
+
+In the agent REPL, inspect the selected image and the programs this room allows.
+Use the project's Memory ID in place of `<id>`.
+
+```clojure
+(require '[simmis.machine :as machine] '[simmis.programs :as programs])
+(machine/status)
+(def result
+  (programs/run {:dir "/memories/<id>"
+                 :argv ["blender" "-b" "-t" "2" "--factory-startup"
+                        "--python-exit-code" "1" "--python" "make-parcel.py"]
+                 :inputs ["make-parcel.py"]
+                 :outputs ["Delivery.assets/parcel.glb"]}))
+(select-keys result [:status :exit :elapsed-ms :missing :unchanged :outputs])
+```
+
+`machine/status` returns nil when programs are unavailable. Its `:commands` are the
+room's extra shell commands. Under `:image`, the operator can suggest executables
+such as Blender. This list can be incomplete. The standard image has an empty ID
+and no digest. The room's current memory and disk figures are in bytes when known.
+Other agents share them. They do not measure one command's peak or cost.
+An empty `:network` means offline. Check `:packages?` and `:hosts` in that map
+before planning a download.
+
+Start `:argv` with the executable. For example, to read a file inside the
+machine, use `:argv ["cat" "/tmp/result"]`. In the shell the same command is
+`machine cat /tmp/result`. `programs/run` adds the `machine` prefix for you and
+passes each argument literally. Use the shell for pipelines and package installation.
+The optional `:in` supplies text on standard input. Keep it with your recipe if
+needed for replay. The result omits that text. An unavailable machine returns
+`:unavailable`. Missing inputs return `:missing-input` before execution. Check `:exit`, `:out` and `:err`
+even when files appeared. A nonzero exit gives `:failed`. A zero exit with absent
+outputs gives `:missing-output`. A file in `:unchanged` might be from earlier work.
+Even `:completed` needs a content check. An agent can change the files again.
+
+`:elapsed-ms` measures the shell call, including any wait for the machine.
+To time a larger operation, subtract two readings of `(machine/monotonic-ms)`
+in the same server process. The clock returns nil when programs are unavailable.
+
+The file lists select what to measure. The process still sees the project under
+the usual permissions. For your own workflow use `programs/manifest` with a
+directory and vector of relative paths, or `machine/fingerprint` on bytes you
+already have. To read the composition use
+`(require '[simmis.library :as lib]) (lib/source 'simmis.programs)`.
 
 ### Choose what programs reach
 

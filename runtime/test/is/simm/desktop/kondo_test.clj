@@ -1,6 +1,7 @@
 (ns is.simm.desktop.kondo-test
   (:require [clojure.test :refer [deftest is]]
             [is.simm.desktop.kondo :as kondo]
+            [is.simm.desktop.library :as library]
             [is.simm.desktop.meaning :as meaning]
             [is.simm.desktop.memory-query :as memory]
             [dvergr.sandbox :as sandbox]))
@@ -57,9 +58,36 @@
 (deftest an-agent-can-discover-the-injected-signatures
   (let [ctx (sandbox/create-base-ctx)
         _ (memory/inject! ctx nil)
+        _ (library/inject! ctx nil)
         signatures #(-> (sandbox/ns-overview-data ctx :only %) first :sigs)]
     (is (= '([ids f]) (get-in (signatures 'simmis.memory) ["with-sources" :arglists])))
     (is (= '([memory name]) (get-in (signatures 'simmis.memory) ["history" :arglists])))
     (is (= '([raw]) (get-in (signatures 'simmis.office) ["workbook" :arglists])))
     (is (some #{'[w h columns tiles]} (get-in (signatures 'simmis.art) ["sheet" :arglists])))
+    (is (= '([rules code options]) (get-in (signatures 'simmis.scene) ["render" :arglists])))
+    (is (= '([code frames options]) (get-in (signatures 'simmis.camera) ["draw" :arglists])))
+    (is (= '([]) (get-in (signatures 'simmis.machine) ["status" :arglists])))
+    (is (re-find #"run" (sandbox/ns-doc-md ctx 'simmis.programs)))
+    (is (= {:status :unavailable}
+           (:value (sandbox/eval-code ctx "(require '[simmis.programs :as p])
+                                           (p/run {:dir \"/memories/id\" :argv [\"echo\"]})"))))
     (is (re-find #"with-sources ids f" (sandbox/ns-doc-md ctx 'simmis.memory)))))
+
+(deftest lint-the-same-library-that-runs-in-sci
+  (let [source "(ns coast.review (:require [simmis.library :as lib] [simmis.scene :as scene]
+                                          [simmis.simulation :as sim] [simmis.camera :as camera] [simmis.programs] [simmis.machine]))
+                (lib/source) (lib/source 'simmis.scene)
+                (camera/draw \"code\" (:frames (sim/trial \"rules\" {})) {})
+                (scene/render \"rules\" \"code\" {})
+                (scene/render \"rules\" {})
+                (camera/draw [])
+                (sim/trial \"rules\")
+                (lib/source 'a 'b)
+                (simmis.programs/run {})
+                (simmis.programs/manifest \"dir\" [])
+                (simmis.machine/status)
+                (simmis.programs/run)
+                (simmis.machine/fingerprint)"]
+    (is (= [[6 :invalid-arity] [7 :invalid-arity] [8 :invalid-arity] [9 :invalid-arity]
+            [13 :invalid-arity] [14 :invalid-arity]]
+           (mapv (juxt :line :type) (:rows (kondo/lint {"coast/review.clj" source})))))))

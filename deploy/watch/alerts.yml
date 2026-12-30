@@ -2,6 +2,11 @@
 groups:
   - name: simmis
     rules:
+      - alert: ScheduleOverdue
+        expr: simmis_work_oldest_seconds{phase="due"} > 300
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "A scheduled activity on {{ $labels.instance }} remains overdue. Check the room clock."}
       # An update takes about a minute
       - alert: Unreachable
         expr: probe_success == 0
@@ -13,6 +18,30 @@ groups:
         for: 10m
         labels: {severity: today}
         annotations: {summary: "There are no measurements of {{ $labels.instance }}"}
+      - alert: RoomDispatchDelayed
+        expr: simmis_dispatch_oldest_seconds > 5
+        for: 2m
+        labels: {severity: now}
+        annotations: {summary: "Room work on {{ $labels.instance }} keeps waiting for a worker. Check CPU throttling and thread dumps."}
+      - alert: MachinePoolBusy
+        expr: increase(simmis_pool_refusals_total[5m]) > 0
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "Machine slots on {{ $labels.instance }} repeatedly refused work. Check resident accounts."}
+      - alert: DiagnosticSpaceLow
+        expr: simmis_diagnostics_disk_free_bytes < 64 * 1024^2
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "Less than one journal segment fits on the diagnostic volume of {{ $labels.instance }}."}
+      - alert: DiagnosticWriterStopped
+        expr: simmis_diagnostics_up == 0
+        for: 2m
+        labels: {severity: today}
+        annotations: {summary: "The diagnostic writer on {{ $labels.instance }} has stopped"}
+      - alert: DiagnosticLoss
+        expr: increase(simmis_diagnostics_dropped_total[10m]) > 0 or increase(simmis_diagnostics_failures_total[10m]) > 0
+        labels: {severity: today}
+        annotations: {summary: "Diagnostics are incomplete on {{ $labels.instance }}. Check the log volume and writer queue."}
       - alert: OftenRestarted
         expr: changes(process_start_time_seconds{job!="watch"}[1h]) > 2
         labels: {severity: now}
@@ -32,11 +61,6 @@ groups:
         expr: simmis_disk_free_bytes < 2 * 1024^3
         labels: {severity: now}
         annotations: {summary: "{{ $labels.instance }} has less than 2 GiB left on its data disk. Free space before writes stop."}
-      - alert: ScheduleTrouble
-        expr: (simmis_schedule_lag_seconds > 120) or (simmis_schedule_faults > 0)
-        for: 3m
-        labels: {severity: today}
-        annotations: {summary: "{{ $labels.instance }} has a delayed or faulted schedule"}
       - alert: RoomsBlocked
         expr: simmis_rooms_blocked > 0
         for: 2m

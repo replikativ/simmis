@@ -3,6 +3,30 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      - series: 'simmis_diagnostics_up{instance="a"}'
+        values: '1 0 0 0 1'
+      - series: 'simmis_diagnostics_dropped_total{instance="a"}'
+        values: '0 0 3 3 3'
+      - series: 'simmis_diagnostics_up{instance="b"}'
+        values: '1+0x4'
+      - series: 'simmis_diagnostics_failures_total{instance="b"}'
+        values: '0+0x4'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: DiagnosticLoss, exp_alerts: []}
+      - eval_time: 2m
+        alertname: DiagnosticLoss
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today}
+            exp_annotations: {summary: "Diagnostics are incomplete on a. Check the log volume and writer queue."}
+      - {eval_time: 2m, alertname: DiagnosticWriterStopped, exp_alerts: []}
+      - eval_time: 3m
+        alertname: DiagnosticWriterStopped
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today}
+            exp_annotations: {summary: "The diagnostic writer on a has stopped"}
+      - {eval_time: 4m, alertname: DiagnosticWriterStopped, exp_alerts: []}
+  - interval: 1m
+    input_series:
       - series: 'simmis_disk_free_bytes{instance="remote"}'
         values: '4294967296 2147483648+0x5 2147483647 4294967296'
       - series: 'simmis_rooms_blocked{instance="remote"}'
@@ -31,17 +55,47 @@ tests:
       - {eval_time: 4m, alertname: RoomsBlocked, exp_alerts: []}
   - interval: 1m
     input_series:
-      - series: 'simmis_schedule_lag_seconds{instance="late"}'
-        values: '120 180 240 300 360 0'
-      - series: 'simmis_schedule_faults{instance="fault"}'
-        values: '0 1 1 1 1 0'
+      - series: 'simmis_work_oldest_seconds{instance="a",phase="due"}'
+        values: '301+60x5 0'
+      - series: 'simmis_work_oldest_seconds{instance="b",phase="answer"}'
+        values: '600+60x6'
+      - series: 'simmis_work_oldest_seconds{instance="b",phase="review"}'
+        values: '600+60x6'
     alert_rule_test:
-      - {eval_time: 3m, alertname: ScheduleTrouble, exp_alerts: []}
-      - eval_time: 4m
-        alertname: ScheduleTrouble
+      - {eval_time: 4m, alertname: ScheduleOverdue, exp_alerts: []}
+      - eval_time: 5m
+        alertname: ScheduleOverdue
         exp_alerts:
-          - exp_labels: {instance: late, severity: today}
-            exp_annotations: {summary: "late has a delayed or faulted schedule"}
-          - exp_labels: {instance: fault, severity: today}
-            exp_annotations: {summary: "fault has a delayed or faulted schedule"}
-      - {eval_time: 5m, alertname: ScheduleTrouble, exp_alerts: []}
+          - exp_labels: {instance: a, severity: today, phase: due}
+            exp_annotations: {summary: "A scheduled activity on a remains overdue. Check the room clock."}
+      - {eval_time: 6m, alertname: ScheduleOverdue, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'simmis_dispatch_oldest_seconds{instance="a"}'
+        values: '0 6 7 8 0'
+      - series: 'simmis_pool_refusals_total{instance="a"}'
+        values: '0+1x7 7+0x6'
+      - series: 'simmis_pool_refusals_total{instance="b"}'
+        values: '0 1+0x12'
+      - series: 'simmis_diagnostics_disk_free_bytes{instance="b"}'
+        values: '50000000+0x6 90000000'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: RoomDispatchDelayed, exp_alerts: []}
+      - eval_time: 3m
+        alertname: RoomDispatchDelayed
+        exp_alerts:
+          - exp_labels: {instance: a, severity: now}
+            exp_annotations: {summary: "Room work on a keeps waiting for a worker. Check CPU throttling and thread dumps."}
+      - {eval_time: 4m, alertname: RoomDispatchDelayed, exp_alerts: []}
+      - eval_time: 7m
+        alertname: MachinePoolBusy
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today}
+            exp_annotations: {summary: "Machine slots on a repeatedly refused work. Check resident accounts."}
+      - {eval_time: 12m, alertname: MachinePoolBusy, exp_alerts: []}
+      - eval_time: 6m
+        alertname: DiagnosticSpaceLow
+        exp_alerts:
+          - exp_labels: {instance: b, severity: today}
+            exp_annotations: {summary: "Less than one journal segment fits on the diagnostic volume of b."}
+      - {eval_time: 7m, alertname: DiagnosticSpaceLow, exp_alerts: []}

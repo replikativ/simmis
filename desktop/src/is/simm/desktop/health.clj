@@ -7,8 +7,8 @@
             [datahike.connections :as connections]
             [datahike.metrics :as database]
             datahike.writer
-            [is.simm.desktop.large :as large]
             [is.simm.desktop.automation :as automation]
+            [is.simm.desktop.large :as large]
             [konserve.core :as k]
             [konserve.metrics :as store]
             [replikativ.logging :as log]
@@ -51,7 +51,7 @@
   "A file of the system, which has no length. Nil if there is none."
   [file]
   (try (str/trim (Files/readString (.toPath ^File file)))
-       (catch java.nio.file.NoSuchFileException _)))
+       (catch java.io.IOException _)))
 
 (defn- groups
   "The control group of this process and those around it, as far as they can be seen."
@@ -62,48 +62,124 @@
       (take-while some? (iterate #(when (not= root %) (.getParentFile ^File %))
                                  (if (str/blank? own) root (io/file root own)))))))
 
-(defn- memory
-  "Bytes in use and allowed, of the closest limit. What the system only keeps to read files faster is not in use."
-  []
-  (some (fn [group]
-          (when-let [limit (some-> (text (io/file group "memory.max")) parse-long)]
-            (let [idle (parse-long (second (re-find #"(?m)^inactive_file (\d+)$" (text (io/file group "memory.stat")))))]
-              [(max 0 (- (parse-long (text (io/file group "memory.current"))) idle)) limit])))
-        (groups)))
+(defn- gauge [name help value]
+  {:name name :type :gauge :help help :labels {} :value value})
 
-(defn- work-summary [desks]
+(defn- counter [name help value]
+  (assoc (gauge name help value) :type :counter))
+
+(defn- fields [group file]
+  (into {} (map (fn [[_ k n]] [k (parse-long n)]))
+        (re-seq #"(?m)^(\w+) (\d+)$" (or (text (io/file group file)) ""))))
+
+(defn- amount [group file]
+  (some-> (text (io/file group file)) parse-long))
+
+(defn- cgroup-samples [scope group]
+  ;; Read only fixed kernel fields. A missing controller or an unlimited
+  ;; group must never look like a zero limit.
+  (when group
+    (let [cpu (fields group "cpu.stat")
+          events (fields group "memory.events")
+          current (amount group "memory.current")
+          limit (amount group "memory.max")
+          idle (when current (get (fields group "memory.stat") "inactive_file"))
+          [quota period] (some-> (text (io/file group "cpu.max")) (str/split #"\s+") (->> (map parse-long)))
+          instance? (= scope :instance)]
+      (concat
+       (when (and current idle (or limit (not instance?)))
+         [(gauge (if instance? :simmis_memory_used_bytes :simmis_pool_memory_used_bytes)
+                 "Memory in use without inactive file cache" (max 0 (- current idle)))])
+       (when limit
+         [(gauge (if instance? :simmis_memory_limit_bytes :simmis_pool_memory_limit_bytes)
+                 "Memory ceiling in bytes" limit)])
+       (when (and quota period (pos? period))
+         [(assoc (gauge :simmis_cpu_limit_cores "CPU ceiling in cores" (/ (double quota) period))
+                 :labels {:scope scope})])
+       (for [[k n help] [["usage_usec" :simmis_cpu_seconds_total "CPU time consumed"]
+                         ["throttled_usec" :simmis_cpu_throttled_seconds_total "Time throttled by CPU limits"]]
+             :let [v (get cpu k)] :when v]
+         (assoc (counter n help (/ v 1e6)) :labels {:scope scope}))
+       (for [k ["high" "max" "oom" "oom_kill"] :let [v (get events k)] :when v]
+         (assoc (counter :simmis_memory_events_total "Kernel memory pressure events" v)
+                :labels {:scope scope :event k}))))))
+
+(defn- instance-group []
+  ;; deploy/start.sh places the JVM under /server and guests under /machines.
+  ;; Elsewhere retain the nearest visible memory limit.
+  (let [gs (groups)]
+    (if (= (first gs) (io/file "/sys/fs/cgroup/server"))
+      (second gs)
+      (or (some #(when (amount % "memory.max") %) gs) (first gs)))))
+
+(defn- outstanding [desk now]
+  (let [s (some-> desk :state deref)
+        service (some-> desk :monitor-service deref)
+        since (some-> desk :models :recovery-since deref)]
+    (concat
+     (when since [[:recovery (/ (max 0 (- now since)) 1000.0)]])
+     (for [[kind at] (concat (automation/outstanding s service now)
+                             (map #(vector :answer %) (vals (:pending-answers s))))]
+       [kind (/ (max 0 (- now (or at now))) 1000.0)]))))
+
+(defn- run-summary [desks]
   ;; Sample the running workers, without opening a room or reading its journal.
   (let [rooms (vals (desks))
-        wall (System/currentTimeMillis)
-        schedules (mapcat #(automation/schedule-health % wall) rooms)
         models (keep :models rooms)
-        active (keep #(deref (:active %)) models)
-        now (System/nanoTime)]
-    {:faults (count (filter :fault? schedules))
-     :late (/ (reduce max 0 (keep :late-ms schedules)) 1000.0)
+        active (into [] (keep #(deref (:active %))) models)
+        now (System/nanoTime)
+        ms (System/currentTimeMillis)
+        workers (for [worker active]
+                  [(if (:waiting-for-helpers? worker) :helpers (:phase worker :execute))
+                   (/ (max 0 (- now (or (:since-ns worker) now))) 1e9)])]
+    {:work (group-by first (concat workers (mapcat #(outstanding % ms) rooms)))
      :blocked (count (filter #(deref (:blocked? %)) models))
      :active (count active)
      :waiting (count (filter :waiting-for-helpers? active))
      :quiet (reduce max 0 (for [worker active :let [at (:progress-ns worker)] :when at]
                             (/ (- now at) 1e9)))}))
 
-(defn- samples [path {:keys [sessions streams desks]}]
+(defn- samples [path {:keys [sessions streams desks diagnostic-stats machine-group pool-stats dispatch-stats]}]
   (let [[left total] (spare path)
-        gauge (fn [name help value] {:name name :type :gauge :help help :labels {} :value value})
-        [used limit] (memory)
-        {:keys [blocked active waiting quiet faults late]} (when desks (work-summary desks))]
+        pool (when pool-stats (pool-stats))
+        {:keys [blocked active waiting quiet work]} (when desks (run-summary desks))]
     (cond-> [(gauge :simmis_disk_free_bytes "What is left of the disk with the data" left)
              (gauge :simmis_disk_size_bytes "The size of that disk" total)
              (gauge :simmis_sessions "People and programs signed in" (count @sessions))
              (gauge :simmis_streams "People who have it open or had it lately" (count @streams))]
-      desks (conj (gauge :simmis_schedule_faults "Enabled schedules with an unresolved clock or wiki fault" faults)
-                  (gauge :simmis_schedule_lag_seconds "Longest delay past the next fixed schedule tick" late)
-                  (gauge :simmis_rooms_blocked "Open rooms blocking new model Runs for recovery" blocked)
+      true (into (cgroup-samples :instance (instance-group)))
+      machine-group (into (cgroup-samples :pool machine-group))
+      pool (conj (gauge :simmis_pool_slots "Maximum resident machine accounts" (:slots pool))
+                 (gauge :simmis_pool_occupied "Distinct resident machine accounts" (:occupied pool))
+                 (counter :simmis_pool_refusals_total "Account admissions refused by the full pool" (:refusals pool)))
+      dispatch-stats
+      (into (let [{:keys [queued oldest started delay]} (dispatch-stats)]
+              [(gauge :simmis_dispatch_queued "Submissions awaiting worker entry" queued)
+               (gauge :simmis_dispatch_oldest_seconds "Age of oldest submission awaiting worker entry" oldest)
+               (counter :simmis_dispatch_started_total "Room executor tasks started" started)
+               (counter :simmis_dispatch_wait_seconds_total "Total wait until worker entry" delay)]))
+      desks (conj (gauge :simmis_rooms_blocked "Open rooms blocking new model Runs for recovery" blocked)
                   (gauge :simmis_runs_active "Active top-level model workers, including those waiting for helpers" active)
                   (gauge :simmis_runs_waiting_for_helpers "Active model workers waiting for helpers" waiting)
                   (gauge :simmis_run_silence_seconds "Longest time since a model worker started or reported activity" quiet))
-      limit (conj (gauge :simmis_memory_used_bytes "Memory of the server and the programs of rooms, without cached files" used)
-                  (gauge :simmis_memory_limit_bytes "The most that they may use together" limit)))))
+      desks
+      (into (for [phase [:prepare :restore :execute :provider :tool :checkpoint :handover :helpers :record :publish :settle :evaluate
+                         :answer :recovery :due :source :capacity :review :held]
+                  :let [rows (get work phase)]
+                  sample [(gauge :simmis_work "Current work and outstanding waits by phase" (count rows))
+                          (gauge :simmis_work_oldest_seconds "Age of oldest work in phase" (reduce max 0 (map second rows)))]]
+              (assoc sample :labels {:phase (name phase)})))
+      diagnostic-stats
+      (into (let [{:keys [alive? queued written dropped failures handler-failures capacity directory]} (diagnostic-stats)
+                  [free size] (when directory (spare directory))]
+              (cond-> [(gauge :simmis_diagnostics_up "Local diagnostic writer thread running" (if alive? 1 0))
+                       (gauge :simmis_diagnostics_queued "Events waiting for the diagnostic writer" queued)
+                       (counter :simmis_diagnostics_written_total "Diagnostic records stored" written)
+                       (counter :simmis_diagnostics_dropped_total "Records lost to overload or storage failure" dropped)
+                       (counter :simmis_diagnostics_failures_total "Failed batches and handler errors" (+ failures handler-failures))]
+                capacity (conj (gauge :simmis_diagnostics_capacity "Diagnostic queue capacity in records" capacity))
+                directory (conj (gauge :simmis_diagnostics_disk_free_bytes "Usable space on the diagnostic volume" free)
+                                (gauge :simmis_diagnostics_disk_size_bytes "Size of the diagnostic volume" size))))))))
 
 (defn- counting
   "A log function that also counts what may need somebody. Only the kind is counted, as the text can tell what
@@ -119,6 +195,8 @@
   []
   (database/describe!)
   (store-metrics/describe!)
+  (metrics/describe! :simmis_operation_failures_total {:type :counter :help "Room failures by operation and bounded reason"})
+  (metrics/describe! :simmis_run_stage_seconds {:type :histogram :help "Top-level model Run stage duration including failed calls"})
   (metrics/describe! :simmis_runs_total {:type :counter :help "Execution outcomes before publication and settlement"})
   (metrics/describe! :simmis_log_total {:type :counter :help "Warnings and errors in the log, by kind"})
   ;; Group before the registry allocates a histogram per store and operation.
@@ -126,6 +204,17 @@
   (let [write! trove/*log-fn*]
     (trove/set-log-fn! (counting write!))
     #(do (trove/set-log-fn! write!) (store/remove-sink! ::measure))))
+
+(defn observe!
+  "Install the diagnostic sink around the optional metrics handler. Unwind in reverse order."
+  [token dir]
+  (let [end! (if token (measure!) (fn []))]
+    (try
+      (let [journal (when (seq dir)
+                      ((requiring-resolve 'is.simm.desktop.diagnostics/start!) dir))]
+        {:stats (:stats journal)
+         :stop! #(try (when journal ((:stop! journal))) (finally (end!)))})
+      (catch Throwable t (end!) (throw t)))))
 
 (defn- same? [^String a ^String b]
   (MessageDigest/isEqual (.getBytes a "UTF-8") (.getBytes b "UTF-8")))

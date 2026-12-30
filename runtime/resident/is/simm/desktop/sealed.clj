@@ -11,16 +11,21 @@
     (.init (int mode) ^java.security.Key key (GCMParameterSpec. 128 ^bytes nonce))
     (.updateAAD (.getBytes scope StandardCharsets/UTF_8))))
 
-(defn seal [key scope ^String text]
+(defn seal-bytes [key scope ^bytes data]
   (let [nonce (byte-array 12)
         _ (.nextBytes (SecureRandom.) nonce)
-        ciphertext (.doFinal (cipher Cipher/ENCRYPT_MODE key nonce scope) (.getBytes text StandardCharsets/UTF_8))
+        ciphertext (.doFinal (cipher Cipher/ENCRYPT_MODE key nonce scope) data)
         buffer (java.nio.ByteBuffer/allocate (+ 12 (alength ciphertext)))]
     (.put buffer nonce)
     (.put buffer ciphertext)
-    (.encodeToString (Base64/getEncoder) (.array buffer))))
+    (.array buffer)))
+
+(defn seal [key scope ^String text]
+  (.encodeToString (Base64/getEncoder) (seal-bytes key scope (.getBytes text StandardCharsets/UTF_8))))
+
+(defn unseal-bytes [key scope ^bytes raw]
+  (let [nonce (java.util.Arrays/copyOf raw 12)]
+    (.doFinal (cipher Cipher/DECRYPT_MODE key nonce scope) raw 12 (- (alength raw) 12))))
 
 (defn open-bytes [key scope ^String sealed]
-  (let [raw (.decode (Base64/getDecoder) sealed)
-        nonce (java.util.Arrays/copyOf raw 12)]
-    (.doFinal (cipher Cipher/DECRYPT_MODE key nonce scope) raw 12 (- (alength raw) 12))))
+  (unseal-bytes key scope (.decode (Base64/getDecoder) sealed)))

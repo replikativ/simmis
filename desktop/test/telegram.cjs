@@ -47,8 +47,27 @@ async function run() {
         await group.waitFor();
         await local.waitFor();
       },
+      async me() {
+        const mine = page.locator('.external-message').filter({hasText:'It is me'});
+        await group.getByText('Which one are you?').waitFor();
+        await shot('telegram-me');
+        page.once('dialog', dialog => dialog.accept());
+        await mine.getByRole('button', {name:'This is me', exact:true}).click();
+        await button('This is me').first().waitFor({state:'detached'});
+        assert.equal(await group.getByText('Which one are you?').count(), 0);
+      },
+      async allow() {
+        const asked = page.locator('[data-message]').filter({hasText:'And me,'});
+        await asked.getByText('Kim wanted to ask @var, but only you can.').waitFor();
+        await asked.scrollIntoViewIfNeeded();
+        await shot('telegram-allow');
+        page.once('dialog', dialog => dialog.accept());
+        await asked.getByRole('button', {name:'Allow everyone in the room', exact:true}).click();
+        await button('Allow everyone in the room').waitFor({state:'detached'});
+      },
       async mirror() {
         await visible('Hi from outside');
+        assert.equal(await button('This is me').count(), 0);
         assert.equal(await page.locator('.external-message').filter({hasText:'Hi from outside'}).count(), 1);
         await page.locator('[data-message] .external-origin').first().waitFor();
         await page.locator('[data-message]').filter({hasText:'please book the room'}).locator('audio').first().waitFor();

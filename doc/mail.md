@@ -52,7 +52,10 @@ including the private host key and paired reviewer. Starting the schedule
 is optional. Sending uses that reader to recheck one message. Add exactly
 one delivery route to the offer and reconnect it.
 
-* Gmail requires a Gmail source and a separate OAuth credential file
+* For a Gmail source, use `:delivery {:via :gmail :connection true}` with the
+  matching [external account](external-accounts.md) sending permission.
+  The read permission alone cannot send.
+* For an operator-provisioned Gmail source use a separate OAuth credential file
   with the same fields as the read file and exactly `openid`, `email`
   and `https://www.googleapis.com/auth/gmail.send`. Use
   `:delivery {:via :gmail :credential-file "/run/simmis/mail-send.edn"}`.
@@ -72,8 +75,11 @@ button. Verify the account, service, original, subject, recipient and
 text in the terminal. It can retain them in scrollback. Type `SEND`
 once. The host checks the original against Gmail or the local Briefkasten
 snapshot. A missing or unsupported Message-ID, changed content or moved
-message can prevent submission. Later incoming messages can still cross
-your reply. The recipient receives the original Message-ID as the only
+message can prevent submission. For Gmail, even with SMTP delivery, the
+original must be the unique latest message by Gmail time across the whole
+thread. If that check fails, open the thread in Gmail, refresh the private
+copy and review the latest message. Mail can still arrive after the check.
+The recipient receives the original Message-ID as the only
 reply reference. There are no attachments, Cc or Bcc.
 
 Check **Settings → Connections → Mail** if the result is unclear.
@@ -136,7 +142,10 @@ mirror. See the key setup in the
 Add one of these fields to an offer in `SIMMIS_MAIL_SOURCES`, then restart
 and reconnect. Use one dedicated output per selection.
 
-* For Gmail add `:sync {:credential-file "/run/simmis/mail-read.edn"}`.
+* For Gmail with a matching [external account](external-accounts.md), add
+  `:sync {:connection true}`. Connect the read permission before starting
+  sync. The address and verified account ID must match this copy.
+* For operator-provisioned Gmail add `:sync {:credential-file "/run/simmis/mail-read.edn"}`.
   Use a host-owned private file (0600 or 0400) outside the repository,
   web root and Memories with `{:client-id "…" :client-secret "…" :refresh-token "…"}`.
   Provision a dedicated [offline grant](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
@@ -291,7 +300,9 @@ in the original mailbox. The selection excludes new replies. Start the paired
 reviewer and enter one recipient. **Confirm send in terminal** opens a
 separate decision about a **real email**. Verify the room, wording, original,
 sender, recipient and delivery route before typing `SEND`. Edits or access
-loss before the host claims the send cancel the approval.
+loss before the host claims the send cancel the approval. The same Gmail
+thread check applies here. Sharing the latest message requires a separate
+decision. The room never receives new messages through this check.
 
 Once claimed, the suggestion disappears. This does not prove delivery.
 Only the sender sees the result. If uncertain, check **Settings →

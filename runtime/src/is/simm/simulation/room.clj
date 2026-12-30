@@ -6,8 +6,7 @@
             [dvergr.substrate.systems :as systems]
             [is.simm.simulation.adoption :as adoption]
             [is.simm.simulation.history :as history]
-            [is.simm.simulation.network :as network]
-            [org.replikativ.spindel.yggdrasil :as ygg]))
+            [is.simm.simulation.network :as network]))
 
 ;; A kind denotes one supported combination. Hosts cannot independently
 ;; mix strategies (for example, restoring an interpreter from an ID).
@@ -122,7 +121,7 @@
 
 (defn- snapshot [room system]
   (check (systems/has? (:ctx room) system) ::missing-store system)
-  (let [ref (get (ygg/snapshot-ids (:ctx room)) system)]
+  (let [ref (get (systems/versions (:ctx room)) system)]
     (check (some? ref) ::missing-snapshot system)
     ref))
 

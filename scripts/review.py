@@ -70,6 +70,72 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "share-mirror-v1":
+        for name in ("room", "room-id", "readers", "account", "label", "head"):
+            field(name, review[name])
+        for row in review["files"]:
+            field("File", row)
+        print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
+        return "Type SHARE to allow this room to read these files", "SHARE"
+    if review["action"] in {"file-proposal-v1", "file-merge-v1", "file-manual-v1"}:
+        for name in ("provider", "address", "mirror", "head", "location", "file", "path", "version", "before", "after"):
+            field(name, review[name])
+        if "source" in review:
+            field("Accepted Memory file", review["source"])
+        if "filename" in review:
+            field("Replacement file", review["filename"])
+        if review["action"] == "file-manual-v1":
+            print("Merge locally and end room sharing. You must upload the file yourself. Refresh to verify.", file=tty)
+            return "Type LOCAL to merge for manual upload", "LOCAL"
+        if review["action"] == "file-merge-v1":
+            print("Merge locally, end room sharing, replace this file at the provider and refresh the mirror.", file=tty)
+            return "Type MERGE to merge and sync once", "MERGE"
+        print("Download this reviewed proposal only. Nothing changes at the provider.", file=tty)
+        return "Type EXPORT to release the proposal for download", "EXPORT"
+    if review["action"] == "mirror-sync-v1":
+        for name in ("provider", "address", "label", "selection", "minutes", "days"):
+            field(name, review[name])
+        print("Refresh this private mirror on schedule and on supported provider notifications, including after sign-out and restart. New versions end prior room access.", file=tty)
+        return "Type SCHEDULE to enable automatic refresh", "SCHEDULE"
+    if review["action"] == "file-mirror-v1":
+        for name in ("provider", "address", "label", "selection"):
+            field(name, review[name])
+        print("Refresh this private selection once, including new and changed files.", file=tty)
+        print("Encrypted versions stay on this host after disconnect. Only the current files can be previewed.", file=tty)
+        return "Type MIRROR to keep these private versions", "MIRROR"
+    if review["action"] == "mirror-draft-v1":
+        for name in ("provider", "address", "label", "mirror", "selection", "origin", "file",
+                     "version", "size", "destination", "memory", "path", "basis"):
+            field(name, review[name])
+        print("This independent draft survives disconnect and can be shared later.", file=tty)
+        return "Type COPY to create the draft", "COPY"
+    if review["action"] == "file-import-v1":
+        for name in ("provider", "address", "label", "selection", "destination", "memory", "basis"):
+            field(name, review[name])
+        for name in ("batch", "total", "skipped"):
+            field(name, review[name])
+        for row in review["files"]:
+            field("File", row)
+        print("Copy only these files into a new draft. Existing paths can be replaced on acceptance.", file=tty)
+        print("The copy can remain in history after disconnect and may be shared with future readers.", file=tty)
+        return "Type COPY to keep this independent copy", "COPY"
+    if review["action"] == "team-calendar-v1":
+        for name in ("provider", "address", "calendar", "room", "room-id", "readers"):
+            field(name, review[name])
+        print("Show busy times in Timelines for everyone listed and all future readers.", file=tty)
+        if review.get("titles?"):
+            print("Include event titles except for private and confidential events.", file=tty)
+        if review.get("room-calls?"):
+            print("Show room call links for eligible events at location Simmis.", file=tty)
+        print("Refresh every five minutes after sign-out too. Stop in room settings or restart the host.", file=tty)
+        return "Type SHARE to show this calendar in the room", "SHARE"
+    if review["action"] == "external-account-v1":
+        field("Provider", review["label"])
+        field("Account", review["address"])
+        field("Permission", review["description"])
+        print("Keep this permission encrypted on this host, including after sign-out and restart.", file=tty)
+        print("Verify the account now. Sync, sharing and sending require separate approval.", file=tty)
+        return "Type CONNECT to continue to the provider", "CONNECT"
     if review["action"] == "mail-sync-v1":
         if (review["storage"] != "private-plaintext-file" or not valid_window(review)
                 or review["minutes"] != 15 or review["days"] != 7):
@@ -166,7 +232,7 @@ def receive(server, tty, keyboard, pair=None):
         print("Simmis person", json.dumps(prompt["person"]), file=tty)
         question, expected = show(tty, prompt["review"])
         expires = prompt["expires"]
-        if pair is not None:
+        if pair is not None or review["action"] in {"share-mirror-v1", "file-proposal-v1", "file-merge-v1", "file-manual-v1"}:
             expires = min(expires, review["valid-until"])
         remaining = expires / 1000 - time.time()
         if remaining <= 0 or not expected:

@@ -7,6 +7,9 @@
 (defn- stamp [millis] (if (pos? millis) (.toLocaleString (js/Date. millis)) "Date unknown"))
 (defn- title [subject] (if (str/blank? subject) "(No subject)" subject))
 
+(def ^:private changed-thread
+  "Nothing sent. Could not confirm this is the latest message. Check the thread in Gmail and review the latest message.")
+
 (defn- reply-panel [{:keys [request result pane reply-status send-outcome]} dispatch! {:keys [id subject]}]
   (let [{:keys [version state to text at observed]} (get-in result [:replies id])
         busy? (boolean (:pending reply-status))
@@ -70,8 +73,9 @@
         (el/p {:role "alert"}
           (case error
             :invalid "Enter one email address and a nonempty reply."
+            :thread-changed changed-thread
             :stale "This reply has changed. Check the latest version."
-            (if (:send-via result)
+            (if (= :send (:action reply-status))
               "Send unconfirmed. Check Settings → Connections and your sent mail before trying again."
               "Cannot confirm the simulation. Reopen this conversation to check. Nothing was sent.")))))))
 
@@ -114,8 +118,10 @@
 
 (defn- reply-dialog [{:keys [suggestion messages sender]} {:keys [index basis send?]} pending error cancel! submit!]
   (let [stale? (not= basis (:version suggestion))
+        unavailable? (and send? (or (nil? sender) (= :sending (:outcome sender))))
         uncertain? (and send? (or (#{:unknown :unavailable} error)
                                    (#{:locked :unknown} (:outcome sender))))
+        blocked? (boolean (or pending stale? unavailable? uncertain?))
         target (nth messages index)
         close! (fn [e]
                  (.preventDefault e)
@@ -129,14 +135,15 @@
       (el/h3 {} (if send? "Private review" "Suggest a reply"))
       (el/p {} (str "Reply to " (:from target) " · " (stamp (:date target)) " · " (title (:subject target))))
       (el/p {:class "team-note"}
-        (if send?
-          (str "From " (:from sender) ". Only you see the recipient. Check for later mail before confirming in the terminal.")
-          "Everyone with access to this selection can read and edit your suggestion. Only the mailbox owner can send. Closing access clears unsaved text."))
+        (cond
+          unavailable? "Sending is unavailable. Check Settings → Connections."
+          send? (str "From " (:from sender) ". Only you see the recipient. Check for later mail before confirming in the terminal.")
+          :else "Everyone with access to this selection can read and edit your suggestion. Only the mailbox owner can send. Closing access clears unsaved text."))
       (el/form {:autocomplete "off"
                 :on-submit (fn [e]
                              (.preventDefault e)
                              (let [fields (js/FormData. (.-currentTarget e))]
-                               (when-not (or stale? pending uncertain?)
+                               (when-not blocked?
                                  (submit! (if send?
                                             {:action :send-shared :to (.get fields "to")}
                                             {:action :suggest :index index :text (.get fields "text")})))))}
@@ -155,12 +162,13 @@
               pending (if send? "Waiting for terminal confirmation or provider response…" "Saving…")
               uncertain? "This reply may have been sent. Check Settings → Connections and your sent mail before trying again."
               stale? "Someone changed the suggestion. Check the latest version before editing again."
+              (= error :thread-changed) changed-thread
               (= error :declined) "Declined in the terminal."
               (= error :invalid) "Check the recipient or reply text."
               send? "Submission unconfirmed. Check Settings → Connections and your sent mail."
               :else "Save unconfirmed. Check the suggestion before trying again.")))
         (el/div {:class "activity-links"}
-          (el/button {:type "submit" :class "desk-action" :disabled (boolean (or pending stale? uncertain?))}
+          (el/button {:type "submit" :class "desk-action" :disabled blocked?}
             (if send? "Confirm send in terminal" "Save suggestion"))
           (el/button {:type "button" :class "thread-action" :disabled pending :on-click close!} "Cancel"))))))
 

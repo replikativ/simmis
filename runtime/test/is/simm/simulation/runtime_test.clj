@@ -7,12 +7,9 @@
             [dvergr.model.registry :as registry]
             [dvergr.agent.roster :as roster]
             [dvergr.agent.run :as run]
-            [dvergr.discourse :as discourse]
             [dvergr.room.store :as store]
-            [dvergr.room.store.datahike :as datahike]
-            [dvergr.room.store.memory :as memory]
-            [dvergr.runtime.ctx :as ctx]
             [is.simm.simulation :as simulation]
+            [is.simm.simulation.world-fixture :as fixture]
             [org.replikativ.spindel.core :as spindel]))
 
 (def market-files
@@ -72,8 +69,8 @@
            (refusal #(simulation/funded-plan plan (assoc budget :max-total-dollars 1.19M)))))))
 
 (deftest revise-market-agent-in-running-room
-  (let [room (discourse/make-room {:id :market :ctx (ctx/world) :store (memory/make)})]
-    (try
+  (fixture/with-experiment nil :market
+    (fn [room _]
       (spindel/with-world (:ctx room)
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"subset"
                               (simulation/simulate room (team market-source)
@@ -85,16 +82,11 @@
           (is (= [0.0 1.0] (mapv #(get-in % [:scorecard/summary 0 :reward-mean]) [first-card next-card])))
           (is (= first-card (experiment/scorecard room (:scorecard/content-id first-card))))
           (is (= [:discarded :discarded :discarded :discarded]
-                 (mapv :run/settlement-status (run/runs room {:limit 10}))))))
-      (finally (discourse/close-room! room)))))
+                 (mapv :run/settlement-status (run/runs room {:limit 10})))))))))
 
 (defn with-stored-room [cfg f]
-  (let [conn (db/connect cfg)]
-    (try
-      (let [room (discourse/make-room {:id :market :ctx (ctx/world) :store (datahike/make conn)})]
-        (try (spindel/with-world (:ctx room) (f room))
-             (finally (discourse/close-room! room))))
-      (finally (db/release conn)))))
+  (fixture/with-experiment cfg :market
+    (fn [room _] (spindel/with-world (:ctx room) (f room)))))
 
 (deftest tailored-briefs-survive-discard-and-store-gc
   (let [path (java.nio.file.Files/createTempDirectory

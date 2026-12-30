@@ -15,9 +15,11 @@
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.large :as large]
+            [is.simm.desktop.machine :as machine]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.programs :as programs]
+            [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call fixture join! proposed decide! with-composite]]
             [is.simm.memory :as memory]
             [jsonista.core :as json]
@@ -462,6 +464,69 @@
                 (is (not (re-find #"Ran 1 test" (pr-str @results))))))))))
      (finally (programs/keep-in! nil) (capacity/provide! :programs nil)))))
 
+(deftest a-machine-reports-only-current-room-settings
+  (is (nil? (machine/status)))
+  (is (nil? (machine/monotonic-ms)))
+  (with-redefs [capacity/status (constantly {:programs {:held 3 :limit 4 :level :ok :account "hidden"}
+                                            :program-files {:held 11 :limit 20}})]
+    (is (= {:image {:id "studio" :digest "abc" :commands ["blender"]}
+            :programs ["python"] :commands ["machine" "python3"]
+            :network {:packages? false :hosts []} :timeout-ms 50
+            :room {:memory {:held 3 :limit 4 :level :ok} :disk {:held 11 :limit 20}}}
+           (machine/snapshot nil {:memory 1 :disk 2} ["python"]
+                             {:id "studio" :digest "abc" :commands ["blender"] :root "/private"}
+                             (constantly {:packages? false :hosts [] :proxy "private"})
+                             {:commands ["machine" "python3"] :timeout-ms 50 :env {"X" "private"}})))))
+
+(deftest a-run-checks-the-command-and-its-files-separately
+  (let [commands (atom [])
+        seen (atom nil)
+        dir (str "/memories/" c/memory)
+        steps [(str "(do (require '[simmis.machine :as machine] '[simmis.programs :as p])
+                         (def dir " (pr-str dir) ")
+                         (defn build [cmd] (p/run {:dir dir :argv [cmd \"$a && b\"] :inputs [\"source\"] :outputs [\"product\"]}))
+                         (let [s (machine/status)]
+                           [(:programs s) (:image s) (get-in s [:room :memory :limit])
+                            (:status (build \"skip\"))
+                            (try (p/manifest dir [\"../other\"]) (catch Exception _ :invalid))]))")
+               "(do (spit (str dir \"/source\") \"abc\")
+                    (let [r (build \"fail\")]
+                      [(:status r) (:exit r) (get-in r [:inputs \"source\" :bytes])
+                       (get-in r [:outputs \"product\" :bytes]) (:unchanged r) (nat-int? (:elapsed-ms r))]))"
+               "(let [r (build \"repeat\")] [(:status r) (:exit r) (:unchanged r)])"
+               "(let [r (p/run {:dir dir :argv [\"empty\"] :outputs [\"absent\"]})]
+                  [(:status r) (:exit r) (:missing r)])"]]
+    (with-redefs [programs/installed (delay ["python"])]
+      (try
+        (capacity/provide! :programs {:usage (constantly nil) :set-limit! (fn [_ _]) :close! identity :name "Memory of programs" :advice ""})
+        (programs/keep-in!
+         (assoc (on-this-computer)
+                :settings (fn [_ _]
+                            {:run (fn [{:keys [binds]} [_ cmd :as argv]]
+                                    (swap! commands conj argv)
+                                    (if (= cmd "fail")
+                                      (do (spit (io/file (ffirst binds) "product") "partial") 7)
+                                      0))})))
+        (with-composite
+          (fn [open agent]
+            (open
+             (fn [host call]
+               (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada" :handle "ada" :persona "reviewer" :policy "manual"})))
+               (is (:receipt (call :allow-programs {:command (uuid) :enabled true})))
+               (is (:receipt (call :set-programs {:command (uuid) :room c/room :programs ["python"]})))
+               (with-model
+                 (fn [{:keys [step results]}]
+                   (reset! seen results)
+                   (if-let [code (get steps step)] (tool-call "clojure_eval" {:code code} 0) "Done"))
+                 (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Build"})
+                 (join! host 90000))
+               (is (= ["=> [[\"python\"] {:id \"\"} 1048576 :missing-input :invalid]"
+                       "=> [:failed 7 3 7 [] true]"
+                       "=> [:completed 0 [\"product\"]]"
+                       "=> [:missing-output 0 [\"absent\"]]"] @seen))
+               (is (= [["machine" "fail" "$a && b"] ["machine" "repeat" "$a && b"] ["machine" "empty"]] @commands))))))
+        (finally (programs/keep-in! nil) (capacity/provide! :programs nil))))))
+
 (deftest what-a-run-leaves-running-goes-on-in-the-next
   ;; A machine that only counts its commands stands in for a real one (optional/is/simm/desktop/machines_test.clj).
   (let [saved (atom {}) at [::machine] state #(sp/get-in-world % at) set-state! (fn [world n] (sp/update-in-world! world at (constantly n)) n)]
@@ -880,3 +945,29 @@
                 (is (= {"src/coast/price.cljc" (price 3) "src/coast/routes.clj" routes
                         "src/coast/extra.clj" "(ns coast.extra)"}
                        (into {} (map (juxt :path :after)) (:changes (proposed host run))))))))))))))
+
+(deftest a-run-composes-the-shipped-library-with-its-own-code
+  (let [source "(ns coast.review (:require [simmis.camera :as camera]))
+                (defn picture [trial] (camera/draw \"street\" (:frames trial) {}))"
+        steps [(str "(do (require '[babashka.fs :as fs] '[simmis.memory :as mem]
+                                 '[simmis.simulation :as sim] '[simmis.library :as lib])
+                         (fs/create-dirs \"coast\")
+                         (spit \"coast/review.clj\" " (pr-str source) ")
+                         (mem/with-sources [" (pr-str c/memory) "] #(require '[coast.review :as review]))
+                         (def trial (sim/trial \"(defn init [_] {}) (defn step [s _ _] s)\" {:seconds 1}))
+                         [(string? (lib/source 'simmis.scene)) (count (:frames trial))])")
+               "(let [r (review/picture trial)]
+                  [(count (:frame-sha256 r)) (get-in r [:scene :html-text])])"]
+        seen (atom nil)]
+    (fixture
+     (fn [open req]
+       (open
+        (fn [host call]
+          (with-redefs [world-tools/camera (atom (fn [{:keys [code]}] {:html-text code}))]
+            (with-model
+              (fn [{:keys [step results]}]
+                (reset! seen results)
+                (if-let [code (get steps step)] (tool-call "clojure_eval" {:code code} 0) "Done"))
+              (call :ask-model req)
+              (join! host)
+              (is (= ["=> [true 3]" "=> [3 \"street\"]"] @seen))))))))))

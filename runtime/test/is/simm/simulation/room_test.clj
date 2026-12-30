@@ -3,16 +3,13 @@
             [datahike.api :as dh]
             [dvergr.agent.room-context :as rc]
             [dvergr.discourse :as d]
-            [dvergr.runtime.ctx :as ctx]
             [dvergr.sandbox.interpreters :as interp]
             [dvergr.substrate.geschichte :as gs]
-            [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
             [is.simm.simulation.history :as history]
             [is.simm.simulation.room :as room]
             [sci.core :as sci]
-            [yggdrasil.adapters.geschichte :as gy]
-            [yggdrasil.adapters.datahike :as dy]))
+            [is.simm.simulation.world-fixture :as fixture]))
 
 (def schema
   {:version 1
@@ -41,12 +38,8 @@
     (dh/create-database cfg)
     (dh/connect cfg)))
 
-(defn- write! [r version]
-  (let [git (gy/connection (systems/system (:ctx r) "code"))
-        source (str "(ns policy) (defn score [] " version ")")]
-    (repo/write! git "policy.clj" (.getBytes source "UTF-8"))
-    (repo/stage-all! git)
-    (repo/commit! git {:message "policy"})))
+(defn- source [version]
+  (str "(ns policy) (defn score [] " version ")"))
 
 (defn- value [r agent code]
   (let [c (rc/lookup (:id r) agent)]
@@ -85,8 +78,8 @@
                   (history/record! archive loser :reject
                                    {:kind :agent :actor :critic :reason "Unverified"}))))
             (is (= #{} (get-in (room/export child) [:tests :ids])))
-            (write! r 2)
-            (dh/transact (:conn (systems/system (:ctx r) "facts")) [{:case/name "verified"}])
+            (fixture/write! r (source 2))
+            (fixture/fact! r "verified")
             (room/observe! child :tests evidence)
             (let [cut (history/capture! archive r {:revision (:id sub)} (room/export child))
                   decision (approve! archive cut modes)]
@@ -113,26 +106,19 @@
                   (is (= 7 (value root :author "scratch"))))
                 body))))))))
 
-(defn- with-root [git kb f]
-  (let [r (d/room (keyword (str "schema-" (random-uuid))) (ctx/world))]
-    (try
-      (systems/register! (:ctx r) (gy/create git {:system-name "code"}) :repo)
-      (systems/register! (:ctx r) (dy/create kb {:system-name "facts"}) :kb)
-      (f r)
-      (finally (d/close-room! r)))))
-
 (defn- seed! [archive git kb]
   (repo/init! git {:name "code"})
   (dh/transact kb [{:db/ident :case/name :db/valueType :db.type/string
                     :db/cardinality :db.cardinality/one}])
-  (with-root git kb (fn [root] (write! root 1) (run-example archive root))))
+  (fixture/seed! git (source 1))
+  (fixture/with-root git kb (partial run-example archive)))
 
 (defn- reopen! [archive git kb]
   (let [cut (last (:nodes (history/graph archive)))
         body (history/read-cut archive (:id cut))]
     (is (some? (get-in cut [:links :merged-from])))
     (is (= #{"verified"} (set (dh/q '[:find [?x ...] :where [_ :case/name ?x]] @kb))))
-    (with-root git kb
+    (fixture/with-root git kb
       (fn [r]
         (let [binding (room/bind! r schema {:options {:author {} :critic {}}
                                             :readers {:requests (constantly #{})}})]

@@ -3,8 +3,26 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as panes]))
 
+(defn mirror-timeout-ms [reply]
+  ;; The folder form stays open for the life of the host page. File
+  ;; listings and content have a shorter preview window.
+  (if (:page reply) 300000 60000))
+
+;; Filtering changes the presentation, never the lifetime of a preview.
+(defn filter-mirror [state view-id query]
+  (if (and view-id (= view-id (get-in state [:enquiries :mirror-reply :view-id])))
+    (assoc-in state [:enquiries :mirror-reply :query] query)
+    state))
+
+(defn expire-mirror [state location view-id]
+  (if (and view-id (= view-id (get-in state [:enquiries location :view-id])))
+    (update state :enquiries dissoc location)
+    state))
+
 (defn forget-sources [state]
-  (update state :enquiries dissoc :room-mail :external))
+  (cond-> (update state :enquiries dissoc :room-mail :external :mirror-reply :room-mirror-reply)
+    (get-in state [:enquiries :activity :data :schedule])
+    (update-in [:enquiries :activity :data] dissoc :schedule)))
 
 (defn change-window [state pane window]
   (-> state
@@ -31,6 +49,14 @@
                           (:opened q) (update :opened dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
             (cond-> (assoc state :layout next-layout)
+              (and (get-in state [:enquiries :mirror-reply])
+                   (not (some #{:settings} (panes/showing next-layout))))
+              (update :enquiries dissoc :mirror-reply)
+              (and (get-in state [:enquiries :room-mirror-reply])
+                   (not (some #(and (= :room (panes/kind %)) (:settings (panes/resource %))
+                                    (= (panes/room %) (get-in state [:enquiries :room-mirror-reply :room])))
+                              (panes/showing next-layout))))
+              (update :enquiries dissoc :room-mirror-reply)
               (get-in state [:enquiries :external])
               (update-in [:enquiries :external]
                          #(not-empty (select-keys % (for [tab (panes/showing next-layout)
@@ -504,8 +530,10 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
-      :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation])
+      :settings (assoc (select-keys q [:password-reply :account-reply :import-reply :mirror-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered])
+                       :personal (get-in q [:settings :personal])
+                       :mirror-rooms (filterv #(and (:manage-room? %) (not (:personal? %))) (:directory q)))
+      :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation :reset-reply])
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])
                            :room-memory (get-in q [:settings :organization :room-memory])
@@ -538,6 +566,9 @@
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization]))
+               :room-mirrors (get-in q [:settings :room-mirrors room])
+               :room-mirror-reply (when (= room (get-in q [:room-mirror-reply :room])) (:room-mirror-reply q))
+               :calendar (get-in q [:settings :calendars room]) :calendar-reply (get-in q [:calendar-replies room])
                :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])
@@ -552,6 +583,8 @@
                                   :citation (citation-request q pane)
                                   :source-file (get-in q [:sources pane])
                                   :steps (get-in q [:steps pane])
+                                  :link-cards (when (= :room kind) (get-in q [:link-cards room]))
+                                  :playing (when (= pane (first (:playing q))) (:playing q))
                                   :editor editor
                                   :cell-runs (get-in q [:cell-runs pane])
                                   :files (let [wanted (file-interest q pane)
@@ -662,6 +695,13 @@
   [workspace agent]
   (boolean (or (:manage-agents? workspace) (= "room" (:ask agent)))))
 
+(defn takes
+  "The one of these agents that answers a message which names nobody. If two would, neither does."
+  [agents text]
+  (let [taken (cond-> #{"decides"} (str/ends-with? (str/trim text) "?") (conj "questions"))
+        [agent & more] (filter (comp taken :answers) agents)]
+    (when-not more agent)))
+
 (defn asks-in-thread?
   "Whether text in a thread can start an assistant: a mention can, and in a
    personal room so can plain text. A thread about a proposal needs the mention,
@@ -702,9 +742,27 @@
         (not (str/includes? text "@"))
         (if (get-in workspace [:models :personal?])
           (when (= 1 (count agents)) (first agents))
-          (let [taken (cond-> #{"decides"} (str/ends-with? text "?") (conj "questions"))
-                eligible (filter #(and (taken (:answers %)) (may-ask? workspace %)) agents)]
-            (when (= 1 (count eligible)) (assoc (first eligible) :unaddressed? true))))))))
+          (some-> (takes (filter #(may-ask? workspace %) agents) text) (assoc :unaddressed? true)))))))
+
+(defn- by-person? [message]
+  (not (or (:assignment message) (= :automation (:author-kind message)) (:call message) (:shared message)
+           (:transcript? message) (:deleted message))))
+
+(defn refused
+  "For the owner of a shared room: the newest message in which somebody else asked an assistant that only
+   the owner may ask, as {:id :author :agent}. `elsewhere` has the assistant, by message, of those that were
+   refused in a connected group."
+  [{:keys [chat manage-agents? models agents thread] :as workspace} elsewhere]
+  (when (and manage-agents? models (not (:personal? models)))
+    (some (fn [{:keys [id author text reply own-post? may model-run] :as message}]
+            (when (and (by-person? message) (not own-post?) (not (:edit may)) (not model-run)
+                       (not-any? #(= id (:trigger %)) (:runs models)))
+              (when-let [agent (or (when-let [refused (get elsewhere id)] (some #(when (= refused (:id %)) %) agents))
+                                   (direct-assistant workspace {:text text}
+                                                     (when-not (and thread (asks-in-thread? workspace text nil)) reply)))]
+                (when-not (or (:unaddressed? agent) (= "room" (:ask agent)) (not (:active agent)))
+                  {:id id :author author :agent agent}))))
+          (rseq (vec chat)))))
 
 (defn unanswered
   "The newest message to an assistant that has no model to answer with, as
@@ -712,9 +770,8 @@
    off. Reason is :no-model, :off or :unavailable."
   [{:keys [models chat] :as workspace}]
   (when models
-    (let [person? #(not (or (:assignment %) (= :automation (:author-kind %)) (:call %) (:shared %) (:transcript? %)))
-          asked (fn [{:keys [text reply] :as message}]
-                  (when (person? message)
+    (let [asked (fn [{:keys [text reply] :as message}]
+                  (when (by-person? message)
                     (when-let [agent (direct-assistant workspace {:text text} reply)]
                       ;; One that decides for itself owes nobody an answer.
                       (when-not (and (:unaddressed? agent) (= "decides" (:answers agent)))

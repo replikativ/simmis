@@ -49,7 +49,7 @@
   (let [token! (constantly token)
         userinfo (fixed-reader "https://openidconnect.googleapis.com" #"/v1/userinfo" token!)
         gmail (fixed-reader "https://gmail.googleapis.com"
-                            #"/gmail/v1/users/me/(?:profile|history|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
+                            #"/gmail/v1/users/me/(?:profile|history|threads/[A-Za-z0-9_-]+|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
     (fn [path params limit]
       (if (= path userinfo-path)
         (do (check (empty? params) :invalid)
@@ -94,3 +94,24 @@
       (if next-token
         (recur (into items rows) next-token (conj seen token))
         (into items rows)))))
+
+(defn drive-reader [token valid?]
+  (fixed-reader "https://www.googleapis.com" #"/drive/v3/(?:drives|files(?:/[a-zA-Z0-9_-]+(?:/export)?)?|changes(?:/startPageToken)?)"
+                #(do (check (valid?) :unavailable) token)))
+
+(defn calendar-reader [token valid?]
+  (fixed-reader "https://www.googleapis.com" #"/calendar/v3/calendars/[a-zA-Z0-9._%~-]+/events"
+                #(do (check (valid?) :unavailable) token)))
+
+(defn workspace-check! [token permission]
+  ;; Probe only the service, without reading event text or listing files.
+  (case permission
+    :calendar-read
+    (check (= "calendar#events"
+              (:kind (request (fixed-reader "https://www.googleapis.com"
+                                            #"/calendar/v3/calendars/primary/events" (constantly token))
+                              "/calendar/v3/calendars/primary/events" {:fields "kind" :maxResults 1}))) :invalid)
+    :drive-read
+    (check (seq (:id (request (fixed-reader "https://www.googleapis.com"
+                                            #"/drive/v3/files/root" (constantly token))
+                              "/drive/v3/files/root" {:fields "id"}))) :invalid)))

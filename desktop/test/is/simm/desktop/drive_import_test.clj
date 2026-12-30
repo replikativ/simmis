@@ -6,6 +6,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.office :as office]
             [is.simm.desktop.git-exchange :as git]
+            [is.simm.desktop.google-read :as google]
             [jsonista.core :as json])
   (:import [java.nio.file Files]
            [java.io ByteArrayOutputStream]
@@ -125,3 +126,59 @@
               (is (not= first-head second-head))
               (is (= "one" (files/source conn path first-head)))
               (is (= "two" (files/source conn path second-head))))))))))
+
+(deftest a-connected-batch-is-bounded-and-rechecked
+  (let [downloads (atom []) changed? (atom false) live? (atom true)
+        scan (with-redefs [google/fixed-reader
+                           (fn [origin pattern token!]
+                             (fn [path params _]
+                               (let [id (last (str/split path #"/"))
+                                     token (token!)]
+                                 (is (= "https://www.googleapis.com" origin))
+                                 (is (re-matches pattern path))
+                                 (is (= "fixture" token))
+                                 (if (:alt params)
+                                   (do (swap! downloads conj id) (.getBytes "one" "UTF-8"))
+                                   (json/write-value-as-bytes
+                                    (cond-> (file-row id)
+                                      (= id "big") (assoc :size (str files/max-bytes))
+                                      (and @changed? (= id "b") (seq @downloads)) (assoc :version "2")))))))]
+               (:import! (drive/transport "fixture" #(deref live?))))
+        selection {:files ["a" "b" "big"]}
+        {:keys [batches read!]} (scan selection)]
+    (is (= [["a" "b"] ["big"]] (mapv #(mapv :id %) batches)))
+    (is (empty? @downloads))
+    (is (thrown? Exception (read! 2)))
+    (is (= 2 (count (read! 0))))
+    (is (= ["a" "b"] @downloads))
+    (reset! downloads [])
+    (reset! changed? true)
+    (is (thrown? Exception (read! 0)))
+    (reset! live? false)
+    (is (thrown? Exception (scan selection)))
+    (is (not (drive/accepts? {:folders ["a/b"]})))
+    (is (not (drive/accepts? {:my-drive true :folders ["team"]})))))
+
+(deftest private-mirrors-can-recover-from-a-long-gap
+  (let [busy? (atom false)
+        starts (atom 0)
+        fetch (fn [path {:keys [pageToken driveId]} _]
+                (json/write-value-as-bytes
+                  (case path
+                    "/drive/v3/files/a" (assoc (file-row "a") :driveId "shared")
+                    "/drive/v3/changes/startPageToken"
+                    (do (swap! starts inc) {:startPageToken "fresh"})
+                    "/drive/v3/changes"
+                    (do (assert (= "shared" driveId))
+                        (if (and (= "fresh" pageToken) (not @busy?))
+                          {:changes [] :newStartPageToken "next"}
+                          {:changes [{:fileId "elsewhere"}] :nextPageToken (str pageToken "x")})))))
+        scan #(drive/mirror fetch {:files ["a"]} {:drive "shared" :token "old"})
+        plan (scan)]
+    (is (= 1 @starts))
+    (is (= ["a"] (mapv :id (:rows plan))))
+    (is (= {:drive "shared" :token "next"} ((:finish! plan))))
+    ;; Never jump a gap that opened while staging the files.
+    (reset! busy? true)
+    (is (thrown? Exception ((:finish! plan))))
+    (is (= 1 @starts))))

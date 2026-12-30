@@ -38,13 +38,14 @@
               (when-let [timer (:timer @state)] (.cancel ^Future timer false)))
             (close! []
               (cancel-timer!)
-              (let [[before _] (reset-vals! state :closed)]
-                (when-let [task (:task before)] (.cancel ^Future task true)))
-              (swap! (:withdrawals mail) dissoc close!)
-              (let [[before _] (if registry
+              (let [[old _] (reset-vals! state :closed)
+                    [before _] (if registry
                                  (swap-vals! approvals dissoc selection-id)
                                  (reset-vals! approvals {}))
                     removed (if registry [(get before selection-id)] (vals before))]
+                ;; A blocked reader can observe cancellation immediately.
+                (when-let [task (:task old)] (.cancel ^Future task true))
+                (swap! (:withdrawals mail) dissoc close!)
                 (doseq [reader (set (mapcat #(get-in % [:audience :readers]) removed))
                         :while (not (.isShutdown deadlines))]
                   ((:wake! mail) (str reader)))))
@@ -459,7 +460,7 @@
             (cond-> (select-keys item [:messages :owner? :valid-until])
               (org/can? db person :contribute [:room (parse-uuid room)]) (assoc :can-suggest? true)
               suggestion (assoc :suggestion suggestion)
-              account (assoc :sender {:from (get-in account [:offer :address]) :via (:via account)
+              (mail/delivery-ready? account) (assoc :sender {:from (get-in account [:offer :address]) :via (:via account)
                                       :outcome (if (some-> account :busy deref) :sending (:outcome @(:state account)))}))))
         (let [items (->> approved
                          (filter (fn [[_ {:keys [audience]}]] (= room (str (:room audience)))))

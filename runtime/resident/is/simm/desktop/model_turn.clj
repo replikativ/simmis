@@ -5,7 +5,7 @@
             [clojure.string :as str]
             [dvergr.activity :as activity]
             [dvergr.agent.checkpoint :as checkpoint]
-            [replikativ.logging :as log]
+            [is.simm.desktop.incident :as incident]
             [replikativ.metrics :as metrics]
             [dvergr.agent.program :as program]
             [dvergr.room.operation :as operation]
@@ -75,8 +75,6 @@
 (defn open! [control notify! personal?]
   (do
     (install!)
-    ;; Seed the guide at boot so a passive preview sees the same parent as a hire.
-    (memory-fs/select-scratch! control)
     (let [active (atom nil)]
       ;; Owned and drained by the room. The durable activity log supplies
       ;; the final projection even if the last notification arrives late.
@@ -94,7 +92,7 @@
       {:preferences *preferences* :personal? personal?
        :aliases routes
        :routes (offered *live?* *extra-models*)
-       :families (atom {}) :active active :blocked? (atom false)})))
+       :families (atom {}) :active active :blocked? (atom false) :recovery-since (atom nil)})))
 
 (defn route-spec [models route]
   (when (some #{route} (:routes models))
@@ -151,8 +149,9 @@
                              (seq submitted) (assoc :reviews (into [] (comp (map :proposal) (distinct)) submitted))))
                 submitted))
       :model-published
-      (let [{:keys [actor agent session]} (get-in s [:turns run])]
+      (let [{:keys [actor agent session requests ended]} (get-in s [:turns run])]
         (cond-> (assoc-in s [:turns run :published?] true)
+          (seq requests) (update :pending-answers merge (zipmap (filter #(= :open (get-in s [:requests % :status])) requests) (repeat ended)))
           (get-in s [:turns run :batch-basis]) (update :experiments (fnil conj #{}) run)
           (get-in s [:turns run :suggestion]) (assoc-in [:suggestions run] (get-in s [:turns run :suggestion]))
           session (assoc-in [:direct-head [actor agent session]] run))))))
@@ -266,34 +265,27 @@
   [host turn]
   (access/asks? host (:actor turn) (:agent turn)))
 
-(defn- diagnostic [run stage e]
-  ;; No provider text, user data or open-ended reason from ex-data.
-  {:run run :stage stage :exception (.getName (class e))
-   :reason (or (#{:stale :denied :missing :conflict :busy :limit} (:reason (ex-data e)))
-               (cond (instance? java.util.concurrent.TimeoutException e) :timeout
-                     (instance? java.net.SocketTimeoutException e) :timeout
-                     (instance? java.io.IOException e) :io
-                     :else :unknown))})
+(defn- phase! [{:keys [models]} run phase]
+  (when-let [active (:active models)]
+    (swap! active #(if (= run (:run %))
+                     (assoc % :phase phase :since-ns (System/nanoTime))
+                     %))))
 
-(defn- checked!
-  "Preserve the original throwable for recovery. Report only the failed step."
-  [kind run stage message f]
-  (try (f)
-       (catch Throwable e
-         (log/error kind message (diagnostic run stage e))
-         (throw e))))
+(defn- stage! [host run stage elapsed-ns]
+  (phase! host run (if elapsed-ns :execute stage))
+  (when elapsed-ns
+    (metrics/observe! :simmis_run_stage_seconds {:stage stage} (/ elapsed-ns 1e9))))
 
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
-  (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
-    (let [step (partial checked! ::publication-failed run)
-          parent (step :request "Could not establish the request for a completed Run"
-                       #(request! control turn))
-          reply (step :reply "Could not construct the reply for a completed Run"
-                      #(d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)}))]
-      (step :post "Reply insertion uncertain. Reconcile by message id before retrying"
-            #(speaker/ensure-post! control (assoc reply :id (parse-uuid response))))
-      (step :acknowledge "Reply present, publication acknowledgement uncertain. Reconcile the journal"
-            #(journal/record! host fold {:op :model-published :run run})))))
+  (when (and (= status :completed) (not (:silent? turn)) (not published?)
+             (incident/at! :publish run #(entitled? host turn)))
+    (phase! host run :publish)
+    (let [parent (incident/at! :request run #(request! control turn))
+          reply (incident/at! :reply run #(d/reply endpoint :team answer parent
+                                                   {:role :assistant :run-id (parse-uuid run)}))]
+      ;; The post may already exist even when its acknowledgement is lost.
+      (incident/at! :post run #(speaker/ensure-post! control (assoc reply :id (parse-uuid response))))
+      (incident/at! :acknowledge run #(journal/record! host fold {:op :model-published :run run})))))
 
 (defn- reconcile
   "A Run can finish before the answer reaches the journal. Report the
@@ -303,28 +295,31 @@
     (merge {:settled? false} result (statement/plain (dissoc facts :run)))))
 
 (defn- result! [{:keys [state control] :as host} id result]
-  (let [step (partial checked! ::result-failed id)
-        run-id (parse-uuid id)
+  (phase! host id :record)
+  (let [run-id (parse-uuid id)
         turn (get-in @state [:turns id])
-        events (step :evidence "Could not read tool evidence for the Run result"
-                     #(tool-events turn (d/messages control {:run-ids #{run-id} :limit 32})))
-        receipt (step :receipt "Could not reconcile the Run receipt. Check settlement before retrying"
-                      #(let [receipt (reconcile control run-id result)]
-                         (cond-> receipt
-                           (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events)
-                           (and (= :credit (steps/failure receipt)) (:limited? (allowance/funds host)))
-                           (assoc :room-limit? true))))]
-    (step :record-result "Result acknowledgement uncertain. Reconcile the journal before retrying"
-          #(journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))})))
-  (let [turn (get-in @state [:turns id])]
-    (when-not (:settled? turn)
-      (log/warn ::unsettled "Run settlement unconfirmed" {:run id}))
-    (publish! host turn)))
+        events (incident/at! :evidence id #(tool-events turn (d/messages control {:run-ids #{run-id} :limit 32})))
+        receipt (incident/at!
+                 :receipt id
+                 #(let [r (reconcile control run-id result)]
+                    (cond-> r
+                      (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events)
+                      (and (= :credit (steps/failure r)) (:limited? (allowance/funds host)))
+                      (assoc :room-limit? true))))]
+    (incident/at! :record-result id
+                  #(journal/record! host fold {:op :model-result :run id
+                                               :result (assoc receipt :ended (System/currentTimeMillis))})))
+  (publish! host (get-in @state [:turns id])))
 
 (defn- changed-hands?
   "Whether a Run worked for an earlier owner of the room."
   [host turn]
   (not= (:room-owner turn) (access/owner host)))
+
+(defn- block! [models]
+  (reset! (:blocked? models) true)
+  (when-let [since (:recovery-since models)]
+    (compare-and-set! since nil (System/currentTimeMillis))))
 
 (defn- start-afresh!
   "End what the agents of a room keep: their workspaces, REPL sessions and
@@ -334,8 +329,8 @@
   (try (programs/end! host)
        (run! ws/discard! (ws/workspaces control))
        (catch Exception e
-         (reset! (:blocked? models) true)
-         (log/warn ::workspaces-stay "Agents wait for a restart" {:room (:id control) :exception (.getName (class e))}))))
+         (block! models)
+         (incident/report! :restore nil e))))
 
 (defn recover! [{:keys [state] :as host}]
   ;; The room has already reconciled native orphan Runs and wallet leases.
@@ -429,9 +424,8 @@
                           :when (or (nil? seed) (= memory (:memory seed)))]
                       (let [change (if maintenance
                                      (memory-fs/complete-markdown! w change
-                                       (maintenance/journal-links
-                                        (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))
-                                        change))
+                                       (partial maintenance/journal-links
+                                        (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))))
                                      change)
                             prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
                         (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
@@ -477,7 +471,7 @@
       (catch Exception e
         ;; A projection failure must not lose an already settled answer.
         (when-not (:reason (ex-data e))
-          (log/warn ::not-proposed "The changes of a Run could not become a proposal" {:run run :exception (.getName (class e))}))
+          (incident/report! :proposal run e))
         (cond-> {:review-unavailable (or (:reason (ex-data e)) :unavailable)}
           maintenance (assoc :answer "Wiki draft withheld. Check source links and the current Memory revision."))))))
 
@@ -501,7 +495,8 @@
 (defn- waiting! [{:keys [models notify!]} run waiting?]
   (let [[before after] (swap-vals! (:active models)
                                    #(if (and (= run (:run %)) (not= waiting? (:waiting-for-helpers? %)))
-                                      (assoc % :waiting-for-helpers? waiting? :progress-ns (System/nanoTime))
+                                      (let [now (System/nanoTime)]
+                                        (assoc % :waiting-for-helpers? waiting? :since-ns now :progress-ns now))
                                       %))]
     (when (not= before after) (notify!))))
 
@@ -522,7 +517,7 @@
           (notify!)
           (str/join "\n\n" (map :text notes)))))))
 
-(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? stage!]
+(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? enter!]
   (let [id (parse-uuid (:run turn))]
     (request! control turn)
     (let [[system & conversation] (context/messages host turn)
@@ -532,18 +527,18 @@
       (requests/open! id)
       (try
         (when-not (context/separate? turn)
-          (stage! :restore)
+          (enter! :restore)
           (programs/go-on! host w endpoint)
-          (stage! :prepare))
-        (memory-fs/catch-up! w (:file-conn host) (constantly true))
+          (enter! :prepare))
+        (memory-fs/catch-up! w (:file-conn host) (memory-fs/writable (:memory-authority turn)))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
-                            (memory-fs/seed! w (:file-conn host) memory (partial (:copy-proposal! host) memory review tip))))
+                            (memory-fs/seed! w memory (partial (:copy-proposal! host) memory review tip))))
               workflow (:workflow turn)
               definition (if workflow
                            (context/workflow-agent turn (memory-fs/seeded-file w seed (:path workflow)))
                            (context/agent-def turn (context/prompt host w system (:memory-authority turn))))
-              _ (stage! :hire)
+              _ (enter! :execute)
               handle (sp/with-world (:ctx control)
                        ;; One journaled identity for admission, the Run and its wallet.
                        (program/hire-prepared-in!
@@ -552,6 +547,7 @@
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
                         nil nil {:id id :allocation (allowance/draw-policy control)
                                  :guidance-ready? (:guidance-ready? @(:active (:models host)))
+                                 :on-stage (operation/named ::stage (partial stage! host (:run turn)))
                                  :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
                                  :on-text (operation/named ::preview (partial preview! host (:run turn)))
                                  :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]
@@ -566,9 +562,9 @@
                   (harness/abandon-automatic! control id))
                 ;; Like its files and its REPL session, what it left running is there for the next Run.
                 (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
-                  (stage! :checkpoint)
+                  (enter! :handover)
                   (programs/hand-over! host id w endpoint)
-                  (stage! :hire))
+                  (enter! :execute))
                 (let [reply (merge (outcome result (get @suggestions id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
@@ -591,36 +587,24 @@
           (world-tools/forget! id)
           (when (context/separate? turn)
             (try (ws/discard! w)
-                 (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :exception (.getName (class e))}))))
+                 (catch Exception e (incident/report! :discard id e))))
           ;; Completed Runs relinquish their checkpoint in the terminal
           ;; transaction. Leave held records and other rooms' pins alone.
           (try (checkpoint/sweep-embedded! control)
                (catch Exception e
-                 (log/warn ::sweep-deferred "Checkpoint sweep deferred until the next Run"
-                           {:room (:id control) :exception (.getName (class e))}))))))))
+                 (incident/report! :checkpoint id e))))))))
 
 (defn- perform!
   "Do the work of a Run. What goes wrong before the hire is a failure like any
    other: nothing was sent that needs recovery, and other Runs can go on."
   [host turn stop?]
   (let [stage (volatile! :prepare)]
-    (try (let [outcome (work! host turn stop? #(vreset! stage %))]
-           ;; A provider can return free text. Keep the cause unspecified.
-           (when (= :error (steps/failure outcome))
-             (log/warn ::execution-failed "Run execution failed" {:run (:run turn)}))
-           outcome)
+    (try (work! host turn stop? #(do (phase! host (:run turn) %) (vreset! stage %)))
          (catch Exception e
-           (let [data (diagnostic (:run turn) @stage e)]
-             (case @stage
-               :hire (throw e)
-               :checkpoint
-               (do (log/error ::checkpoint-failed "Run completed, program handover uncertain. Check recovery before retrying" data)
-                   {:status :interrupted :usage-incomplete? true})
-               (do (if (= :restore @stage)
-                     (log/error ::restore-failed "Could not restore programs before hiring the agent" data)
-                     (log/warn ::not-started "A Run could not start" data))
-                   ;; `:invalid` would say that the answer was too long.
-                   {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason data)) :unavailable)})))))))
+           (when-not (#{:prepare :restore} @stage) (throw e))
+           (incident/report! @stage (:run turn) e)
+           ;; `:invalid` would say that the answer was too long.
+           {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
 
 (defn- request-repair!
   "A follow-up is a fresh room command. Recovery never replays paid work."
@@ -636,7 +620,8 @@
 (defn record-measurement! [{:keys [state measure! notify!] :as host} {:keys [run measurement] :as turn}]
   (let [result (try (measure! turn)
                     (catch Exception e
-                      (log/warn ::check-failed "Run check failed" {:run run :exception (.getName (class e))})
+                      (when-not (= :check-failed (:phase measurement))
+                        (incident/report! :evaluate run e))
                       {:phase :check-failed}))]
     (when (not= result measurement)
       (locking state
@@ -646,29 +631,31 @@
 
 (defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
-    (reset! active {:run run :progress-ns (System/nanoTime) :stop? stop?
+    (reset! active {:run run :phase :prepare :since-ns (System/nanoTime) :progress-ns (System/nanoTime) :stop? stop?
                     :guidance-ready? (atom false) :recent-tools []
                     :turn (select-keys turn [:run :endpoint :context])})
     (swap! active assoc :worker
            (future
              (let [outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))
                                 (catch Throwable e
-                                  (log/warn ::interrupted "Run interrupted" {:run run :exception (.getName (class e))})
+                                  (incident/report! (:phase @active) run e)
                                   {:status :interrupted :usage-incomplete? true}))]
                (metrics/inc! :simmis_runs_total {:status (:status outcome)})
                (try
                  (locking state
-                   (when (= :interrupted (:status outcome)) (reset! (:blocked? models) true))
+                   (when (= :interrupted (:status outcome)) (block! models))
                    (result! host run outcome)
-                   (when (get-in @state [:turns run :settled?]) (allowance/try-settle! host)))
+                   (when (get-in @state [:turns run :settled?])
+                     (phase! host run :settle)
+                     (allowance/try-settle! host)))
                  ;; Direct checks belong to this worker. The instance follows
                  ;; verified batches from publication, even after a reopen.
                  (when (and (:evaluation turn) (not (:batch-basis turn)))
-                   (notify!)
-                   (record-measurement! host turn))
+                   (phase! host run :evaluate)
+                   (incident/at! :evaluate run #(do (notify!) (record-measurement! host turn))))
                  (catch Throwable failure
                    ;; A lost journal acknowledgement requires recovery before another hire.
-                   (reset! (:blocked? models) true)
+                   (block! models)
                    (throw failure))
                  (finally
                    (locking state

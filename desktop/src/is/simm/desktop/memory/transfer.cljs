@@ -123,7 +123,7 @@
                        (js/confirm (str "Upload " n (if (= 1 n) " file" " files") " from " names "?")) (receive! files)))))
           (.catch #(js/alert "This folder could not be read."))))))
 
-(def ^:private reference-type "application/x-simmis-memory")
+(def reference-type "application/x-simmis-memory")
 (defonce ^:private dragging (atom nil))
 
 (defn end! [_] (reset! dragging nil))

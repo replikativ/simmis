@@ -2,12 +2,13 @@
   (:require [clojure.test :refer [deftest is]]
             [clojure.java.io :as io]
             [datahike.api :as d]
+            [dvergr.sandbox :as sandbox]
             [geschichte.code :as code]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.package :as package]
             [is.simm.desktop.sheet :as sheet]
-            [is.simm.desktop.memory-query :as memory-query]
+            [is.simm.desktop.library :as library]
             [sci.core :as sci]
             [is.simm.desktop.office :as office])
   (:import [java.io ByteArrayOutputStream]
@@ -158,14 +159,14 @@
     (is (= "0.19" (get-in (office/inspect "Budget.xlsx" raw) [:entries 0 :text])))))
 
 (deftest workbook-forks
-  (let [parent (sci/init {})
+  (let [parent (sandbox/create-base-ctx)
         raw (workbook)
         scenario (fn [ctx n]
                    (sci/eval-string* ctx
                      (str "(get-in (office/analyze wb {:inputs {\"B1\" " n
                           "} :ranges [\"B5\"]}) [:cells 1 :value :v])")))]
     (try
-      (memory-query/inject! parent nil)
+      (library/inject! parent nil)
       (sci/add-namespace! parent 'fixture {'bytes (fn [] raw)})
       (sci/eval-string* parent "(require '[simmis.office :as office]) (def wb (office/workbook (fixture/bytes)))")
       (let [child (sci/fork parent)]

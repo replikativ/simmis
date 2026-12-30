@@ -467,6 +467,26 @@
       (run! :member :transfer :resource [:room room] :person (ids :owner))
       (refused :stale (org/recheck-audience! @*conn* (ids :member) room fresh)))))
 
+(deftest selected-mirror-reference
+  (let [owner (ids :owner) reader (ids :member) id (random-uuid)
+        audience (org/room-audience @*conn* owner room)]
+    (refused :denied (run! :member :attach-mirror :room room))
+    (refused :private (run! :owner :attach-mirror :room (home :owner)))
+    (refused :invalid (run! :owner :attach-mirror :room room :label "Private"))
+    (run! :owner :attach-mirror :room room :command id)
+    (doseq [actor [owner reader]]
+      (let [{:keys [catalog scope]} (org/view @*conn* actor)
+            basis (org/mirror-path @*conn* actor id audience)]
+        (is (= [(str id) :mirror] (:target basis)))
+        (is (= :read (:action basis)))
+        (is (not (memory/file-target? (:target basis))))
+        (is (empty? (org/memory-rights @*conn* actor id)))
+        (is (empty? (memory/paths catalog scope {:memory (str id)})))
+        (refused :denied (org/conversation-path @*conn* actor id audience))))
+    (refused :denied (org/mirror-path @*conn* reader id (assoc audience :policy :members)))
+    (run! :owner :detach :room room :memory id)
+    (refused :denied (org/mirror-path @*conn* reader id audience))))
+
 (deftest selected-conversation-reference
   ;; Simulate consent. Use the real organization attachment and read path.
   (let [owner (ids :owner) reader (ids :member)
@@ -528,3 +548,14 @@
       (refused :changed (selection/reviewed-messages single (source @*conn*) messages))
       (run! :owner :select-mail :source folder :connect true :revision disconnect)
       (refused :changed (selection/reviewed-messages single (source @*conn*) messages)))))
+
+(deftest private-import-destinations
+  (let [destination #(org/private-file-destination @*conn* (ids %1) %2)]
+    (is (= {:title "Private" :ownership private :last-attachment nil} (destination :owner private)))
+    (is (nil? (destination :admin private)))
+    (is (nil? (destination :owner native)))
+    (is (nil? (destination :owner shared)))
+    (run! :owner :attach :room room :memory private :level :read)
+    (is (nil? (destination :owner private)))
+    (run! :owner :detach :room room :memory private)
+    (is (uuid? (:last-attachment (destination :owner private))))))

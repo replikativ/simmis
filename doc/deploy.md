@@ -127,9 +127,76 @@ The proxy gets its certificate by itself. If another web server has these ports 
 let it forward to `127.0.0.1` and `SIMMIS_PORT`, WebSockets included. It must keep the `Host` header and set
 `X-Forwarded-For`.
 
+**Links for forgotten passwords** need a mail account. Write [the file for it](desktop.md#mail-about-accounts), bring it
+into the volume, and add `SIMMIS_SMTP_FILE=/data/smtp.edn` to `.env`:
+
+```sh
+docker compose run --rm -T simmis sh -c 'umask 077; cat >/data/smtp.edn' <smtp.edn
+```
+
 **Several instances** can share a computer. Give each a directory of its own with its own `.env`, in which
 `COMPOSE_PROJECT_NAME`, `SIMMIS_PORT` and `SIMMIS_URL` differ, behind one web server. They share no data, no accounts and
 no settings. Their limits of memory should fit into the computer together.
+
+### Bound all room machines together
+
+Use the optional [limits file](../deploy/limits.yaml) with an image built from this revision or later.
+Include it on every Compose command for that project, before any HTTPS override. Older images ignore
+the pool settings. Verify the startup line with the limits read back from the kernel.
+
+```sh
+docker compose -f compose.yaml -f deploy/limits.yaml up -d
+docker compose -f compose.yaml -f deploy/limits.yaml logs simmis | grep 'Instance memory.max'
+```
+
+The example assumes at least four host CPUs. Tune the following together in the project's `.env`.
+
+| Setting | Default with limits | Applies to |
+|---|---|---|
+| `SIMMIS_CPUS` | 4 | Container including the JVM. Unlike `SIMMIS_PROCESSORS`, Docker enforces it. |
+| `SIMMIS_MEMORY` | 5g | Same container, including native memory and cache |
+| `SIMMIS_POOL_MCPU` | 2000 | All room machines together, in thousandths of a CPU |
+| `SIMMIS_POOL_MIB` | 1024 | All room machines together, in MiB |
+| `SIMMIS_POOL_SLOTS` | unset | Optional maximum number of resident machine accounts |
+| `SIMMIS_ROOM_DISPATCH` | unset | Set to `1` to rotate worker starts across rooms in one JVM |
+
+The overlay leaves the JVM outside the machine pool. It also rotates the container logs of the server
+and proxy. Without this overlay the usual settings are unchanged. Use both pool settings together,
+only with the standard machine runtime. The server checks the pool against the parent cgroup.
+The host can impose further restrictions.
+
+Leave space for peak heap, native allocations, cache and recovery. The example pool can accommodate
+one room using its entire default program memory allowance. Raise the pool and the instance together
+for concurrent machines or larger rooms. At the pool ceiling Linux may kill a machine in another room
+even when that room is below its own limit. Check `memory.events.local` and `cpu.stat` under
+`/sys/fs/cgroup/machines` in the container. Do not infer the responsible room from the victim alone.
+
+To limit contention, set `SIMMIS_POOL_SLOTS=2` with the overlay. With the example limits
+each room and its forks together can use at most 512 MiB and one CPU. Smaller room limits
+still apply. A third room gets exit 75 and can retry once another room ends or freezes its
+last guest. Idle live guests count. Unused shares stay idle. Allow at least 10 millicpus per
+slot and size each share for a real program, including its runtime.
+
+A named volume does not reserve disk space. For production, provision the data volume on a filesystem
+with its own enforced capacity, separate from diagnostic storage. Include space for checkpoints, history
+and temporary files. Neither the free-space check nor the per-room machine allowance enforces a volume quota.
+
+On a development host, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh` to rehearse with
+two disposable installations. The check uses at most two containers of 2304 MiB and one CPU each at a
+time, with external networking off. It omits the proxy and paid models. It checks a real guest separately
+while the first server is stopped. It does not measure interactive performance under sustained load.
+
+Run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --journal` separately with a matching
+checkout. It mounts a test initializer in the two disposable servers, fills only the first server's
+8 MiB temporary journal, then checks message delivery, loss counters, isolation and recovery.
+For the combined check, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --pressure`.
+It prints elapsed milliseconds for eight posts and eight saves per installation before and during
+two CPU loops in separate guest accounts on A, each holding 64 MiB. It checks that the server
+refuses a third account and reports both slot occupancy and the refusal on A alone. It exercises
+a local scheduled observation, the journal check, and a restart of A with receipt replay and file
+readback. This is a smoke test, not a throughput target. To inspect the synthetic events later, export
+`SIMMIS_TEST_JOURNALS=$(mktemp -d)` before the check. It leaves a copy under `a/` and `b/`.
+The checks only change the disposable installations.
 
 ## Keep it running
 
@@ -168,7 +235,123 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 - `simmis_log_total` with the level `error` growing at all, or `warn` much faster than usual. It counts by kind, such as
   `is.simm.desktop.server/request`. The text is only in the log of the server, because it can tell what people wrote.
 
+Use `simmis_work{phase="…"}` for counts and `simmis_work_oldest_seconds` for ages on open rooms.
+A worker moves through `prepare` (including optional program `restore`), `execute`, optional `helpers` and `handover`,
+`record`, optional `publish`, `settle` and optional `evaluate`. The other phases count separate
+obligations. Do not add them up as a Run count.
+
+- During execution the phase switches to `provider` for a tracked chat call, `tool` for a single
+  tool execution and `checkpoint` for a checkpoint attempt. The histogram
+  `simmis_run_stage_seconds{stage="…"}` times these intervals on top-level workers, including
+  failures. A provider interval includes dispatch checks and streaming. A checkpoint attempt
+  can skip writing. These counts cannot establish spend or durability.
+- `answer` counts published requests still awaiting a person. `recovery` counts rooms blocked by a failure.
+- `source` measures an active scheduled read. Schedule ages measure lateness from the next effective
+  check. A wiki waiting for review, capacity or a configuration change is reported under `review`,
+  `capacity` or `held`. Other overdue checks appear under `due`. The alert requires more than
+  five minutes of lateness for five consecutive minutes.
+- Check increases in `simmis_operation_failures_total` by `stage` and `reason`, then look for
+  `is.simm.desktop.incident/failure` in that instance's journal at the same time. Repeated clock
+  faults are logged on transition. The counts do not establish whether an effect took place.
+
+### Investigate a missing reply
+
+Use the operation failures panel to find the stage and reason on the affected instance. The
+counter resets on restart. Match the incident time and Run ID in the restricted journal to
+the Run receipt and room history before deciding whether to intervene.
+
+| Failed stage | What to check |
+|---|---|
+| `restore` | The agent could not resume its programs before hire. Check the workspace. |
+| `handover` | The agent finished. Verify the saved program state before resuming. |
+| `evidence`, `receipt`, `record-result` | Execution may have settled. Check the native receipt and whether the room journal already contains the result. |
+| `publish`, `request`, `reply` | Check access, the original request and reply construction. Scheduled source reads can also report `request`. |
+| `post` | Delivery is uncertain. Check the recorded response ID in the room. |
+| `acknowledge` | Insertion returned successfully. The journal may lack confirmation. Recovery reuses the response ID. |
+
+A missing reply alone is never a reason to hire the agent again. A `usage` failure concerns
+the periodic instance meter. Check writes to the usage database separately from Run settlement.
+
+### Diagnose scheduling and machine pressure
+
+With `SIMMIS_ROOM_DISPATCH=1`, Spindel rotates between rooms with pending submissions. Forking
+does not buy another place. The queue includes drainers and submitted operations. Inline turns
+bypass it. Each worker need only enter for the next to start. A slow tool therefore does not
+hold the rotation. This gives neither a CPU reservation nor a response deadline.
+
+- `simmis_dispatch_queued` and `simmis_dispatch_oldest_seconds` show work waiting to start.
+  For average wait over five minutes divide the rate of `simmis_dispatch_wait_seconds_total`
+  by the rate of `simmis_dispatch_started_total` when there were starts.
+- Compare `simmis_cpu_seconds_total`, `simmis_cpu_throttled_seconds_total`,
+  `simmis_cpu_limit_cores` and `simmis_memory_events_total` for `scope="instance"` and
+  `scope="pool"`. The instance includes its pool. A rise in `event="oom_kill"` means the
+  kernel killed a process. Check `simmis_pool_memory_used_bytes` against
+  `simmis_pool_memory_limit_bytes`. Missing controllers and unlimited ceilings omit samples.
+- With slots configured, `simmis_pool_occupied` counts distinct resident accounts against
+  `simmis_pool_slots`. An idle live machine counts. A full pool may still be serving all
+  demand. Watch for repeated increases in `simmis_pool_refusals_total` before resizing.
+  This counter covers refusals by this server's Ableger runtime only.
+
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
+
+### Optional local diagnostic journal
+
+Give each server a private directory on local storage with its own enforced quota
+outside the data volume. Rotation keeps up to seven segments of roughly 64 MiB
+each. Allow headroom for a batch and filesystem metadata. The journal needs no
+listener or metrics token. An invalid directory or another writer prevents startup.
+
+With Docker, start the instance once without journaling. On a standard Linux Docker
+host, `docker compose exec -T simmis cat /data/.users` gives the numeric owner and
+group for that instance. With an externally managed user namespace use its host mapping.
+Provision the directory for that owner with mode 0700. Set `SIMMIS_JOURNAL_PATH`
+to its absolute host path in the project's `.env`. Add the [journal overlay](../deploy/diagnostics.yaml)
+to the same Compose project and keep your existing overlays. For example, with limits enabled run
+
+```sh
+docker compose -f compose.yaml -f deploy/limits.yaml -f deploy/diagnostics.yaml up -d
+```
+
+The overlay requires an existing path. It does not create a filesystem quota.
+For a source installation, set `SIMMIS_DIAGNOSTICS_DIR` to the directory
+before running `scripts/desktop.sh`.
+
+Warnings and errors retain event ID, source, time and optional Run ID,
+stage, reason and exception class. The ordinary log still receives original
+events and needs its own access and retention controls. The journal can
+drop entries during overload or storage failure. With monitoring enabled,
+compare `simmis_diagnostics_queued` to `simmis_diagnostics_capacity` and check
+`simmis_diagnostics_disk_free_bytes` against `simmis_diagnostics_disk_size_bytes`.
+These are filesystem values. Check separately for a tighter quota. After freeing space,
+confirm `simmis_diagnostics_written_total` advances at the next warning. The writer can
+stay alive through a failed batch. Check `simmis_diagnostics_up` and increases in
+`simmis_diagnostics_dropped_total` or `simmis_diagnostics_failures_total`.
+
+To count recent incidents, SSH to the host and start a separate
+`clojure -M:diagnostics` from `desktop/` with `SIMMIS_DIAGNOSTICS_DIR` set to the host path and read access to the files.
+This scans retained EDN files. A rotation can remove older files during the scan.
+
+```clojure
+(require '[replikativ.logging.journal :as journal])
+(let [end (System/currentTimeMillis)]
+  (journal/project-reduce (System/getenv "SIMMIS_DIAGNOSTICS_DIR")
+                          (- end 3600000) end [[:kind] [:stage] [:reason]]
+                          (fn [counts key] (update counts key (fnil inc 0))) {}))
+```
+
+For repeated queries use the [logging project](https://github.com/replikativ/logging)
+with `clojure -M:lmdb` on the operator machine. Give each journal a separate, existing, private
+local cache directory outside the instance quota. Read a local journal or a local copy.
+Only the operator process needs LMDB. The first reduction builds the cache and later calls
+refresh it, including removal of rotated segments.
+
+```clojure
+(require '[replikativ.logging.index :as index])
+(index/project-reduce (System/getenv "SIMMIS_DIAGNOSTICS_DIR")
+                      (System/getenv "SIMMIS_LOG_CACHE")
+                      0 Long/MAX_VALUE [[:kind] [:stage] [:reason]]
+                      (fn [counts key] (update counts key (fnil inc 0))) {})
+```
 
 ### With charts and alerts in Telegram
 
@@ -219,32 +402,6 @@ a clue for investigation. It does not trigger an alert. With no workers it reads
 
 Konserve metrics use `store_id="all"` across the instance. Operation, backend and level still distinguish
 the work. Update any queries that filter individual store ids. Datahike still reports database ids.
-
-For a Run error, use the instance, time and event kind in the alert to find the matching server
-log. For example, in Grafana Explore query
-`simmis_log_total{kind="is.simm.desktop.model-turn/publication-failed"}`.
-One Run can produce several events. In Docker logs, search for the suffix (for example,
-`::publication-failed`) alongside the namespace. The log includes the Run id.
-A failure to publish can follow a successful model call. Check the Run receipt in room Activity
-before asking the agent again. For `result-failed` or `unsettled`, verify recovery and charges first.
-Use the stage in the log to decide what to verify.
-
-| Stage | What to check |
-|---|---|
-| `restore` | The agent was not hired. Check the previous program checkpoint. |
-| `checkpoint` | The Run completed. Check which programs were saved before starting another Run. |
-| `evidence`, `receipt`, `record-result` | Check tool evidence, settlement or the result journal respectively. A missing acknowledgement can follow a successful write. |
-| `request`, `reply` | Check the original request and reply construction. This attempt did not reach insertion. |
-| `post`, `acknowledge` | Insertion is uncertain at `post`. At `acknowledge` the reply was already ensured. Reconcile the message and journal before retrying. |
-
-A reason of `unknown` means no recognized typed cause was available. An `execution-failed`
-warning alone cannot identify a provider issue.
-
-`ScheduleTrouble` fires after three minutes of a reported fault or a fixed schedule running over
-two minutes late. Check `simmis_schedule_faults` and `simmis_schedule_lag_seconds` in Grafana.
-They cover enabled schedules in open rooms. Look for `tick-failed` or `wiki-failed` when the
-fault began. A wiki waiting for review adds no delay. A failed source read (`source-failed`)
-can still finish on time.
 
 On the instance host, use `docker compose logs --since 15m --timestamps simmis`. Keep logs private.
 They can contain customer data or exception text. Share only the event kind, time, impact and action

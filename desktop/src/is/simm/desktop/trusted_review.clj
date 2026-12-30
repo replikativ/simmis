@@ -2,6 +2,7 @@
   "One local, independent review per person. Only the waiting writer has the
    result. No approval endpoint, reusable token or second store of requests."
   (:require [clojure.java.io :as io]
+            [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.organization :as org]
             [jsonista.core :as json])
   (:import [java.net StandardProtocolFamily UnixDomainSocketAddress]
@@ -83,3 +84,20 @@
                     {:error :changed})))))
           (finally (swap! reviewing disj actor)))))
     {:error :denied}))
+
+(defn personal!
+  "A private connector decision. Paired people always need their device.
+   A password confirms just this request and is checked outside the fence."
+  [{:keys [reviewers organization limiter] :as host} actor password prepare commit!]
+  (if (contains? reviewers actor)
+    (decide! host actor prepare commit!)
+    (let [valid (volatile! nil)
+          ask (fn [{:keys [id]}]
+                (when-let [current? (accounts/confirm organization limiter (parse-uuid actor) password)]
+                  (vreset! valid current?)
+                  id))]
+      (if-not (string? password)
+        {:error :login}
+        (let [answer (decide! (assoc-in host [:reviewers actor] ask) actor prepare
+                              #(if (@valid) (commit! %) {:error :changed}))]
+          (if (= :unavailable (:error answer)) {:error :login} answer))))))

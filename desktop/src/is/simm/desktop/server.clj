@@ -13,10 +13,17 @@
             [geschichte.lfs.http :as lfs-http]
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
+            [is.simm.desktop.google-calendar :as google-calendar]
+            [is.simm.desktop.external-accounts :as external]
+            [is.simm.desktop.connectors :as connectors]
+            [is.simm.desktop.file-import :as file-import]
+            [is.simm.desktop.file-mirror :as file-mirror]
+            [is.simm.desktop.mirror-sync :as mirror-sync]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -27,6 +34,8 @@
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.telegram-media :as media]
             [is.simm.desktop.telegram-store :as telegram-store]
+            [is.simm.desktop.link-card :as link-card]
+            [is.simm.desktop.links :as links]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -93,7 +102,7 @@
 (defn- page-policy
   "A frame could otherwise carry what it knows to another site by going there."
   []
-  (str/trim (str "frame-src 'self' blob: " (System/getenv "SIMMIS_JITSI_URL"))))
+  (str/trim (str "frame-src 'self' blob: https://www.youtube-nocookie.com " (System/getenv "SIMMIS_JITSI_URL"))))
 
 (defn- policies [uri]
   (cond
@@ -217,13 +226,61 @@
       (vec (take 8 (.getAddress (java.net.InetAddress/getByName ip))))
       :else ip)))
 
-(defn- login! [{:keys [organization limiter dev-login fence] :as host} address uri data]
+(defn- signed-out-elsewhere!
+  "Under the fence. Whoever else is signed in with the old password is signed out."
+  [{:keys [sessions]} actor token]
+  (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %)))
+
+(defn- tell-of-change! [{:keys [organization account-mail]} id]
+  ;; Nobody reads the folder of the server for a mere notice.
+  (when (= :mail (:to account-mail))
+    (when-let [email (organization/address @organization id)]
+      (account-mail/send! account-mail
+        {:to email :subject "Your Simmis password was changed"
+         :text (str "The password of your account at " (:origin account-mail) " was just changed, and every other browser was signed out.\n\n"
+                    "If that was not you, choose “Forgot password?” where you sign in, and tell an admin.\n")}))))
+
+(defn- send-link! [{:keys [account-mail]} by {:keys [name email]} secret]
+  (account-mail/send! account-mail
+    {:to email :subject "Choose a new password for Simmis"
+     :text (str "Hello " name ",\n\n"
+                (if by (str by " asked Simmis to send you this link.") "Somebody asked for a new password for your account.")
+                " Open it to choose one:\n\n" (:origin account-mail) "/#reset=" secret
+                "\n\nIt works once, for one hour. If you do not need it, ignore this message. Your password stays as it is.\n")}))
+
+(defn- forgotten! [{:keys [organization limiter links account-mail] :as host} address data]
+  (if-not account-mail
+    {:error :unavailable}
+    (let [reply (accounts/forgotten! organization limiter links address data (partial send-link! host nil))]
+      (cond-> reply (not (:error reply)) (assoc :to (:to account-mail))))))
+
+(defn- offer-reset!
+  "An admin has a link sent to somebody. They never see it, since it lets its holder read private rooms."
+  [{:keys [organization links account-mail] :as host} actor {:keys [person]}]
+  (let [db @organization by (access/id actor) id (access/id person)]
+    (cond
+      (not (organization/can? db by :manage-people :organization)) {:error :denied}
+      (nil? account-mail) {:error :unavailable}
+      :else (if-let [secret (accounts/reset-link! organization links id)]
+              (let [names (organization/names db)]
+                (send-link! host (get names by) {:name (get names id) :email (organization/address db id)} secret)
+                {:person person :to (:to account-mail)})
+              {:error :limit}))))
+
+(defn- login! [{:keys [organization limiter dev-login fence links] :as host} address uri data]
   ;; Hash before taking the fence.
   (let [person (cond (= uri "/join") (accounts/join! organization data)
+                     (= uri "/reset") (accounts/reset-password! organization links data)
                      (and dev-login (= data {:dev-login (:token dev-login)}))
                      (organization/account @organization (:email dev-login))
                      :else (accounts/sign-in organization limiter address data))]
-    (if (:id person) (locking fence (open-session! host person)) person)))
+    (if-let [id (:id person)]
+      (locking fence
+        (when (= uri "/reset")
+          (signed-out-elsewhere! host (str id) nil)
+          (tell-of-change! host id))
+        (open-session! host person))
+      person)))
 
 (defn- remember?
   "Whether this browser can stay signed in. The cookie needs the public https address."
@@ -285,12 +342,11 @@
       (swap! sessions #(into {} (remove (fn [[_ s]] (= browser (:browser s)))) %)))
     (swap! sessions dissoc token)))
 
-(defn- change-password! [{:keys [organization limiter sessions fence]} address token actor data]
+(defn- change-password! [{:keys [organization limiter fence] :as host} address token actor data]
   (let [reply (accounts/change-password! organization limiter address (parse-uuid actor) data)]
-    ;; Whoever else is signed in with the old password is signed out.
     (when (:changed reply)
-      (locking fence
-        (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %))))
+      (locking fence (signed-out-elsewhere! host actor token))
+      (tell-of-change! host (parse-uuid actor)))
     reply))
 
 (defn- snapshot [host actor data cursor {:keys [controlled room-pages external]}]
@@ -303,6 +359,11 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
+        calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
+        accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
+        room-mirrors (when-let [rooms (get-in host [:mirrors :rooms])] (rooms actor))
+        mirrors (when-let [settings (get-in host [:mirrors :settings])] (settings actor))
+        imports (when-let [settings (get-in host [:imports :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
@@ -351,6 +412,16 @@
       external (assoc :external (connections/response host external))
       connection (assoc-in [:settings :connections] connection)
       (:build host) (assoc :build (:build host))
+      calendars (assoc-in [:settings :calendars] calendars)
+      accounts (assoc-in [:settings :personal :external-accounts] accounts)
+      room-mirrors (assoc-in [:settings :room-mirrors] room-mirrors)
+      mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
+      mirrors (assoc-in [:settings :personal :mirror-memories]
+                        (into [] (keep (fn [{:keys [id title]}]
+                                        (when (organization/private-file-destination @(:organization host)
+                                                (parse-uuid actor) (parse-uuid id))
+                                          {:id id :title title}))) (:owned roster)))
+      imports (assoc-in [:settings :personal :file-imports] imports)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -447,41 +518,45 @@
       (locking fence (if-let [plan (prepare)] (finish plan) {:error :denied}))
       (review/decide! host actor prepare finish))))
 
-(defn- google-change! [{:keys [origin gmail-connector] :as host} ^HttpExchange exchange token actor data]
+(defn- connect! [{:keys [origin] :as host} ^HttpExchange exchange token actor data connector prefix]
   (try
-    (if (and gmail-connector (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
+    (if (and connector origin (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
       (let [{:keys [cookie] :as result}
-            ((:change! gmail-connector) actor #(= actor (:actor (active host token))) data)]
+            ((:change! connector) actor #(= actor (:actor (active host token))) data)]
         (when cookie
           (.set (.getResponseHeaders exchange) "Set-Cookie"
-                (str "__Host-simmis-google=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
+                (str "__Host-simmis-" prefix "=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
         (dissoc result :cookie))
       {:error :denied})
     (catch Exception _ {:error :denied})))
 
-(defn- google-callback! [connector ^HttpExchange exchange]
+(defn- callback! [finish! ^HttpExchange exchange prefix]
   (let [cookie (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
-                        (re-find #"(?:^|; *)__Host-simmis-google=([0-9a-f-]{36})(?:;|$)") second)
-        ok? ((:finish! connector) cookie (.getRawQuery (.getRequestURI exchange)))]
+                        (re-find (re-pattern (str "(?:^|; *)__Host-simmis-" prefix "=([0-9a-f-]{36})(?:;|$)"))) second)
+        ok? (finish! cookie (.getRawQuery (.getRequestURI exchange)))]
     (doto (.getResponseHeaders exchange)
       (.set "Referrer-Policy" "no-referrer")
       (.set "Content-Security-Policy" "default-src 'none'")
-      (.set "Location" (if ok? "/google/connected" "/google/failed")))
+      (.set "Location" (str "/" prefix (if ok? "/connected" "/failed"))))
     (respond! exchange 303 "text/plain" (byte-array 0))))
 
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
-        data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
+        data (payload exchange (and (#{"/command" "/mcp" "/file-mirror"} uri) (active host token)))
+        calendar-request (case uri "/observe" (:activity data) "/command" data nil)
+        calendar? (and (:calendars host) (= :calendar (:op calendar-request)))
         version #(cond-> {:directory (ops/directory-version host)
                            :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
+                   calendar?
+                   (assoc :schedule ((get-in host [:calendars :version]) (:room calendar-request)))
                    (= uri "/observe")
                    (assoc :controlled (controlled-mail/observations host signed-in data)
                           :room-pages (controlled-mail/room-pages host signed-in data)
                           :external (connections/projections host signed-in data)
                           :private (when (:mail host)
-                                     (mail/snapshot-revisions (:mail host) signed-in (:browsers data)))))
+                                     (mail/snapshot-revisions host signed-in (:browsers data)))))
         cut (volatile! nil)
         run (fn [actor mcp]
               (case uri
@@ -492,7 +567,8 @@
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
                 "/mcp-client" (client/change! host actor data)
-                "/google/connect" (google-change! host exchange token actor data)
+                "/reset-link" (offer-reset! host actor data)
+                "/google/connect" (connect! host exchange token actor data (:gmail-connector host) "google")
                 "/mail-connection" (mail/change! host actor data)
                 "/mail-reply" (if (#{:suggest :discard-suggestion} (:action data))
                                 (controlled-mail/suggest! host actor data)
@@ -506,7 +582,9 @@
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
-                  (let [[mime body] (encode exchange result)]
+                  (let [[mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
+                                      ["application/octet-stream" (:download result)]
+                                      (encode exchange result))]
                     (case (locking fence
                             (if limited?
                               (if-let [{:keys [path]} (client/current host token)]
@@ -514,6 +592,8 @@
                                   :changed :ok)
                                 :expired)
                               (cond (not (active host token)) :expired
+                                    (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
+                                         (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
                                     (and @cut (not= @cut (version))) :changed
                                     :else :ok)))
                       :ok (respond! exchange 200 mime body)
@@ -525,11 +605,14 @@
                       :expired (reply! exchange 401 {:error :signed-out}))))]
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
-      (#{"/login" "/join"} uri)
+      (#{"/login" "/join" "/reset"} uri)
       (let [{:keys [error] :as result} (if (and (= uri "/login") (not (json? exchange)) (remember? host exchange))
                                          (browser-login! host exchange data)
                                          (login! host (client-address host exchange) uri data))]
         (reply! exchange (case error nil 200 :limit 429 :busy 503 :password 400 401) result))
+      (= uri "/forgot")
+      (let [{:keys [error] :as result} (forgotten! host (client-address host exchange) data)]
+        (reply! exchange (case error nil 200 :limit 429 :unavailable 503 400) result))
       limited?
       (respond
         (locking fence
@@ -543,12 +626,28 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (#{"/file-import" "/file-mirror"} uri)
+      (respond (if-let [change! (get-in host [(if (= uri "/file-import") :imports :mirrors) :change!])]
+                 (change! signed-in #(= signed-in (:actor (active host token))) data)
+                 {:error :denied}))
+      (= uri "/room-calendar")
+      (respond (if-let [change! (get-in host [:calendars :change!])]
+                 (change! signed-in #(= signed-in (:actor (active host token))) data)
+                 {:error :denied}))
+      (= uri "/connections")
+      (respond (connect! host exchange token signed-in data (:external-accounts host) "connections"))
       (= uri "/conversation-source")
       (respond (connections/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/mail-send")
       (respond (mail-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/mail-sync")
       (respond (mail-sync/change! host signed-in #(= signed-in (:actor (active host token))) data))
+      (= uri "/link-card")
+      ;; Only what somebody wrote in a message that this person can read. The site can take its time, so this is outside the fence.
+      (let [{:keys [room message link]} data
+            named? (and (:link-card host) (string? link) (parse-uuid (str message))
+                        (locking fence (some-> (get (ops/words host signed-in room [message]) message) links/in-text (->> (some #{link})))))]
+        (respond (if named? ((:link-card host) link) {:error :invalid})))
       (= uri "/google/refresh")
       (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/share")
@@ -596,11 +695,18 @@
           (run actor mcp)))
       :else
       (respond
-        (locking fence
-          (when-let [{:keys [actor mcp]} (active host token)]
-            (let [result (run actor mcp)]
-              (vreset! cut (version))
-              result)))))))
+        (ops/with-room-openings!
+          (fn []
+            (locking fence
+              (when-let [{:keys [actor mcp]} (active host token)]
+                ;; Time alone can expire a schedule while the journal is being read.
+                (when calendar? (vreset! cut (version)))
+                (let [result (run actor mcp)]
+                  (when-not @cut (vreset! cut (version)))
+                  result))))
+          (if (= uri "/mcp")
+            {:jsonrpc "2.0" :id (:id data) :error {:code -32000 :message "Room unavailable"}}
+            {:error :unavailable}))))))
 
 (defn- world-source
   "Make a live ticket's source. Read the repository outside the host fence
@@ -695,9 +801,27 @@
         (try (stt/transcribe {:bytes bytes :chunk {:max-bytes 4194304 :seconds 120}})
              (finally (.release slot))))))))
 
+(defn- file-notification! [host ^HttpExchange exchange handler provider method]
+  (let [response
+        (try
+          (let [body (.readNBytes (.getRequestBody exchange) 65537)
+                headers (.getRequestHeaders exchange)]
+            (when (<= (alength body) 65536)
+              (handler {:method method :query (.getRawQuery (.getRequestURI exchange))
+                        :header (fn [name] (.getFirst headers name))
+                        :body body})))
+          (catch Exception _ nil))]
+    (when-let [subjects (:subjects response)]
+      ((get-in host [:mirrors :sync :notify!]) provider subjects))
+    (.set (.getResponseHeaders exchange) "X-Content-Type-Options" "nosniff")
+    (respond! exchange (if response 200 400) "text/plain"
+              (.getBytes ^String (or (:challenge response) "") "UTF-8"))))
+
 (defn- handle! [host ^HttpExchange exchange]
   (let [uri (.getPath (.getRequestURI exchange))
         method (.getRequestMethod exchange)
+        event (some #(when (and (:notification %) (= uri (str "/connections/events/" (name (:provider %))))) %)
+                    (:account-offers host))
         headers (.getRequestHeaders exchange)
         local (str "127.0.0.1:" (.getPort (.getLocalAddress exchange)))
         ;; Any other name is refused, so a hostile page cannot reach this
@@ -715,9 +839,20 @@
         (respond! exchange ((:hear! host) uri #(json/read-value (.readNBytes (.getRequestBody exchange) 65536) json/keyword-keys-object-mapper))
                   "text/plain" (byte-array 0))
         (nil? origin) (reply! exchange 403 {})
+        (and event (= origin (:origin host)) (#{"GET" "POST"} method))
+        (file-notification! host exchange (:notification event) (:provider event) method)
         (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
              (= uri "/google/callback"))
-        (google-callback! (:gmail-connector host) exchange)
+        (callback! (:finish! (:gmail-connector host)) exchange "google")
+        (and (= method "GET") (:external-accounts host) (= origin (:origin host))
+             (re-matches #"/connections/callback/[a-z-]+" uri))
+        (callback! (partial (:finish! (:external-accounts host)) uri) exchange "connections")
+        (and (= method "GET") (:external-accounts host) (#{"/connections/connected" "/connections/failed"} uri))
+        (respond! exchange 200 "text/plain; charset=utf-8"
+                  (.getBytes (if (= uri "/connections/connected")
+                               "Account connected. Close this tab and return to Personal settings."
+                               "Sign-in failed or expired. Return to Personal settings and try again.")
+                             StandardCharsets/UTF_8))
         (and (= method "GET") (:gmail-connector host) (#{"/google/connected" "/google/failed"} uri))
         (respond! exchange 200 "text/plain; charset=utf-8"
                   (.getBytes (if (= uri "/google/connected")
@@ -809,9 +944,9 @@
       (subs (.formatHex (java.util.HexFormat/of)
                         (.digest (java.security.MessageDigest/getInstance "SHA-256") (Files/readAllBytes (.toPath file)))) 0 16))))
 
-(defn serve! [host port ready!]
+(defn- serve-ready! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :build (build) :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
+    (let [host (assoc host :build (build) :clients (atom {}) :links (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
@@ -823,7 +958,11 @@
                                   (:worlds host)))
           host (connections/start! host executor)
           host (mail-sync/start! host executor)
+          host (mirror-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
+          host (cond-> host
+                 (:account-mail host)
+                 (assoc-in [:account-mail :origin] (or (:origin host) (str "http://127.0.0.1:" (.getPort (.getAddress server))))))
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host)))
                  (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
@@ -835,6 +974,7 @@
       (try
         (ready! (.getPort (.getAddress server)))
         (finally
+          (when-let [stop! (get-in host [:mirrors :sync :stop!])] (stop!))
           (when-let [stop! (get-in host [:mail-sync :stop!])] (stop!))
           (connections/stop! host)
           (reset! (:sessions host) {})
@@ -842,6 +982,27 @@
           (when (realized? live) (live/close! @live))
           (.stop server 0)
           (.shutdownNow executor))))))
+
+(defn serve! [{:keys [streams room-calendars] :as host} port ready!]
+  (let [wake! #(run! channel/invalidate! (vals @streams))
+        calendar-owners (set (keep #(get-in % [:connection :person]) (vals room-calendars)))
+        mirror-listener (atom nil)
+        wake-person! #(some-> (get @streams %) channel/invalidate!)
+        changed! (fn [actor]
+                   (if (calendar-owners actor) (wake!) (wake-person! actor))
+                   (when-let [notify! @mirror-listener] (notify! actor)))
+        host (assoc host :reviewing (atom #{}) :wake! wake-person!)
+        host (assoc host :external-accounts
+                    (external/service (assoc host :wake! changed!)
+                                      (:private-root host) (:credential-key host) (:account-offers host)))
+        host (assoc host :imports (file-import/service host) :mirrors (file-mirror/service host))]
+    (reset! mirror-listener (get-in host [:mirrors :account-changed!]))
+    (if (seq room-calendars)
+      (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
+                                             #(System/currentTimeMillis))]
+        (with-open [service (:service calendars)]
+          (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)))
+      (serve-ready! host port ready!))))
 
 (defn- setting
   "An EDN environment variable, checked."
@@ -859,6 +1020,7 @@
    Nobody can use a paid model without credit."
   []
   {:luna? (= "1" (System/getenv "SIMMIS_LUNA"))
+   :room-dispatch? (= "1" (System/getenv "SIMMIS_ROOM_DISPATCH"))
    :models (models/configured (System/getenv "SIMMIS_MODELS"))
    :preferences (setting "SIMMIS_AGENT_MODELS"
                          #(and (map? %) (every? (set agents/personas) (keys %)) (every? string? (vals %)))
@@ -868,7 +1030,7 @@
 
 (defn- keep-programs!
   "Run the programs of rooms in gVisor, where they go on after a command, if SIMMIS_MACHINES has what
-   `ableger.dvergr/open!` takes, and the directory of `:images` (deploy/add-image.sh). Answers with what ends that."
+   `ableger.dvergr/open!` takes, and the directory of `:images` (deploy/add-image.sh). Return sampling and shutdown hooks."
   []
   (if-let [options (setting "SIMMIS_MACHINES" #(and (map? %) (every? string? (map % [:runsc :store :cgroup])))
                             "a map with the paths :runsc, :store and :cgroup")]
@@ -876,8 +1038,9 @@
                     (throw (ex-info "SIMMIS_MACHINES needs the Ableger library, see the alias :machines" {})))
           {:keys [close!] :as keeper} (open! (dissoc options :images))]
       (programs/keep-in! (assoc keeper :images (:images options)))
-      (fn [] (programs/keep-in! nil) (close!)))
-    (fn [])))
+      {:close! (fn [] (programs/keep-in! nil) (close!))
+       :pool-stats (:pool keeper) :machine-group (:cgroup options)})
+    {:close! (fn [])}))
 
 (defn- address
   "The public address, when a proxy serves this instance under another name."
@@ -912,22 +1075,22 @@
         {:keys [luna? models] :as options} (options)
         address (address)
         metrics-token (health/token)
-        end-measuring! (if metrics-token (health/measure!) (fn []))
-        end-programs! (keep-programs!)
         dev-login (dev-login account address)
         streams (atom {})
         stop (promise)
-        closed (promise)]
+        closed (promise)
+        observer (health/observe! metrics-token (System/getenv "SIMMIS_DIAGNOSTICS_DIR"))
+        machines (try (keep-programs!) (catch Throwable t ((:stop! observer)) (throw t)))]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. ^Runnable (fn [] (deliver stop true) @closed)))
-    ;; Dvergr treats a manually populated registry as complete. Discover native
-    ;; providers before the first room registers its rehearsal model.
-    (when (or luna? (seq models))
-      (providers/ensure-initialized!)
-      (models/keep-prices-current!))
-    (doseq [provider (models/unreachable (System/getenv "SIMMIS_MODELS"))]
-      (println (str "SIMMIS_MODELS allows " provider ", but this server has no access to it. None of its models are offered.")))
     (try
+      ;; Dvergr treats a manually populated registry as complete. Discover native
+      ;; providers before the first room registers its rehearsal model.
+      (when (or luna? (seq models))
+        (providers/ensure-initialized!)
+        (models/keep-prices-current!))
+      (doseq [provider (models/unreachable (System/getenv "SIMMIS_MODELS"))]
+        (println (str "SIMMIS_MODELS allows " provider ", but this server has no access to it. None of its models are offered.")))
       (git-sync/with-service (git-sync/configured)
         (fn [git]
           (instance/with-instance path
@@ -961,27 +1124,34 @@
                     receive! (partial ops/receive-meeting! instance (partial meeting/conference-id id))
                     hear! (when speech-secret
                             (meeting/listener speech-secret (partial ops/hear! instance (partial meeting/conference-id id))))
-                    calendar (room-calendar/service (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")
-                                                    #(run! channel/invalidate! (vals @streams)))]
-                (with-open [calendars (:service calendar)
-                            mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to vectors of private mail sources")
+                    calendars (setting "SIMMIS_ROOM_CALENDARS" map? "a map of room IDs to calendars")]
+                (with-open [mailbox (mail/service instance (setting "SIMMIS_MAIL_SOURCES" map? "a map of person IDs to vectors of private mail sources")
                                                   #(some-> (get @streams %) channel/invalidate!))
                             watcher (meeting/watch! inbox receive! expire! recordings
                                                     (partial ops/receive-recording! instance (partial meeting/conference-id id)))]
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
+                                  :private-root path :credential-key credential-key
+                                  :file-imports (setting "SIMMIS_FILE_IMPORTS" vector? "a vector of source mappings")
+                                  :account-offers (connectors/offers (System/getenv "SIMMIS_CONNECTORS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
                                                                     "a public channel or vector of public channels")]
                                               (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))
                                   :telegram-stores (telegram-store/stores path (or credential-key
                                                                     (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id)
+                                  :link-card (link-card/cards)
                                   :telegram-files {:fetch media/fetch :send! media/send!}
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
-                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
+                                  :room-calendars calendars :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
+                                  :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
-                                  :health (health/service path {:sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
+                                  :health (health/service path {:diagnostic-stats (:stats observer)
+                                                               :machine-group (:machine-group machines)
+                                                               :pool-stats (:pool-stats machines)
+                                                               :dispatch-stats (:dispatch-stats instance)
+                                                               :sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
                           (parse-long port)
                           (fn [bound]
                             (let [local (str "http://127.0.0.1:" bound)]
@@ -993,4 +1163,7 @@
       (println "Simmis desktop closed")
       (flush)
       (finally
-        (try (end-measuring!) (end-programs!) (finally (deliver closed true)))))))
+        (try ((:close! machines))
+             (finally
+               (try ((:stop! observer))
+                    (finally (deliver closed true)))))))))

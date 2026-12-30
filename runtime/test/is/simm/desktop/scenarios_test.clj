@@ -318,12 +318,42 @@
       (open
        (fn [host]
          (let [entered (promise) resume (promise) command (c/id)
-               slow (update host :open! (fn [open!] (fn [room] (deliver entered true) (deref resume 30000 nil) (open! room))))
-               create #(ops/invoke! % admin :create-room {:command command :title "Launch"})
-               reply (future (create slow))]
-           (is (deref entered 30000 false))
+               fence (:fence host)
+               slow (update host :open! (fn [open!] (fn [room]
+                                                      (deliver entered (not (Thread/holdsLock fence)))
+                                                      (deref resume 30000 nil)
+                                                      (open! room))))
+               create (fn [service]
+                        (ops/with-room-openings!
+                          #(locking fence
+                             (ops/invoke! service admin :create-room {:command command :title "Launch"}))))
+               change! organization/change!
+               authorized (promise)
+               reply (future
+                       (with-redefs [organization/change! (fn [& args]
+                                                            (deliver authorized (Thread/holdsLock fence))
+                                                            (apply change! args))]
+                         (create slow)))]
+           (is (deref authorized 30000 false) "the command is authorized and committed under the fence")
+           (is (deref entered 30000 false) "the owner acquires that fence only after dispatch leaves it")
            (is (= 1 (count (deref (future (c/directory host admin)) 10000 nil))) "not listed before it is open")
            (deliver resume true)
            (is (= command (get-in @reply [:receipt :id])))
            (is (= @reply (create host)))
            (is (= 2 (count (c/directory host admin))))))))))
+
+(deftest an-interrupted-room-opening-recovers-the-recorded-command
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [{:keys [fence] :as host}]
+         (let [command (c/id)
+               broken (assoc host :open! (fn [_] (throw (ex-info "Private admission failure" {}))))
+               call (fn [service op args]
+                      (ops/with-room-openings!
+                        #(locking fence (ops/invoke! service admin op (assoc args :command command)))))]
+           (is (= {:error :unavailable} (call broken :create-room {:title "Recover"})))
+           (is (nil? ((:lookup host) command)))
+           (with-redefs [organization/change! (fn [& _] (throw (AssertionError. "Repeated a committed change")))]
+             (is (= {:recorded true} (call host :recover {})))
+             (is (some? ((:lookup host) command))))))))))

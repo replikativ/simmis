@@ -93,6 +93,8 @@
          [:simmis.github/revision :db.type/uuid]
          [:simmis.github/sealed :db.type/string]
          [:simmis.memory/ownership :db.type/uuid]
+         ;; Private approvals must not survive even a temporary room grant.
+         [:simmis.memory/last-attachment :db.type/uuid]
          ;; Moves when this person loses rights in this one room, so that being
          ;; removed and added again does not revive work from before.
          [:simmis.membership/id :db.type/uuid :db.unique/identity]
@@ -457,6 +459,14 @@
 (defn ownership [db memory-id]
   (or (:simmis.memory/ownership (memory db memory-id)) memory-id))
 
+(defn private-file-destination
+  "A standalone file Memory owned by this person with no room grants."
+  [db actor id]
+  (when (and (can? db actor :manage [:memory id]) (empty? (memory-grants db id)))
+    (let [m (memory db id)]
+      {:title (:system/name m) :ownership (ownership db id)
+       :last-attachment (:simmis.memory/last-attachment m)})))
+
 (defmethod change :change-credit [db actor {:keys [command microdollars]}]
   (check (can? db actor :manage-people :organization) :denied)
   (check (int? microdollars) :invalid)
@@ -670,9 +680,10 @@
   (check (and (can? db actor :manage [:memory memory]) (can? db actor :contribute [:room id])) :denied)
   (check (not (home-memory? db memory)) :private)
   (check (levels level) :invalid)
-  (attach db id [:system/id memory] level (attachment db id memory)))
+  (update (attach db id [:system/id memory] level (attachment db id memory)) :tx conj
+          [:db/add [:system/id memory] :simmis.memory/last-attachment (random-uuid)]))
 
-(defmethod change :attach-conversation [db actor {:keys [command room] :as request}]
+(defn- attach-selection [db actor {:keys [command room] :as request} kind]
   ;; Host only. The command ID names a new selection. Never record source
   ;; identifiers, reader lists or any mail in the organization command log.
   (check (= #{:op :command :room} (set (keys request))) :invalid)
@@ -680,8 +691,14 @@
   (check (not (home? db room)) :private)
   (check (not (d/entity db [:system/id command])) :conflict)
   (update (attach db room "selection" :read nil) :tx conj
-          {:db/id "selection" :system/id command :system/type :conversation-selection
+          {:db/id "selection" :system/id command :system/type kind
            :system/owner [:party/id actor] :system/created (java.util.Date.)}))
+
+(defmethod change :attach-conversation [db actor request]
+  (attach-selection db actor request :conversation-selection))
+
+(defmethod change :attach-mirror [db actor request]
+  (attach-selection db actor request :mirror-selection))
 
 (defmethod change :detach [db actor {id :room memory :memory}]
   (check (or (can? db actor :manage [:memory memory]) (can? db actor :manage [:room id])) :denied)
@@ -842,6 +859,8 @@
   (when-let [p (when (string? address) (d/entity db [:party/email (str/lower-case (str/trim address))]))]
     (when (active? db (:party/id p))
       {:id (:party/id p) :name (:party/display-name p) :password-hash (:party/password-hash p)})))
+
+(defn address "Where to write to a person." [db id] (:party/email (person db id)))
 
 (defn password-hash [db id] (:party/password-hash (person db id)))
 
@@ -1023,20 +1042,14 @@
   [db room-id selection]
   (= :conversation-selection (:system/type (:grant/system (attachment db room-id selection)))))
 
-(defn conversation-path
-  "The one read path of a controlled selection. Only the source reader
-   supplies the retained audience and checks the source before disclosure.
-   A standing audience follows the members of the room. Only a caller whose
-   people were told so may ask for it."
-  [db reader selection {:keys [room owner policy] :as audience} & [{:keys [standing?]}]]
-  (check (= (if standing? :members :fixed) policy) :denied)
+(defn- selection-path [db reader selection {:keys [room owner] :as audience} kind interface]
   (recheck-audience! db reader room audience)
   (let [g (attachment db room selection)
         m (:grant/system g)
-        target [(str selection) :conversations]
+        target [(str selection) interface]
         rights (grant-rights g reader)
         organization (str (id db))]
-    (check (and (= :conversation-selection (:system/type m))
+    (check (and (= kind (:system/type m))
                 (owns? m :system/owner owner) (= #{:read} rights)) :denied)
     (memory/admit {:organization organization
                    :rooms {(str room) {:links {target {:generation (:simmis.grant/generation g)
@@ -1044,6 +1057,22 @@
                   {:organization organization :actor (str reader)
                    :grants {[(str room) target] (assoc (room-version db reader room) :rights rights)}}
                   (str room) target :read)))
+
+(defn conversation-path
+  "The one read path of a controlled selection. Only the source reader
+   supplies the retained audience and checks the source before disclosure.
+   A standing audience follows the members of the room. Only a caller whose
+   people were told so may ask for it."
+  [db reader selection {:keys [room owner policy] :as audience} & [{:keys [standing?]}]]
+  (check (= (if standing? :members :fixed) policy) :denied)
+  (selection-path db reader selection audience :conversation-selection :conversations))
+
+(defn mirror-path
+  "A reviewed mirror is a distinct read-only target. Its provider and
+   approved revision must still be checked by the source reader."
+  [db reader selection audience]
+  (check (= :fixed (:policy audience)) :denied)
+  (selection-path db reader selection audience :mirror-selection :mirror))
 
 (defn open!
   "The organization of the current Dvergr home."

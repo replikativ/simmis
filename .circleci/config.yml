@@ -119,8 +119,23 @@ jobs:
       - run:
           name: Build the desktop
           command: ./scripts/build.sh release
-      - libraries:
-          for: server
+      - when:
+          condition:
+            equal: [google, << parameters.passes >>]
+          steps:
+            - run:
+                name: Install uv for the test mailbox
+                command: |
+                  curl -fsSLO https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz
+                  echo "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9  uv-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
+                  tar -xzf uv-x86_64-unknown-linux-gnu.tar.gz --strip-components=1 uv-x86_64-unknown-linux-gnu/uv
+                  sudo install uv /usr/local/bin/uv
+      - unless:
+          condition:
+            equal: [google, << parameters.passes >>]
+          steps:
+            - libraries:
+                for: server
       - run:
           name: << parameters.passes >>
           command: for pass in << parameters.passes >>; do CLJ_CONFIG=~/libraries ./scripts/test-desktop.sh --built --$pass; done
@@ -234,7 +249,7 @@ workflows:
       - browser:
           matrix:
             parameters:
-              passes: [units, main, "composer git", "scenarios company"]
+              passes: [units, main, google, "composer git", "scenarios company"]
       - scenes
       - container
       - examples:

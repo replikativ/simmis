@@ -19,10 +19,12 @@ async function run() {
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     await page.getByRole('link', {name:'personal@example.invalid · INBOX', exact:true}).click();
-    await page.locator('.mail-row').filter({hasText:'Later'}).click();
+    const stale = process.argv[3] === 'stale';
+    await page.locator('.mail-row').filter({hasText:stale ? 'Schedule' : 'Later'}).click();
     const message = page.locator('.mail-letter').filter({hasText:'Private agenda'});
     const button = name => message.getByRole('button', {name, exact:true});
-    const delivery = process.argv[3] === 'delivery';
+    const uncertain = process.argv[3] === 'uncertain';
+    const delivery = stale || uncertain || process.argv[3] === 'delivery';
     await button(delivery ? 'Draft a private reply' : 'Try a private reply').click();
     const to = message.getByLabel('To', {exact:true});
     const text = message.getByRole('textbox', {name:'Reply', exact:true});
@@ -40,6 +42,20 @@ async function run() {
     await message.getByText('To sam@example.invalid', {exact:true}).waitFor();
     if (delivery) {
       await button('Confirm Gmail send in terminal').click();
+      if (uncertain) {
+        await button('Try a private reply').waitFor();
+        await message.getByRole('alert').filter({hasText:'Send unconfirmed'}).waitFor();
+        assert.equal(await message.getByText(/Nothing was sent/).count(), 0);
+        assert.deepEqual(errors, []);
+        return;
+      }
+      if (stale) {
+        await message.getByRole('alert').filter({hasText:'Could not confirm this is the latest message'}).waitFor();
+        await button('Edit reply').waitFor();
+        assert.equal(await page.getByText('Thursday instead').count(), 0);
+        assert.deepEqual(errors, []);
+        return;
+      }
       await message.getByText('Accepted by the mail provider. Delivery is unconfirmed.', {exact:true}).waitFor();
       await button('Draft a private reply').waitFor();
       assert.equal(await message.getByText('Final text').count(), 0);

@@ -13,8 +13,10 @@
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.room-journal :as digest]
+            [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call budget fixture join! proposed texts decide!]]
-            [is.simm.desktop.transcript :as transcript]))
+            [is.simm.desktop.transcript :as transcript]
+            [is.simm.desktop.wiki-context :as wiki-context]))
 
 (deftest manual-wiki-maintenance
   (fixture
@@ -124,6 +126,14 @@
                   (is (= head (:revision (clojure.edn/read-string (first @seen)))) (pr-str @seen))
                   (is (str/includes? (str (second @seen)) "stale"))
                   (is (empty? (:reviews (turn/receipt host run)))))))))))))
+
+(deftest wiki-maintenance-is-confirmed-again-when-its-terms-change
+  (let [terms #(#'maintenance/terms)]
+    (is (= maintenance/contract (terms)))
+    (doseq [part [#'digest/guidance #'rollup/guidance #'wiki-context/guidance]]
+      (is (not= maintenance/contract (with-redefs-fn {part (constantly "Something else")} terms))))
+    (is (not= maintenance/contract (with-redefs [maintenance/tools #{:read-file}] (terms))))
+    (is (not= maintenance/contract (with-redefs [maintenance/policy "Something else"] (terms))))))
 
 (deftest wiki-citation-and-identity-contract
   (let [batch {:memory "project" :basis "old" :posts [{:link (str "simmis:message/" c/room "/1")}]}
@@ -639,18 +649,3 @@
           (let [cards (keep :call (:chat (call :workspace {})))]
             (is (= 1 (count cards)))
             (is (every? (first cards) [:end :captioned? :transcript])))))))))
-
-(deftest schedule-health-distinguishes-a-deadline-from-a-review
-  (let [fixed {:interval 60000 :state :enabled :next-fire 1000}
-        state (atom {:activities {:a {:plan fixed}
-                                  :b {:plan (assoc fixed :follow {:agent "agent"})}
-                                  :c {:plan (assoc fixed :state :paused)}
-                                  :d {:plan (assoc fixed :state :held)}}})
-        service (atom {:faults #{:a :c :d} :wiki {:b :review}})
-        read-at #(set (automation/schedule-health {:state state :monitor-service service} %))]
-    (is (= #{{:fault? true :late-ms 0} {:fault? false}} (read-at 999)))
-    (is (= #{{:fault? true :late-ms 500} {:fault? false}} (read-at 1500)))
-    (reset! service {:wiki {:b :fault}})
-    (is (= #{{:fault? false :late-ms 500} {:fault? true}} (read-at 1500)))
-    (swap! state assoc-in [:activities :b :plan :state] :stopped)
-    (is (= #{{:fault? false :late-ms 500}} (read-at 1500)))))

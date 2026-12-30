@@ -7,6 +7,7 @@
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.capture :as capture]
+            [is.simm.desktop.chat.link-card :as link-card]
             [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
@@ -27,38 +28,54 @@
 (defn- remember-mode []
   (some-> (.querySelector js/document "meta[name=simmis-remember]") .-content))
 
-(defn- login [{:keys [busy? notice join]} dispatch!]
+(defn- login
+  "Signs in, or chooses a password with the secret of a link: `join` for the first one, `reset` for
+   a new one. `forgot` asks for such a link, and then says where it went."
+  [{:keys [busy? notice join reset forgot]} dispatch!]
   (el/div {:class "landing-container"}
     (el/div {:class "landing-hero"}
       (el/div {:class "landing-logo"} (el/img {:src "/logo.png" :alt ""}))
       (el/h1 {:class "landing-title"} "Simm.is")
-      (when join (el/p {:class "landing-tagline"} "Choose a password to join")))
+      (when-let [aim (cond join "Choose a password to join" reset "Choose a new password" forgot "Forgot your password?")]
+        (el/p {:class "landing-tagline"} aim)))
     (el/div {:class "login-card"}
-      (el/form {:class "login-form" :key (if join "join" "login")
+      (el/form {:class "login-form" :key (cond join "join" reset "reset" forgot "forgot" :else "login")
                 :on-submit (fn [e]
                              (.preventDefault e)
                              (let [data (js/FormData. (.-currentTarget e))]
-                               (dispatch! [:login (if join
-                                                    {:invitation join :password (.get data "password")}
-                                                    (cond-> {:email (.get data "email") :password (.get data "password")}
-                                                      (.has data "remember") (assoc :remember true)))])))}
-        (when-not join
+                               (dispatch! (cond
+                                            forgot [:forgotten {:email (.get data "email")}]
+                                            join [:login {:invitation join :password (.get data "password")}]
+                                            reset [:login {:reset reset :password (.get data "password")}]
+                                            :else [:login (cond-> {:email (.get data "email") :password (.get data "password")}
+                                                            (.has data "remember") (assoc :remember true))]))))}
+        (when-not (or join reset)
           (el/label {:class "login-field"} "Email"
             (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"})))
-        (el/label {:class "login-field"} "Password"
-          (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
-                     :autocomplete (if join "new-password" "current-password")}))
-        (when (and (not join) (remember-mode))
+        (when-not forgot
+          (el/label {:class "login-field"} (if reset "New password" "Password")
+            (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
+                       :autocomplete (if (or join reset) "new-password" "current-password")})))
+        (when (and (not (or join reset forgot)) (remember-mode))
           (el/label {}
             (el/input {:type "checkbox" :name "remember"})
             " Stay signed in on this device for 30 days"))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
-        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
+        (case forgot
+          :mail (el/p {:role "status"} "If this address has an account, a link is on its way to it. It works for one hour. Look among the spam as well.")
+          :server (el/p {:role "status"} "If this address has an account, whoever runs this server now has a link for you. It cannot send mail itself, so ask them for it. The link works for one hour.")
+          nil)
+        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"}
+          (cond join "Join" reset "Save and sign in" forgot (if (keyword? forgot) "Send another link" "Send me a link") :else "Sign in"))
+        (when-not (or join reset)
+          (el/button {:type "button" :class "login-other" :on-click #(dispatch! [:forgot (not forgot)])}
+            (if forgot "Back to sign in" "Forgot password?")))))))
 
 (defn- refusal [error]
   (case error
     :login "Check your email and password."
     :invitation "This invitation was already used or has expired. If you have chosen a password, sign in with your email. Otherwise ask an admin for a new link."
+    :link "This link was already used or has expired. Ask for a new one."
     :password "Use at least 10 characters."
     :limit "Too many attempts. Try again in 15 minutes."
     :busy "Too many people are signing in. Try again in a moment."
@@ -118,6 +135,7 @@
         page-build (some-> (.querySelector js/document "meta[name=simmis-build]") .-content)
         ;; After the #, so that it never reaches a server log.
         joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
+        resetting (second (re-matches #"#reset=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
                  (js/clearTimeout @source-expiry)
@@ -130,6 +148,7 @@
                             (session/interrupted cmd))))
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
+                 (link-card/clear!)
                  (reset! state {}))
         transport (transport/open!
                     (fn []
@@ -147,7 +166,8 @@
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
                  (js/clearTimeout @source-expiry)
-                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)]))]
+                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)
+                                                             (get-in result [:activity :data :schedule])]))]
                    ;; The provider's freshness limit can precede the next poll.
                    ;; Drop the projection even when the server cannot be reached.
                    (reset! source-expiry
@@ -347,12 +367,24 @@
                               (if (:token result) (enter! (cond-> result (:dev-login x) (assoc :dev? true)))
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
-                                                (assoc :join (:invitation x))))))))
-                :room-connection
+                                                (assoc :join (:invitation x))
+                                                (:reset x)
+                                                (assoc (if (= :link (:error result)) :forgot :reset)
+                                                       (if (= :link (:error result)) true (:reset x)))))))))
+                :forgot (reset! state (if x {:forgot true} {}))
+                :forgotten (do (swap! state assoc :busy? true :notice nil)
+                               ((:forgotten! transport) x
+                                (fn [{:keys [to error]}]
+                                  (reset! state (cond-> {:forgot (or to true)} error (assoc :notice (refusal error)))))))
+                :reset-link ((:reset-link! transport) (:token @link) {:person x}
+                             #(swap! state assoc-in [:enquiries :reset-reply] (assoc % :person x)))
+                (:room-connection :room-calendar)
                 (let [session (:token @link)
-                      location [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))]]
+                      calendar? (= op :room-calendar)
+                      location [:enquiries (if calendar? :calendar-replies :connection-replies)
+                                (or (:room x) (get-in x [:path :room]))]]
                   (swap! state assoc-in location {:pending true})
-                  ((:source! transport) session x
+                  ((if calendar? (:calendar! transport) (:source! transport)) session x
                    (fn [reply]
                      (when (= session (:token @link))
                        (swap! state assoc-in location (select-keys reply [:error]))
@@ -389,7 +421,9 @@
                   ((if (= :send (:action y)) (:mail-send! transport) (:mail-reply! transport)) session y
                    (fn [{:keys [error accepted]}]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                       (swap! state assoc-in location (when (or accepted error) {:message (:message y) :accepted accepted :error error}))))))
+                       (swap! state assoc-in location
+                              (when (or accepted error)
+                                {:message (:message y) :action (:action y) :accepted accepted :error error}))))))
                 (:review-mail :verify-gmail :share-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]
@@ -402,11 +436,35 @@
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                (:mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
+                :close-picker (swap! state update :enquiries dissoc :mirror-reply)
+                :mirror-filter
+                (swap! state session/filter-mirror x y)
+                :mirror-download
                 (let [session (:token @link)
-                      location [:enquiries :mail-reply]
-                      pending {:pending true :selection (:selection x) :refresh? (= op :refresh-gmail) :id (random-uuid)}
+                      view-id (get-in @state [:enquiries :mirror-reply :view-id])]
+                  ((:mirror! transport) session x
+                   (fn [{:keys [download]}]
+                     (when (and view-id (= session (:token @link))
+                                (= view-id (get-in @state [:enquiries :mirror-reply :view-id])))
+                       (if download
+                         (let [url (js/URL.createObjectURL download)]
+                           (transfer/download! {:path y} url)
+                           (js/setTimeout #(js/URL.revokeObjectURL url) 60000))
+                         (js/alert "File changed or unavailable. Refresh the mirror."))))))
+                (:file-mirror :file-import :external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
+                (let [session (:token @link)
+                      location [:enquiries (case op :file-mirror (if (#{:room-read :withdraw} (:action x))
+                                                                  :room-mirror-reply :mirror-reply)
+                                                 :file-import :import-reply :external-account :account-reply :mail-reply)]
+                      pending (cond-> {:pending true :refresh? (= op :refresh-gmail) :id (random-uuid)
+                                       :selection (if (#{:external-account :file-import :file-mirror} op) (:id x) (:selection x))}
+                                (= :room-mirror-reply (second location)) (assoc :room (:room x))
+                                (and (= op :external-account) (:address x)) (assoc :address (:address x))
+                                (#{:file-mirror :file-import} op) (assoc :grant (:revision x)))
                       send! (case op
+                              :file-mirror (:mirror! transport)
+                              :file-import (:import! transport)
+                              :external-account (:account! transport)
                               :resolve-mail (:mail-send! transport)
                               :mail-sync (:mail-sync! transport)
                               :refresh-gmail (:refresh-gmail! transport)
@@ -416,7 +474,13 @@
                   (send! session x
                          (fn [reply]
                            (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                             (swap! state assoc-in location (merge (dissoc pending :pending :id) reply))))))
+                             (let [result (cond-> (merge (dissoc pending :pending :id) reply)
+                                            (= op :file-mirror) (assoc :view-id (:id pending)))]
+                               (swap! state assoc-in location result)
+                               (when (= op :file-mirror)
+                                 (js/setTimeout
+                                   #(swap! state session/expire-mirror (second location) (:id pending))
+                                   (session/mirror-timeout-ms result))))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})
                           ((:github! transport) session x
@@ -466,8 +530,11 @@
                 :layout (when (or (not= :close x) (not (session/unsaved? (:enquiries @state) y))
                                   (js/confirm "Close this tab and discard what you have not saved?"))
                           (let [[old next] (swap-vals! state
-                                              #(session/change-layout (dissoc % :menu? :related)
-                                                                      layout/step (subvec event 1)))]
+                                              #(let [next (session/change-layout (dissoc % :menu? :related) layout/step (subvec event 1))]
+                                                 ;; Coming back must not play a video, and contact its site, again.
+                                                 (cond-> next
+                                                   (not (some #{(first (get-in next [:enquiries :playing]))} (layout/showing (:layout next))))
+                                                   (update :enquiries dissoc :playing))))]
                             (when (not= (layout/focused (:layout old)) (layout/focused (:layout next)))
                               (.pushState js/history nil "" (layout/href (:layout next))))))
                 :related (swap! state assoc-in [:related x] y)
@@ -524,6 +591,22 @@
                       (:state large) (.dispatchEvent y (js/Event. "error"))
                       (media/plays? path) (address! x true #(set! (.-src y) %))
                       :else (blob! x #(media/show! y document %)))))
+                :link-card
+                (let [{room :room address :link} x token (:token @link)]
+                  (when-not (get-in @state [:enquiries :link-cards room address])
+                    (swap! state assoc-in [:enquiries :link-cards room address] {})
+                    (link-card/ask!
+                     (fn [done!]
+                       ((:link-card! transport) token x
+                        (fn [reply]
+                          (done!)
+                          (when (= token (:token @link))
+                            (swap! state (fn [s]
+                                           ;; Pictures are large, so only the rooms on the screen keep theirs.
+                                           (update-in s [:enquiries :link-cards]
+                                                      #(-> (select-keys % (map layout/room (layout/showing (:layout s))))
+                                                           (cond-> (contains? % room) (update room (if (:error reply) dissoc assoc) address reply)))))))))))))
+                :play-link (swap! state assoc-in [:enquiries :playing] x)
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
                  (fn [{:keys [document error]}]
@@ -689,9 +772,13 @@
                     (vreset! sidebar nil)
                     (swap! state update ::view-version (fnil inc 0)))))
         (.addEventListener js/window "popstate" popstate)
+        ;; A link of an invitation or a new password, opened in a tab that shows Simmis already
+        (.addEventListener js/window "hashchange" #(when (re-find #"^#(join|reset)=" (.-hash js/location)) (.reload js/location)))
         (.addEventListener js/window "pagehide" dispose!)
-        (if joining
-          (do (.replaceState js/history nil "" "/") (reset! state {:join joining}))
+        (if (or joining resetting)
+          (do (.replaceState js/history nil "" "/")
+              ;; Whoever was signed in here may be somebody else
+              (reset! state (if joining {:join joining} {:reset resetting})))
           (if-let [session (read-item js/sessionStorage session-key)]
             (enter! session)
             (when-not (read-item js/sessionStorage signed-out-key)

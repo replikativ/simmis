@@ -20,7 +20,9 @@ whoever runs the server: they can read its disk.
   own stays. **Restore** lets them sign in again.
 - **Password** in your personal settings changes your own password and signs out
   your other sessions. An admin cannot set the password of someone who joined.
-  There is no recovery for a forgotten password yet.
+- **Forgot password?** where you sign in sends a link to your own address. It works once, for an
+  hour. Choosing a new password with it signs you out everywhere else. An admin can have such a link sent with **Send
+  password link** under **People**, but does not see it. It needs [a mail account for Simmis](#mail-about-accounts).
 
 Everyone has **My assistants**, a room with an agent that nobody else can open.
 Neither it nor its Memory can be shared or handed over. Everyone can add rooms
@@ -66,6 +68,23 @@ Drag tabs between panes or Shift-click a destination to open it alongside.
 Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
 activity, credit and attached Memories. Use the sliders icon for settings.
+
+## Write a message
+
+Bold text, lists, code and links look like that while you write. Use the buttons below the box, or Ctrl+B, Ctrl+I,
+Ctrl+E for code and Ctrl+K for a link. Text copied from a web page or a document keeps its formatting. Paste an address over selected words
+to link them. The message itself is Markdown, whose marks show on the line of the cursor, so you can type them, too.
+Enter sends, and Shift+Enter begins a new line.
+
+## Links
+
+A web address in a message opens in a new tab. Under a message that a person wrote, up to three
+https links get a card with the title, the site and a picture. The server fetches these, so the site
+does not learn who reads the message, but it does see the address of the server. It asks no address
+inside a private network and forgets a card after a day or a restart. A page that needs a login, or
+answers nobody but browsers, has no card.
+
+A YouTube link shows the picture of the video. The player loads from YouTube when somebody clicks on it.
 
 ## Telegram
 
@@ -306,12 +325,27 @@ These copies stay private and cannot be attached to rooms. On a configured
 Gmail copy you can [refresh from Settings](mail.md#refresh-from-gmail) with
 a paired terminal.
 
+## File imports
+
+For a [mapped source](workspace-import.md#copy-through-a-connected-account),
+open **Personal settings → Connections → File imports**. Preview the selection
+and confirm a batch on your paired terminal. Open the draft to check its files
+before proposing them. Copies remain independent after disconnecting.
+
 ## Calendar
 
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
 Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
-This view doesn't synchronize events with an external calendar.
+If a [team calendar](workspace-import.md#a-calendar-for-a-room) is shared,
+select a day in the month grid to inspect its events. Private events show as
+**Busy**. The schedule is read-only.
+
+When the host offers a calendar through your connected account and you own
+the room, open **Room settings → Team calendar**. Choose **Share calendar in
+Timelines** and confirm on the paired terminal. All current and future room
+readers see the selected fields. **Stop sharing calendar** leaves your account
+connected. Restarting the host also stops this share.
 
 ## Pay for agents
 
@@ -402,6 +436,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
+| `SIMMIS_SMTP_FILE` | Private file with the [mail account](#mail-about-accounts) that Simmis writes to people from. |
 | `SIMMIS_SPEECH_URL` | Address of the [speech program of the calls](#speech-recognition), which then also writes down files, such as `ws://127.0.0.1:8011`. |
 | `SIMMIS_CALL_SPEECH_SECRET` | Lets the transcriber of calls that has it send [what is said](deploy.md#transcripts) during a call, 32 letters or digits or more. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
@@ -412,6 +447,26 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
 | `SIMMIS_HEAP`, `SIMMIS_PROCESSORS` | The Java heap and the processors of the server itself, `3g` and `4`. |
+
+### Mail about accounts
+
+Simmis writes to people about nothing but their password. Give it a mail account in a file that only the user of the
+server can read (`chmod 600`), and its absolute path as `SIMMIS_SMTP_FILE`:
+
+```clojure
+{:host "smtp.gmail.com" :port 587
+ :username "hello@example.com" :password "an app password"
+ :from "Simmis <hello@example.com>"}
+```
+
+The connection has to be encrypted: from the start on port 465, and before the password is sent on any
+other. With Google, turn on 2-step verification for the account and make an
+[app password](https://support.google.com/accounts/answer/185833). The domain should name the mail service
+in its SPF record, or the messages may count as spam. A message that could not be sent is an error in
+the log, without its address.
+
+Without such an account Simmis puts each message into the folder `account-mail` of the profile, one file per person.
+Whoever runs the server can pass on the link in it.
 
 ### Run programs in machines
 
