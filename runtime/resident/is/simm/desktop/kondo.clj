@@ -4,6 +4,7 @@
   (:require [clj-kondo.core :as kondo]
             [clojure.string :as str]
             [is.simm.desktop.art :as art]
+            [is.simm.desktop.library :as library]
             [is.simm.desktop.office-api :as api]
             [is.simm.desktop.world-tools :as world-tools])
   (:import [java.nio ByteBuffer]
@@ -24,9 +25,10 @@
                             (pr-str (list* 'defn sym (for [a args] (list (signature a) nil)))))))})
 
 (def ^:private sandbox-sources
-  [(sandbox-source "simmis.office" api/functions)
-   (sandbox-source "simmis.art" art/functions)
-   (sandbox-source "simmis.scene" world-tools/functions)])
+  (into (mapv (fn [[lib bindings]] (sandbox-source (str lib) bindings))
+              (assoc world-tools/primitives 'simmis.office api/functions
+                     'simmis.art art/functions 'simmis.library library/functions))
+        (map #(select-keys % [:filename :source]) library/sources)))
 
 (defn- source [^bytes raw]
   (try (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap raw)))]

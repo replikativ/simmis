@@ -140,6 +140,18 @@ scene output as untrusted. Record the options alongside :scene-sha256,
 :asset-sha256, :rules and the picture's :sha256. Hardware and timing can
 affect pixels. To keep the picture for review write it in your draft.
 
+To compare scenes without rerunning the rules, keep the trial result.
+Use (require '[simmis.simulation :as sim] '[simmis.camera :as camera]).
+Call (sim/trial rules {:seconds 2}) once. Check :failure, then use
+(camera/draw code (:frames trial) {}) for each scene. :frames holds the last
+1–3 public JSON strings with tick and state. Keep :frame-sha256 in the receipt.
+You may also draw synthetic frames. Label them as such. A digest identifies
+bytes and cannot prove their origin.
+
+Use (require '[simmis.library :as lib]) then (lib/source) for the shipped SCI
+sources and their hashes, and (lib/source 'simmis.scene) to read render.
+Put your own compositions in a Memory namespace and require it from clojure_eval.
+
 ## Make a texture sheet
 
 In clojure_eval, outside the simulation rules, create a PNG and keep its recipe and measurements beside the scene. Use a writable Memory path in your draft.

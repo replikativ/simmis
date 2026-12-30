@@ -40,8 +40,9 @@
                     " world.onFrame(f => document.body.textContent ="
                     " [f.tick, a.type, bytes.join('-'), missing].join(' ')); }")
           r (with-redefs [world-tools/camera (atom (partial camera/picture @#'server/scene-file))]
-              (world-tools/render rules code {:seconds 2 :assets {"bus.glb" (byte-array [0 -1 -128])
-                                                                  "missing.glb" (byte-array [3])}}))]
+              (world-tools/draw-frames code @frames
+                                       {:assets {"bus.glb" (byte-array [0 -1 -128])
+                                                 "missing.glb" (byte-array [3])}}))]
       (is (= [1024 640] [(:width r) (:height r)]))
       (is (bytes? (:png r)))
       (is (empty? (get-in r [:scene :problems])))

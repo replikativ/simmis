@@ -63,3 +63,16 @@
     (is (= '([raw]) (get-in (signatures 'simmis.office) ["workbook" :arglists])))
     (is (some #{'[w h columns tiles]} (get-in (signatures 'simmis.art) ["sheet" :arglists])))
     (is (re-find #"with-sources ids f" (sandbox/ns-doc-md ctx 'simmis.memory)))))
+
+(deftest lint-the-same-library-that-runs-in-sci
+  (let [source "(ns coast.review (:require [simmis.library :as lib] [simmis.scene :as scene]
+                                          [simmis.simulation :as sim] [simmis.camera :as camera]))
+                (lib/source) (lib/source 'simmis.scene)
+                (camera/draw \"code\" (:frames (sim/trial \"rules\" {})) {})
+                (scene/render \"rules\" \"code\" {})
+                (scene/render \"rules\" {})
+                (camera/draw [])
+                (sim/trial \"rules\")
+                (lib/source 'a 'b)"]
+    (is (= [[6 :invalid-arity] [7 :invalid-arity] [8 :invalid-arity] [9 :invalid-arity]]
+           (mapv (juxt :line :type) (:rows (kondo/lint {"coast/review.clj" source})))))))

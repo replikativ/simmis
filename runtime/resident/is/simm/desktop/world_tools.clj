@@ -18,15 +18,16 @@
             [dvergr.tools :as tools]
             [dvergr.tools.llm-call :as llm-call]
             [is.simm.desktop.contract :as contract]
+            [is.simm.desktop.library :as library]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
-            [muschel.fs :as mfs]
-            [sci.core :as sci])
-  (:import [java.awt.image BufferedImage]
+            [muschel.fs :as mfs])
+  (:import [com.fasterxml.jackson.core JsonParser$Feature]
+           [com.fasterxml.jackson.databind DeserializationFeature]
+           [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream ByteArrayOutputStream]
-           [java.security MessageDigest]
-           [java.util Base64 HexFormat]
+           [java.util Base64]
            [javax.imageio ImageIO]))
 
 (def tool-key :simmis-world)
@@ -191,47 +192,67 @@
               {:keys [frames] :as ran} (worlds/trial rules {:seconds seconds :inputs inputs})]
           (scene-result {:rules (dissoc ran :frames)} ctx (assoc look :question question) base frames))))))
 
-(defn- digest [^bytes raw]
-  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") raw)))
+(defn- source-text? [text]
+  (and (string? text) (<= 1 (count text) 1048576)))
 
-(defn render
-  "Run supplied model and scene text and return :png bytes, :rules and :scene. Options: :seconds, :inputs (JSON), :assets (declared names to bytes), :from or :views, :at."
-  [rules code {:keys [seconds inputs assets] :as options}]
-  (host/refuse-in-body! "simmis.scene/render" {})
-  (check (and (map? options) (every? #{:seconds :inputs :assets :from :views :at} (keys options)))
-         "Use :seconds, :inputs, :assets, :from, :views or :at")
-  (check (every? #(and (string? %) (<= 1 (count %) 1048576)) [rules code])
-         "Supply model and scene text, up to 1048576 characters each")
+(defn trial
+  "Run model source with :seconds (1–600) and optional :inputs (JSON). Check :failure first. :frames contains the last one to three public frames as JSON strings for simmis.camera/draw."
+  [rules options]
+  (host/refuse-in-body! "simmis.simulation/trial" {})
+  (check (source-text? rules) "Supply model text of up to 1048576 characters")
+  (check (and (map? options) (every? #{:seconds :inputs} (keys options)))
+         "Use :seconds or :inputs for a trial")
+  (let [{:keys [seconds inputs]} options]
+    (check (or (nil? inputs) (and (string? inputs) (<= (count inputs) 20000)))
+           "Give inputs as JSON of up to 20000 characters")
+    (worlds/trial rules {:seconds (duration seconds) :inputs (inputs-of options)})))
+
+(def ^:private frame-mapper
+  (doto (json/object-mapper)
+    (.configure JsonParser$Feature/STRICT_DUPLICATE_DETECTION true)
+    (.configure DeserializationFeature/FAIL_ON_TRAILING_TOKENS true)))
+
+(defn- public-frame? [text]
+  (and (source-text? text)
+       (try
+         (let [f (json/read-value text frame-mapper)]
+           (and (map? f) (contains? f "state") (nat-int? (get f "tick"))))
+         (catch Exception _ false))))
+
+(defn draw-frames
+  "Draw scene source against 1–3 public JSON frame strings (tick and state, up to 1048576 characters each). Options: :assets (name to bytes), :from or :views, :at. Returns :png bytes or :scene diagnostics. No simulation or model call."
+  [code frames options]
+  (host/refuse-in-body! "simmis.camera/draw" {})
+  (check (source-text? code) "Supply scene text of up to 1048576 characters")
+  (check (and (vector? frames) (<= 1 (count frames) 3) (every? public-frame? frames))
+         "Give 1–3 JSON frame strings with tick and state, up to 1048576 characters each")
+  (check (and (map? options) (every? #{:assets :from :at :views} (keys options)))
+         "Use :assets, :from, :at or :views for a picture")
   (check (every? #(or (nil? %) (vector? %)) ((juxt :from :at :views) options))
          "Give camera positions as vectors")
-  (check (or (nil? inputs) (and (string? inputs) (<= (count inputs) 20000)))
-         "Give inputs as JSON of up to 20000 characters")
-  (check (or (nil? assets) (and (map? assets) (<= (count assets) 32)
-                               (every? string? (keys assets)) (every? bytes? (vals assets))))
-         "Give up to 32 asset names with their bytes")
-  (let [look (camera-options options)
-        duration (duration seconds)
-        events (inputs-of options)
-        media (assets/bundle nil code #(get assets %))]
-    (check (not (:problem media)) (:problem media))
-    (let [{:keys [frames failure] :as trial} (worlds/trial rules {:seconds duration :inputs events})
-          result {:rules (dissoc trial :frames)
-                  :scene-sha256 (digest (.getBytes ^String code "UTF-8"))
-                  :asset-sha256 (into {} (map (fn [[name _ encoded]]
-                                                [name (digest (.decode (Base64/getDecoder) ^String encoded))]))
-                                      (:items media))}]
-      (if (or failure (empty? frames))
-        result
-        (let [{:keys [png scene ^BufferedImage image]} (draw look code frames media)]
-          (cond-> (assoc result :scene scene)
-            png (assoc :png png :width (.getWidth image) :height (.getHeight image)
-                       :sha256 (digest png))))))))
+  (let [assets (:assets options)]
+    (check (or (nil? assets) (and (map? assets) (<= (count assets) 32)
+                                 (every? string? (keys assets)) (every? bytes? (vals assets))))
+           "Give up to 32 asset names with their bytes")
+    (let [look (camera-options options)
+          media (assets/bundle nil code #(get assets %))]
+      (check (not (:problem media)) (:problem media))
+      (let [{:keys [png scene ^BufferedImage image]} (draw look code frames media)]
+        (cond-> {:scene scene
+                 :scene-sha256 (library/sha256 (.getBytes ^String code "UTF-8"))
+                 :frame-sha256 (mapv #(library/sha256 (.getBytes ^String % "UTF-8")) frames)
+                 :asset-sha256 (into {} (map (fn [[name _ encoded]]
+                                               [name (library/sha256 (.decode (Base64/getDecoder) ^String encoded))]))
+                                     (:items media))}
+          png (assoc :png png :width (.getWidth image) :height (.getHeight image)
+                     :sha256 (library/sha256 png)))))))
 
-(def functions {'render #'render})
+(def primitives
+  {'simmis.simulation {'trial #'trial}
+   'simmis.camera {'draw #'draw-frames}})
 
 (defn inject! [ctx _]
-  (sci/add-namespace! ctx 'simmis.scene
-                      (update-vals functions #(with-meta @% (select-keys (meta %) [:arglists :doc])))))
+  (library/install! ctx primitives))
 
 (def tool
   {:name "simmis_world"
@@ -239,7 +260,7 @@
                      "NAME.scene.js beside it with its 3D scene in three.js. People open the scene as a live, shared world. "
                      "Call it without path first to read how to write them. With path it runs your draft for some simulated seconds "
                      "without anybody watching, draws the last moment and returns errors with their line, key figures over time, "
-                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. In clojure_eval use simmis.scene/render to get the PNG bytes. "
+                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. In clojure_eval use simmis.scene/render for PNG bytes, or simmis.simulation/trial and simmis.camera/draw to reuse frames. Inspect the composition with simmis.library/source. "
                      "Returns EDN.")
    ;; Asking about the picture spends money, which a host may refuse.
    :effect effect
