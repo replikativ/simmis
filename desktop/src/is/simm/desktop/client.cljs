@@ -436,13 +436,16 @@
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                (:file-import :external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
+                :close-picker (swap! state update :enquiries dissoc :mirror-reply)
+                (:file-mirror :file-import :external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
                 (let [session (:token @link)
-                      location [:enquiries (case op :file-import :import-reply :external-account :account-reply :mail-reply)]
+                      location [:enquiries (case op :file-mirror :mirror-reply :file-import :import-reply :external-account :account-reply :mail-reply)]
                       pending (cond-> {:pending true :refresh? (= op :refresh-gmail) :id (random-uuid)
-                                       :selection (if (#{:external-account :file-import} op) (:id x) (:selection x))}
-                                (= op :file-import) (assoc :grant (:revision x)))
+                                       :selection (if (#{:external-account :file-import :file-mirror} op) (:id x) (:selection x))}
+                                (and (= op :external-account) (:address x)) (assoc :address (:address x))
+                                (#{:file-mirror :file-import} op) (assoc :grant (:revision x)))
                       send! (case op
+                              :file-mirror (:mirror! transport)
                               :file-import (:import! transport)
                               :external-account (:account! transport)
                               :resolve-mail (:mail-send! transport)
@@ -454,7 +457,13 @@
                   (send! session x
                          (fn [reply]
                            (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                             (swap! state assoc-in location (merge (dissoc pending :pending :id) reply))))))
+                             (let [result (merge (dissoc pending :pending :id) reply)]
+                               (swap! state assoc-in location result)
+                               (when (= op :file-mirror)
+                                 (js/setTimeout
+                                   #(when (identical? result (get-in @state location))
+                                      (swap! state update :enquiries dissoc :mirror-reply))
+                                   (session/mirror-timeout-ms result))))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})
                           ((:github! transport) session x

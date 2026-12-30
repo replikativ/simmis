@@ -159,3 +159,19 @@
                (is (= :held (:state plan)))
                (is (= :claimed (:status (first checks))))
                (is (nil? (:output (first checks))))))))))))
+
+(deftest scheduled-waits
+  (let [plan {:id "a" :interval 60 :state :enabled :next-fire 30 :follow {:agent "assistant"}}
+        work (fn [p service] (vec (automation/outstanding {:activities {"a" {:plan p}}} service 50)))]
+    (is (= [[:due 30]] (work plan {})))
+    (is (empty? (work plan {:wake {"a" [plan 60]}})))
+    (is (= [[:due 30]] (work (assoc plan :nudge "now") {:wake {"a" [plan 60]}})))
+    (doseq [status [:paused :stopped :exhausted :held]]
+      (is (empty? (work (assoc plan :state status) {}))))
+    (is (= [[:review 30]] (work plan {:wiki {"a" :review}})))
+    (is (= [[:capacity 30]] (work plan {:wiki {"a" :busy}})))
+    (is (= [[:source 42]] (work (assoc plan :state :exhausted) {:reading-since 42})))
+    ;; The clock can stop after starting a Run. Its last report cannot hide later debt.
+    (is (= [[:due 30]] (work plan {:wiki {"a" :running}})))
+    (is (empty? (automation/outstanding {:activities {"a" {:plan (assoc plan :last-run "r")}}
+                                         :turns {"r" {:status :running}}} {} 50)))))

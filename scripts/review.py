@@ -70,6 +70,12 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "file-mirror-v1":
+        for name in ("provider", "address", "label", "selection"):
+            field(name, review[name])
+        print("Refresh this private selection once, including new and changed files.", file=tty)
+        print("Encrypted versions stay on this host after disconnect. Only the current files can be previewed.", file=tty)
+        return "Type MIRROR to keep these private versions", "MIRROR"
     if review["action"] == "file-import-v1":
         for name in ("provider", "address", "label", "selection", "destination", "memory", "basis"):
             field(name, review[name])

@@ -223,8 +223,12 @@ added there.
   `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
   `server_test/account-mail-needs-an-encrypted-connection`
 
-* **R16** A paired person can connect one host-offered external account permission
-  in Personal settings. Confirm on the paired terminal and sign in with the provider.
+* **R16** A paired person can connect external accounts in Personal settings,
+  one permission at a time. The host chooses the provider, person and permission.
+  For private file mirrors the person adds accounts in Settings. Mail
+  and calendar permissions specify an address on the host. Confirm
+  each address and permission on the paired terminal and sign in with the
+  provider. The verified primary address must match.
   Only the host keeps the credential, encrypted. It survives sign-out and restart.
   A connection alone starts no work and shares nothing. Checking it verifies the
   same account and permission. Removing access here, changing identity or permission,
@@ -235,8 +239,41 @@ added there.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
   sending only while the required connections are available.
+  `workspace_google_test/drive-accounts-are-selected-in-settings`,
   `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
   `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
+
+* **R17** A private file mirror follows one fixed selection and one connected
+  person's permission (R16). The owner browses drive and folder names
+  and chooses each location in Settings. Bind
+  each choice to the owner and current permission. Saving a selection
+  downloads no files. Removing it ends access through that mirror.
+  The paired owner approves each refresh. Keep
+  encrypted versions in a separate Geschichte repository. Publish a complete
+  inventory with explicit skips and its checkpoint together. Interrupted
+  work cannot replace the head. Follow file IDs across renames and remove
+  missing or restricted content from the current tree. Check the session,
+  grant and source again for each preview. Never serve a previous revision
+  or fall back to cached data on failure. Disconnect closes the mirror.
+  One person can follow several drives under one account or connect several
+  accounts. Each selection has its own history and checkpoint. Removing
+  a permission closes every selection under it, including pending previews,
+  while other accounts stay available. Leaving Settings clears previews.
+  Reconnecting starts a separate history. Encrypted data stays on the host.
+  No room, Git, agent, simulation or write access. Keeping an independent
+  copy still requires R12. Drive is available with a personal connection.
+  Microsoft and Dropbox exercise the same picker and mirror contract
+  offline. A folder refresh must stay within its selected subtree and
+  reject an incomplete listing or a change during transfer.
+  `workspace_google_test/folder-pickers-follow-provider-identities`,
+  `workspace_google_test/folder-inventories-reject-unrelated-results`,
+  `workspace_google_test/choose-private-mirrors-without-host-mappings`,
+  `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
+  `session_test/private-file-previews-leave-with-settings`,
+  `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
+  `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
+  `workspace_google_test/file-services-follow-the-same-private-history`,
+  `workspace_google_test/connected-import-makes-a-draft`
 
 ## Pages and blocks
 
@@ -406,8 +443,8 @@ file would be exported from, so every part of the tree has a place in the text:
   scope even briefly ends the authorization. Unrelated mail does not change
   the room view. A gap in history, failed or late verification, changed
   selection or disconnect also ends that authorization. Start the deadline
-  before the first request. Expiry, withdrawal and mailbox shutdown interrupt
-  the ongoing verification and discard verified text and approvals. Late
+  before the first request. Expiry, withdrawal and mailbox shutdown discard
+  verified text and approvals before interrupting the ongoing verification. Late
   results cannot restore access. An idle selection expires even if a private
   file read is blocked. A later successful check, including after restart,
   needs a new authorization and room decision.
@@ -940,10 +977,19 @@ What makes a simulation something that others can build on:
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
   memory ceilings below those of the instance. Room capacities still apply inside the pool.
+  With optional room slots, Ableger caps each resident account at one equal share of the pool.
+  Forks share the account. A full pool refuses new accounts before execution with a retryable
+  result. A frozen machine holds no slot. Idle live machines do.
   Reject a configuration that leaves no room for the server. Limits do not guarantee a minimum
   share for a room. Keep accounting and admission independent of diagnostics.
   `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
-  checks that a post keeps its receipt over a restart. No test of competing rooms under memory pressure.
+  checks that a post keeps its receipt over a restart. With `--pressure` it also checks concurrent
+  writes under guest load, loss and recovery of diagnostics, scheduled work and a saved file after
+  restart. `room_memory_test/programs-have-a-limit-of-their-own` checks room limits.
+  On the server, each room asks Spindel to yield between work items after 5 ms, even before
+  the item budget is spent. A single callback can run longer. This sets no latency guarantee.
+  The pressure test checks per-account CPU and memory ceilings. It does not establish a bound
+  on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
@@ -957,14 +1003,21 @@ What makes a simulation something that others can build on:
   the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
   Silence alone never declares a failure.
   `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
-* **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
+* **O3** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
   waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
   recording the result and settling its cost. A scheduled task is overdue only while enabled and due.
-  Report the age of outstanding work, including work that never finishes.
-* **O4 Planned** For an operational failure, count the operation and a bounded reason in the component
+  Sample open desks without acquiring the room lock, opening a Memory or replaying history.
+  Report elapsed time in a worker phase, time since publication of an unanswered request
+  (using the recorded result time), and lateness from the effective schedule including idle wakeups.
+  A source read is outstanding only on the clock performing it. A lost result never restarts a read.
+  `server_test/outstanding-work-has-bounded-labels`, `automation_test/scheduled-waits`.
+  **Gap:** the execution phase includes model transport and tools. Dvergr does not signal those
+  boundaries separately here.
+* **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
-  people, files and Runs. **Gap:** Datahike metrics still include database ids.
+  people, files and Runs. `diagnostics_test/independent-journals`. **Gap:** Datahike metrics still
+  include database ids. Other operations do not all classify failures yet.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
   read rooms, repeat actions or spend money.
 * **O8** An instance can keep a local diagnostic journal on a separate volume. The journal
@@ -982,6 +1035,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
@@ -1036,7 +1090,7 @@ behind it can be replaced.
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
 * **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
-  T7 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
+  T7 or the whole week in T9 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
   inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
   Both leave the Memory unchanged until review. Lending requires an exact request for the drill, a ladder loan
   under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
@@ -1050,6 +1104,14 @@ behind it can be replaced.
   [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
   `work_test/a-colleague-leaves`
+
+* **T9** One working week keeps the same company through five stages. The loans use the customer
+  accepted on Monday. The invoice is checked against Wednesday’s accepted trial order and the
+  supplier quote. The drill return waits for the new owner. After transfer, relocation and review,
+  the new owner’s agent reports the closure day, remaining loan, order quantity and corrected expense.
+  The evaluator checks the records again after reopening. The days order the work without changing
+  the clock. The scripted week runs in CI. The real agent is optional (T8).
+  `company_eval_test/one-week-at-harbour-tools`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|

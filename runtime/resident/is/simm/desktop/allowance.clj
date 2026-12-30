@@ -14,7 +14,7 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.credit :as credit]
             [kontor.resource :as kontor]
-            [replikativ.logging :as log]))
+            [is.simm.desktop.incident :as incident]))
 
 (def policy
   "How every desktop Run is governed: by its money alone, with subscription
@@ -121,4 +121,4 @@
   [host]
   (try (settle! host)
        (catch Exception e
-         (log/warn ::settle-deferred "Unspent credit is returned later" {:room (:room-id host) :error (ex-message e)}))))
+         (incident/report! :settle (some-> host :models :active deref :run) e))))

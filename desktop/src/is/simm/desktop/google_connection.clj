@@ -268,8 +268,17 @@
    :calendar-read ["Read events on accessible calendars" "calendar.events.readonly"]
    :drive-read    ["Read and download accessible Drive files" "drive.readonly"]})
 
-(defn- account-offer [{:keys [person address permission client-id client-secret] :as config}]
-  (let [[description scope] (get permissions permission)
+(defn- account-description [{:keys [person permission client-id client-secret] :as config}]
+  (check (and (= #{:person :permission :client-id :client-secret} (set (keys config)))
+              (contains? permissions permission)
+              (string? person) (= person (str (parse-uuid person)))
+              (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret])))
+  {:person person :provider :google :label "Google" :permission permission
+   :description (first (get permissions permission))})
+
+(defn- account-offer [{:keys [address permission client-id client-secret] :as config}]
+  (let [details (account-description (dissoc config :address))
+        scope (second (get permissions permission))
         required ["openid" "email" (str "https://www.googleapis.com/auth/" scope)]
         exchange #(exchange! (assoc % :client_id client-id :client_secret client-secret))
         verify (fn [response valid?]
@@ -290,41 +299,43 @@
                                  :mail-send (fn [thread message]
                                               ((requiring-resolve 'is.simm.desktop.mail-send/gmail!) token thread message))
                                  nil)}))]
-    (check (and (= #{:person :address :permission :client-id :client-secret} (set (keys config)))
-                scope (string? person) (= person (str (parse-uuid person)))
-                (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)
-                (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret])))
-    {:person person :provider :google :label "Google" :address address
-     :permission permission :description description :binding [client-id required]
-     :accepts-import? (when (= permission :drive-read) drive/accepts?)
-     :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
-     :begin (fn [redirect state]
-              (let [verifier (pkce)]
-                {:url (authorize client-id redirect state verifier required "offline") :challenge verifier}))
-     :callback-state #(get (parameters %) "state")
-     :complete! (fn [redirect expected verifier query valid?]
-                  (let [{:strs [code state error iss]} (parameters query)]
-                    (check (and (= expected state) (not error) (seq code)
-                                (or (nil? iss) (= iss "https://accounts.google.com")) (valid?)))
-                    (let [{:keys [refresh_token] :as response}
-                          (exchange {:redirect_uri redirect :grant_type "authorization_code"
-                                     :code code :code_verifier verifier})]
-                      (check (and (string? refresh_token) (re-matches #"[!-~]+" refresh_token)))
-                      {:subject (:subject (verify (dissoc response :refresh_token) valid?))
-                       :credential refresh_token})))
-     :open! (fn [credential valid?]
-              (check (valid?))
-              (try
-                (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?)
-                (catch clojure.lang.ExceptionInfo e
-                  (if (#{:identity :scope-changed :invalid-grant} (:reason (ex-data e)))
-                    {:retired? true}
-                    (throw e)))))}))
+    (check (and (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)))
+    (assoc details :address address :binding [client-id required]
+           :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
+           :begin (fn [redirect state]
+                    (let [verifier (pkce)]
+                      {:url (authorize client-id redirect state verifier required "offline") :challenge verifier}))
+           :callback-state #(get (parameters %) "state")
+           :complete! (fn [redirect expected verifier query valid?]
+                        (let [{:strs [code state error iss]} (parameters query)]
+                          (check (and (= expected state) (not error) (seq code)
+                                      (or (nil? iss) (= iss "https://accounts.google.com")) (valid?)))
+                          (let [{:keys [refresh_token] :as response}
+                                (exchange {:redirect_uri redirect :grant_type "authorization_code"
+                                           :code code :code_verifier verifier})]
+                            (check (and (string? refresh_token) (re-matches #"[!-~]+" refresh_token)))
+                            {:subject (:subject (verify (dissoc response :refresh_token) valid?))
+                             :credential refresh_token})))
+           :open! (fn [credential valid?]
+                    (check (valid?))
+                    (try
+                      (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?)
+                      (catch clojure.lang.ExceptionInfo e
+                        (if (#{:identity :scope-changed :invalid-grant} (:reason (ex-data e)))
+                          {:retired? true}
+                          (throw e))))))))
+
+(defn- configured-offer [config]
+  (if (= :drive-read (:permission config))
+    (assoc (account-description config)
+           :accepts-import? drive/accepts?
+           :for-address #(assoc (account-offer (assoc config :address %)) :picker? true))
+    (account-offer config)))
 
 (defn account-offers [file]
   (when file
     (try
       (let [configs (private/credential file)]
         (check (and (vector? configs) (seq configs)))
-        (mapv account-offer configs))
+        (mapv configured-offer configs))
       (catch Exception _ (throw (ex-info "Invalid private Google accounts configuration" {}))))))

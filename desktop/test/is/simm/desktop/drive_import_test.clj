@@ -143,7 +143,7 @@
                                     (cond-> (file-row id)
                                       (= id "big") (assoc :size (str files/max-bytes))
                                       (and @changed? (= id "b") (seq @downloads)) (assoc :version "2")))))))]
-               (drive/transport "fixture" #(deref live?)))
+               (:import! (drive/transport "fixture" #(deref live?))))
         selection {:files ["a" "b" "big"]}
         {:keys [batches read!]} (scan selection)]
     (is (= [["a" "b"] ["big"]] (mapv #(mapv :id %) batches)))
@@ -158,3 +158,27 @@
     (is (thrown? Exception (scan selection)))
     (is (not (drive/accepts? {:folders ["a/b"]})))
     (is (not (drive/accepts? {:my-drive true :folders ["team"]})))))
+
+(deftest private-mirrors-can-recover-from-a-long-gap
+  (let [busy? (atom false)
+        starts (atom 0)
+        fetch (fn [path {:keys [pageToken driveId]} _]
+                (json/write-value-as-bytes
+                  (case path
+                    "/drive/v3/files/a" (assoc (file-row "a") :driveId "shared")
+                    "/drive/v3/changes/startPageToken"
+                    (do (swap! starts inc) {:startPageToken "fresh"})
+                    "/drive/v3/changes"
+                    (do (assert (= "shared" driveId))
+                        (if (and (= "fresh" pageToken) (not @busy?))
+                          {:changes [] :newStartPageToken "next"}
+                          {:changes [{:fileId "elsewhere"}] :nextPageToken (str pageToken "x")})))))
+        scan #(drive/mirror fetch {:files ["a"]} {:drive "shared" :token "old"})
+        plan (scan)]
+    (is (= 1 @starts))
+    (is (= ["a"] (mapv :id (:rows plan))))
+    (is (= {:drive "shared" :token "next"} ((:finish! plan))))
+    ;; Never jump a gap that opened while staging the files.
+    (reset! busy? true)
+    (is (thrown? Exception ((:finish! plan))))
+    (is (= 1 @starts))))

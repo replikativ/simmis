@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [dvergr.discourse :as d]
             [hasch.core :as hasch]
+            [is.simm.desktop.incident :as incident]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.conversation :as conversation]
@@ -185,8 +186,14 @@
                                      (when (current?) (advance! host fold (inst-ms date) id)))]
         ;; The room clock owns this blocking callback. Never hold the
         ;; workspace lock over transport or publish into a replacement plan.
-        (let [result (try {:status :completed :output (research/observe! (:ctx control) (:spec plan))}
-                          (catch Exception _ {:status :failed}))]
+        (let [mark! (fn [at]
+                      (swap! monitor-service #(if (identical? c (:clock %)) (assoc % :reading-since at) %)))
+              _ (mark! (System/currentTimeMillis))
+              result (try {:status :completed :output (research/observe! (:ctx control) (:spec plan))}
+                          (catch Exception e
+                            (incident/report! :request (:run plan) e)
+                            {:status :failed})
+                          (finally (mark! nil)))]
           ;; Order result publication with changes to the organization.
           (locking (or (:fence host) state)
             (locking state
@@ -203,15 +210,35 @@
       (locking state
         (when (current?)
           (swap! monitor-service update :faults disj id)))
-      (catch Exception _
+      (catch Exception e
         (locking state
           (when (current?)
+            (when-not (contains? (:faults @monitor-service) id)
+              (incident/report! :schedule nil e))
             (swap! monitor-service update :faults (fnil conj #{}) id)
             (notify!)))))))
 
 (defn- timed [s]
   (for [[id {:keys [plan]}] (:activities s)
         :when (and (or (:interval plan) (:follow plan)) (= :enabled (:state plan)))] id))
+
+(defn outstanding
+  "Pairs of wait kind and start time for open desks. Never reopen a Memory
+   or interpret a lost observation from a previous clock as live IO."
+  [s service now]
+  (cond-> (for [id (timed s)
+                :let [plan (get-in s [:activities id :plan])
+                      due (wake service plan)
+                      status (when (:follow plan) (get-in service [:wiki id]))
+                      running? (and (:follow plan)
+                                    (#{:running :stopping} (get-in s [:turns (:last-run plan) :status])))]
+                :when (and due (pos? due) (<= due now) (not running?))]
+            [(case status
+               :review :review
+               (:busy :limit :no-credit :room-spent) :capacity
+               (:configuration :denied :deferred) :held
+               :due) due])
+    (:reading-since service) (conj [:source (:reading-since service)])))
 
 (defn- tick! [{:keys [state monitor-service] :as host} fold c date]
   (doseq [id (timed @state)]
@@ -221,7 +248,10 @@
         (when (and (:drive-wiki! host) (>= now (wake @monitor-service plan)))
           ;; Recheck the selected plan under the directory and room locks.
           (let [status (try ((:drive-wiki! host) (assoc host :expected-wiki plan) id c)
-                            (catch Exception _ :fault))]
+                            (catch Exception e
+                              (when-not (= :fault (get-in @monitor-service [:wiki id]))
+                                (incident/report! :schedule nil e))
+                              :fault))]
             (locking state
               (when (and status (identical? c (:clock @monitor-service)))
                 (let [idle? (#{:waiting :caught-up} status)

@@ -1,6 +1,6 @@
 (ns is.simm.desktop.drive-import
-  "Prepare an independent, reviewable Drive copy. No upload, Memory write,
-   ongoing service credential or provider ACL is part of the result."
+  "Read a Drive selection for a reviewed import or a private mirror.
+   The host owns credentials, decisions and publication."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -122,22 +122,99 @@
     (files/binary-path! path)
     (files/binary-bytes path data)))
 
+(defn- changes [fetch drive start]
+  (loop [token start seen #{} changed? false]
+    (check (and (string? token) (seq token) (not (seen token))) :incomplete)
+    (let [{:keys [changes nextPageToken newStartPageToken]}
+          (google/request fetch "/drive/v3/changes"
+                          {:pageToken token :driveId drive :supportsAllDrives true
+                           :includeItemsFromAllDrives true :includeRemoved true
+                           :fields "nextPageToken,newStartPageToken,changes(fileId,removed,changeType)"})
+          _ (check (vector? changes) :incomplete)
+          changed? (or changed? (seq changes))]
+      (if nextPageToken
+        (when (< (count seen) 99)
+          (recur nextPageToken (conj seen token) changed?))
+        (do (check (and (string? newStartPageToken) (seq newStartPageToken)) :incomplete)
+            [newStartPageToken changed?])))))
+
+(defn mirror [fetch selection cursor]
+  ;; A personal feed cannot stand in for an arbitrary set of shared drives.
+  ;; Each mapping follows exactly one corpus. Re-list even on a quiet feed:
+  ;; access and copy capabilities are part of the selection.
+  (let [drives (set (map #(:driveId (metadata fetch %)) (selected-ids selection)))
+        drive (first drives)
+        _ (check (and (= 1 (count drives)) (or (nil? cursor) (= drive (:drive cursor)))) :changed)
+        ;; A long gap can exceed the page budget. Since we inventory from
+        ;; scratch below, a fresh starting point is safe before the scan.
+        start (or (when cursor (first (changes fetch drive (:token cursor))))
+                  (:startPageToken (google/request fetch "/drive/v3/changes/startPageToken"
+                                                   {:driveId drive :supportsAllDrives true})))
+        _ (check (and (string? start) (seq start)) :incomplete)
+        scan #(inventory fetch selection)
+        items (scan)
+        by-id (into {} (map (juxt :id identity)) items)]
+    (check (every? #(= drive (:drive %)) items) :changed)
+    {:rows (mapv #(-> (select-keys % [:id :name :version :skipped :max-bytes :folders])
+                      (update :folders (fn [folders] (mapv :name folders)))) items)
+     :download! #(bytes! fetch (by-id (:id %)))
+     :finish! (fn []
+                (let [[token changed?] (changes fetch drive start)]
+                  (check token :incomplete)
+                  ;; Reject moves, deletes, lost access or edits during staging.
+                  ;; Noise elsewhere in the account need not block publication.
+                  (when changed? (check (= items (scan)) :changed))
+                  {:drive drive :token token}))}))
+
+(defn- browse [fetch selection page]
+  ;; Only metadata of folders. No shortcuts, download URLs or file names.
+  (let [dir (when selection (metadata fetch (first (selected-ids selection))))
+        drive (:driveId dir)
+        _ (when selection
+            (check (and (= folder (:mimeType dir))
+                        (or (not (:shared-drive selection)) (= drive (:shared-drive selection)))) :changed))
+        result (if dir
+                 (google/request fetch "/drive/v3/files"
+                                 {:q (str "'" (id! (:id dir)) "' in parents and trashed = false and mimeType = '" folder "'")
+                                  :fields "nextPageToken,incompleteSearch,files(id,name,mimeType,parents,driveId,trashed)"
+                                  :pageSize 100 :pageToken page :spaces "drive"
+                                  :corpora (if drive "drive" "user") :driveId drive
+                                  :supportsAllDrives true :includeItemsFromAllDrives true})
+                 (google/request fetch "/drive/v3/drives"
+                                 {:fields "nextPageToken,drives(id,name)" :pageSize 100 :pageToken page}))
+        rows (if dir (:files result) (:drives result))
+        more (:nextPageToken result)]
+    (check (and (vector? rows) (<= (count rows) 100) (not (:incompleteSearch result))
+                (or (nil? more) (and (string? more) (seq more) (not= page more)))) :incomplete)
+    {:more more
+     :choices (into (if (or dir page) [] [{:name "My Drive" :selection {:my-drive true}}])
+                    (for [{:keys [id name parents driveId mimeType trashed]} rows]
+                      (do
+                        (id! id)
+                        (check (and (string? name) (not (str/blank? name))
+                                    (or (not dir) (and (= folder mimeType) (false? trashed)
+                                                       (= drive driveId) (= [(:id dir)] parents)))) :incomplete)
+                        {:name name :selection (if dir {:folders [id]} {:shared-drive id})})))}))
+
 (defn transport [token valid?]
   (let [fetch (google/drive-reader token valid?)]
-    (fn [selection]
-      ;; A draft holds its whole batch in memory. Keep the total within one
-      ;; ordinary upload, and the list short enough for a terminal review.
-      (let [scan #(inventory-plan fetch selection files/max-bytes 25)
-            {:keys [revision batches] :as preview} (scan)
-            recheck! #(check (= revision (:revision (scan))) :changed)]
-        (assoc preview :read!
-               (fn [index]
-                 (let [batch (get batches index)]
-                   (check (seq batch) :invalid)
-                   (recheck!)
-                   (let [values (into {} (map (fn [row] [(:path row) (bytes! fetch row)])) batch)]
-                     (recheck!)
-                     values))))))))
+    {:browse! (partial browse fetch)
+     :mirror! (partial mirror fetch)
+     :import!
+     (fn [selection]
+       ;; A draft holds its whole batch in memory. Keep the total within one
+       ;; ordinary upload, and the list short enough for a terminal review.
+       (let [scan #(inventory-plan fetch selection files/max-bytes 25)
+             {:keys [revision batches] :as preview} (scan)
+             recheck! #(check (= revision (:revision (scan))) :changed)]
+         (assoc preview :read!
+                (fn [index]
+                  (let [batch (get batches index)]
+                    (check (seq batch) :invalid)
+                    (recheck!)
+                    (let [values (into {} (map (fn [row] [(:path row) (bytes! fetch row)])) batch)]
+                      (recheck!)
+                      values))))))}))
 
 (defn stage! [fetch selection revision index destination]
   (let [preview (plan fetch selection)

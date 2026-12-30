@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 lab=$(mktemp -d)
 prefix="pair$(openssl rand -hex 6)"
 export SIMMIS_MEMORY=2304m SIMMIS_CPUS=1 SIMMIS_POOL_MIB=512 SIMMIS_POOL_MCPU=500
+export SIMMIS_POOL_SLOTS=""
+if [[ ${1:-} == --pressure ]]; then export SIMMIS_POOL_SLOTS=2; fi
 export SIMMIS_IMAGE=${SIMMIS_IMAGE:-ghcr.io/replikativ/simmis:edge}
 export SIMMIS_PORT=47295 SIMMIS_URL=""
 cp compose.yaml "$lab"
@@ -23,8 +25,9 @@ services:
 YAML
 # Only the disposable test containers get this initializer. An ordinary
 # health request consumes a marker and produces one synthetic warning.
-if [[ ${1:-} == --journal ]]; then
-  sed 's/ -m is.simm.desktop.server / -i \/emit.clj -m is.simm.desktop.server /' scripts/desktop.sh >"$lab/start"
+if [[ ${1:-} == --journal || ${1:-} == --pressure ]]; then
+  # Docker recreates tmpfs on restart. Create the private child as the mapped user each boot.
+  sed -e '/^umask 077/a mkdir -m700 "$SIMMIS_DIAGNOSTICS_DIR"' -e 's/ -m is.simm.desktop.server / -i \/emit.clj -m is.simm.desktop.server /' scripts/desktop.sh >"$lab/start"
   cat >"$lab/emit.clj" <<'CLJ'
 (require '[is.simm.desktop.health :as health] '[replikativ.logging :as log])
 (alter-var-root #'health/service
@@ -36,11 +39,12 @@ if [[ ${1:-} == --journal ]]; then
                           (log/warn ::rehearsal {:stage :post :body "omitted"}))
                         (serve uri auth))))))
 CLJ
+  if [[ ${1:-} == --pressure ]]; then cat deploy/check-pressure.clj >>"$lab/emit.clj"; fi
   chmod 755 "$lab/start"
   chmod 644 "$lab/emit.clj"
   cat >>"$lab/check.yaml" <<'YAML'
-      SIMMIS_DIAGNOSTICS_DIR: /data/journal
-    tmpfs: ["/data/journal:size=8m,mode=0700"]
+      SIMMIS_DIAGNOSTICS_DIR: /data/journal/private
+    tmpfs: ["/data/journal:size=8m,mode=1777"]
     volumes:
       - ./start:/simmis/scripts/desktop.sh:ro
       - ./emit.clj:/emit.clj:ro
@@ -53,6 +57,7 @@ compose() {
     -f "$lab/compose.yaml" -f "$lab/deploy/limits.yaml" -f "$lab/check.yaml" "$@"
 }
 cleanup() {
+  if (( $? != 0 )); then for project in a b; do compose "$project" logs --tail=35 simmis >&2 || true; done; fi
   for project in a b; do compose "$project" down -v || echo "Check $prefix$project" >&2; done
   rm -rf "$lab"
 }
@@ -97,12 +102,14 @@ command_id=$(cat /proc/sys/kernel/random/uuid)
 first=$(probe a "$command_id")
 second=$(probe b "$(cat /proc/sys/kernel/random/uuid)")
 test "${first%% *}" != "${second%% *}"
-if [[ ${1:-} == --journal ]]; then
+if [[ ${1:-} == --journal || ${1:-} == --pressure ]]; then
+  if [[ $1 == --pressure ]]; then source deploy/check-pressure.sh; fi
   source deploy/check-journal.sh
-  exit 0
+  if [[ $1 == --journal ]]; then exit 0; fi
 fi
 compose a stop simmis
 probe b "$(cat /proc/sys/kernel/random/uuid)" >/dev/null
+if [[ ${1:-} != --pressure ]]; then
 # Use A's allocation while it is stopped. Boot, checkpoint and run a copy in a fresh store.
 compose a run --rm -T --no-deps simmis bash -c 'cd desktop; clojure -J-Xmx700m -M:server:machines -' <<'CLJ'
 (require '[ableger.gvisor :as m] '[clojure.edn :as edn])
@@ -117,8 +124,10 @@ compose a run --rm -T --no-deps simmis bash -c 'cd desktop; clojure -J-Xmx700m -
       (println (slurp "/sys/fs/cgroup/machines/cpu.stat")))
     (finally (m/close-runtime! rt))))
 CLJ
+fi
 compose a start simmis
 probe b "$(cat /proc/sys/kernel/random/uuid)" >/dev/null
 ready a
 test "$first" = "$(probe a "$command_id")"
+if [[ ${1:-} == --pressure ]]; then trial a verify; fi
 echo "Both instances passed"

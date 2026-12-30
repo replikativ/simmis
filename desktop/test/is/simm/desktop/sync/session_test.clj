@@ -836,3 +836,16 @@
         shown (assoc-in local [:enquiries :activity :data :schedule] {:events [{:title "Planning"}]})]
     (is (= local (session/forget-sources shown)))
     (is (= local (session/forget-sources local)))))
+
+(deftest private-file-previews-leave-with-settings
+  (is (= 300000 (session/mirror-timeout-ms {:page "folder"})))
+  (is (= 60000 (session/mirror-timeout-ms {:head "revision" :text "confidential"})))
+  (doseq [reply [{:pending true} {:page "folder"} {:text "confidential"}]]
+    (let [shown {:layout (layout/step (layout/initial) [:open :settings])
+                 :enquiries {:mirror-reply reply}}
+          step #(session/change-layout %1 layout/step %2)
+          again #(get-in (step % [:open :settings]) [:enquiries :mirror-reply])]
+      (is (= reply (again shown)))
+      (is (nil? (again (session/forget-sources shown))))
+      (is (nil? (again (step shown [:open :feed]))))
+      (is (nil? (again (step shown [:close :settings])))))))

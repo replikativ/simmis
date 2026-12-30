@@ -747,6 +747,12 @@
 .room-preferences { max-width:var(--page-width); margin-inline:auto; overflow-wrap:anywhere; }
 .room-preferences p { color:var(--mono-text-secondary); }
 .settings-row, .settings-rename { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.mirror-picker { margin:8px 0 16px; padding:0 12px 12px; border:1px solid var(--mono-border); border-radius:8px; }
+.mirror-picker form { margin-top:12px; }
+.mirror-picker p { font-size:var(--text-sm); }
+.mirror-choices { display:grid; max-height:16rem; overflow:auto; }
+.mirror-choices button { text-align:left; overflow-wrap:anywhere; }
+.mirror-choices button::after { content:""; float:right; width:6px; height:6px; margin:5px 4px; border:solid var(--mono-text-secondary); border-width:1px 1px 0 0; transform:rotate(45deg); }
 .settings-password { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .settings-password h3, .settings-password p { flex-basis:100%; margin-bottom:0; }
 .invitation { margin:8px 0 18px; padding:12px; border:1px solid var(--mono-border); border-radius:8px; background:var(--mono-bg-overlay); }

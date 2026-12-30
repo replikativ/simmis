@@ -67,8 +67,8 @@ calls. There is no automatic match to a calendar event or outbound calendar edit
 ## Copy Drive files for independent versioning
 
 A copy can persist in Memory history after Google access is lost. Use it only
-with approval for independent retention and sharing. For material governed by
-ongoing provider permissions, wait for the planned controlled mirror.
+with approval for independent retention and sharing. For a private view that follows the
+source, use a [private file mirror](#private-file-mirrors) instead.
 
 ### Copy through a connected account
 
@@ -173,15 +173,98 @@ file at a time. This leaves headroom without guaranteeing Git pack size.
 Inventory in memory is bounded to 25,000 nodes, 200 selected roots and 100
 levels. Choose smaller trees if changes frequently interrupt a complete scan.
 
-## Larger mirrors
+## Private file mirrors
 
-For repeated sync, capture a [start token](https://developers.google.com/workspace/drive/api/guides/manage-changes)
-before scanning, with separate cursors per shared drive. Drain changes across
-the scan, recompute selection on moves and suppress removed descendants before
-publication. Store private content by digest and publish a complete manifest
-with its cursor. A failed export must remain an explicit gap.
+### Choose a private mirror in Settings
 
-Recheck provider access and audience on every delivery, including history,
-search results and simulations. Stop serving stale or revoked grants. Give
-Runs a revision and bounded reads. Promote independently approved copies into
-Memory history. This mirror remains planned.
+When the host enables [Drive selection](external-accounts.md#let-a-person-choose-drive-accounts-and-folders),
+you can add mirrors without changing the host configuration.
+
+1. In **Personal settings → Connections**, enter the exact primary address
+   and choose **Add Google account**. Confirm on the paired terminal and
+   sign in. Repeat for each account you want to use.
+2. Under that account, select **Choose a drive or folder**. Open **My Drive**
+   or a shared drive. Use **Show next page** for more results. Open a
+   folder to narrow the selection. The picker lists drive and folder names.
+3. Give this location a recognizable name and choose **Save private mirror**.
+   This includes subfolders. Saving leaves the files at the source until
+   you [approve a refresh](#refresh-a-private-mirror). Choose a small folder
+   first to stay within the [refresh limits](#refresh-and-retention).
+4. Repeat for another location or account. Each permission can have up to
+   64 personal mirrors. **Remove mirror** closes one personal mirror.
+   **Disconnect here** closes all mirrors on that permission and forgets
+   personal selections. Both leave encrypted history on the host. Selecting
+   the same location again starts a new history.
+
+### Refresh a private mirror
+
+1. Connect the account in **Personal settings → Connections**. Under
+   **Private file mirrors**, choose **Refresh private mirror**.
+2. Check the account and selection on the paired terminal. Type `MIRROR`
+   to refresh once and retain encrypted versions on this host, including
+   files later deleted at the source.
+3. Select a file to preview up to 8,192 characters of plain text. Other
+   files show their size. The list shows skipped items. It clears after
+   one minute or when you leave Settings. Refresh again to reopen the
+   list or see source changes.
+
+### Multiple drives and accounts
+
+For example, add your work and consulting accounts in Settings. Choose
+**My Drive** and a shared drive under work, then choose **Invoices** under
+consulting. Each location refreshes independently. Even if both accounts
+can access the same drive, each keeps its own history. Disconnecting work
+closes both work mirrors. Consulting remains available.
+
+### Refresh and retention
+
+Each refresh checks the [Drive change feed](https://developers.google.com/workspace/drive/api/guides/manage-changes),
+lists current metadata, fetches only new or changed files, then checks the
+feed again. A move outside the selection or deletion removes the file from
+the current view. Lost access to a selected root can stop the entire refresh.
+A failed refresh leaves the previous revision in storage. Every preview needs
+a matching current revision and a fresh provider check. A provider scan is
+not a transaction. Changes can take time to appear in the provider's API.
+
+The pilot allows 500 entries, a 2 MiB inventory, 256 MiB of selected content
+and five minutes per request including review. Individual download limits
+are the same as for imports. The host stages one file at a time. Those limits
+do not bound total disk usage. The host retains encrypted Geschichte history
+and can retain interrupted staging data. Protect the host key and profile.
+Use test data for which this retention is acceptable. Disconnecting ends
+access. Reconnecting starts a new store. There is no automatic purge.
+
+A mirror stays private. It cannot be attached, edited, cloned or read by
+agents. To keep and share independent copies use a separate
+[reviewed import](#copy-through-a-connected-account). Nothing writes back.
+
+### Develop against local file services
+
+After installing the desktop dependencies and building the browser, run
+`npm ci --prefix desktop/test/workspace --ignore-scripts`. From `desktop`,
+load `is.simm.desktop.workspace-google-test` in the server test REPL and run
+`(clojure.test/run-tests 'is.simm.desktop.workspace-google-test)`. Set
+`CHROME_BIN` to the Chromium executable before starting the REPL.
+The suite uses the same fixtures in the Workspace CI job.
+
+[Local fixtures](../desktop/test/workspace/files.mjs) exercise Microsoft
+[Graph drive delta](https://learn.microsoft.com/en-us/graph/api/driveitem-delta)
+for OneDrive and SharePoint document libraries and Dropbox
+[folder cursors](https://docs.dropboxapi.com/dropbox-api/docs/detecting-changes).
+They implement only the requests under test. No external credentials or
+provider accounts are used. The tests change a synthetic folder, edit and
+delete a file, expire the cursor and make the source unavailable.
+
+The picker tests use an in-process sign-in double and local HTTP calls.
+The Graph service returns a personal drive and a document library on
+separate pages. This tests a library already returned by the provider.
+Discovery of additional SharePoint sites is still open. The Dropbox service
+pages through folder results. Both adapters follow a selected folder by ID
+across renames and recheck its subtree before publishing. A folder refresh
+does not read the entire drive. On loss of access, previews fail closed.
+
+Only Google has a live account offer. Microsoft and Dropbox still need
+verified sign-in, permission and download checks, including sharing changes
+that a Dropbox file cursor can miss. Their test transports cannot be selected
+from the browser or host configuration. Scheduled refresh, history browsing,
+controlled sharing and revision-bound reads for Runs remain planned.

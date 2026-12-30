@@ -1,0 +1,147 @@
+(ns is.simm.desktop.graph-mirror
+  "Microsoft Graph v1.0 drive discovery, root delta and bounded folder reads.
+   The caller supplies HTTP operations. No live account offer yet."
+  (:require [clojure.string :as str]
+            [is.simm.desktop.files :as files]))
+
+(defn- check [ok]
+  (when-not ok (throw (ex-info "Incomplete drive delta" {}))))
+
+(defn- identifier [s]
+  (check (and (string? s) (re-matches #"[a-zA-Z0-9!_-]{1,256}" s)))
+  s)
+
+(defn- update-node [drive nodes {:keys [id deleted root parentReference name file folder size eTag remoteItem]}]
+  (identifier id)
+  ;; Never retain download URLs or follow a shared item into another drive.
+  (if deleted
+    (dissoc nodes id)
+    (let [parent (when-not root (identifier (:id parentReference)))]
+      (check (and (or root (= drive (:driveId parentReference)))
+                  (string? name) (seq name) (or file folder remoteItem)))
+      (assoc nodes id
+             (cond-> {:id id :name name :parent parent}
+               remoteItem (assoc :skipped :remote)
+               (and folder (not remoteItem)) (assoc :folder true)
+               (and file (not remoteItem))
+               (merge (if (and (nat-int? size) (<= size files/max-bytes))
+                        {:version eTag :max-bytes size}
+                        {:skipped :size})))))))
+
+(defn- folders [nodes node]
+  (loop [parent (:parent node) names () seen #{}]
+    (check (and (< (count seen) 100) (not (seen parent))))
+    (if-not parent
+      (vec names)
+      (when-let [folder (nodes parent)]
+        (check (:folder folder))
+        (recur (:parent folder) (if (:parent folder) (conj names (:name folder)) names)
+               (conj seen parent))))))
+
+(defn- delta [request drive cursor]
+  (let [path (str "/v1.0/drives/" (identifier drive) "/root/delta")
+        base (str "https://graph.microsoft.com" path)]
+    (loop [link (:link cursor) nodes (or (:nodes cursor) {}) seen #{}]
+      (check (and (< (count seen) 100) (not (seen link))))
+      (let [page (request (or link base))
+            next-link (get page (keyword "@odata.nextLink"))
+            end (get page (keyword "@odata.deltaLink"))
+            target (or next-link end)
+            rows (:value page)]
+        (if (and (= 410 (:status page)) cursor)
+          (delta request drive nil)
+          (do
+            (check (and (= 200 (:status page)) (vector? rows) (not (and end next-link))
+                        (string? target) (<= (count target) 16384)
+                        (or (str/starts-with? target (str base "?"))
+                            (str/starts-with? target (str base "(token=")))))
+            (let [nodes (reduce (partial update-node drive) nodes rows)]
+              (check (<= (count nodes) 2500))
+              (if next-link
+                (recur next-link nodes (conj seen link))
+                ;; Apply a page set before removing orphans. Descendants of
+                ;; a renamed folder need not appear again in the feed.
+                (let [reachable (into {} (filter (fn [[_ n]] (folders nodes n))) nodes)]
+                  (check (= 1 (count (filter #(and (nil? (:parent %)) (:folder %)) (vals reachable)))))
+                  {:nodes reachable :link end})))))))))
+
+(def ^:private api "https://graph.microsoft.com/v1.0")
+
+(defn- children-url [drive folder]
+  (str api "/drives/" (identifier drive)
+       (if folder (str "/items/" (identifier folder)) "/root") "/children"))
+
+(defn- page [request url token]
+  (let [response (request (or token url))
+        more (get response (keyword "@odata.nextLink"))
+        rows (:value response)]
+    (check (and (= 200 (:status response)) (vector? rows) (<= (count rows) 1000)
+                (or (nil? more) (and (string? more) (<= (count more) 16384)
+                                     (not= token more) (str/starts-with? more (str url "?"))))))
+    [rows more]))
+
+(defn- browse [request {:keys [drive folder]} token]
+  (let [parent (when drive
+                 (or folder
+                     (let [root (request (str api "/drives/" (identifier drive) "/root"))]
+                       (check (and (= 200 (:status root)) (:root root) (:folder root)))
+                       (identifier (:id root)))))
+        [rows more] (page request (if drive (children-url drive folder) (str api "/me/drives")) token)]
+    {:more more
+     :choices (mapv (fn [{:keys [name id parentReference]}]
+                      (check (and (string? name) (not (str/blank? name))))
+                      (when drive
+                        (check (and (= drive (:driveId parentReference))
+                                    (= parent (:id parentReference)))))
+                      {:name name :selection (if drive {:drive drive :folder (identifier id)}
+                                                {:drive (identifier id)})})
+                    (if drive (filter #(and (:folder %) (not (:remoteItem %)) (not (:deleted %))) rows)
+                        rows))}))
+
+(defn- subtree [request drive folder]
+  ;; Root delta would retain names outside the selected folder. Walk only
+  ;; this subtree and verify the complete inventory again before publishing.
+  (let [root (request (str api "/drives/" (identifier drive) "/items/" (identifier folder)))]
+    (check (and (= 200 (:status root)) (= folder (:id root)) (:folder root) (not (:remoteItem root))
+                (not (:deleted root)) (= drive (get-in root [:parentReference :driveId]))))
+    (loop [todo [[folder nil (get-in root [:folder :childCount]) 0]]
+           nodes (update-node drive {} (assoc root :root {})) seen #{}]
+      (if-let [[id token expected prior] (peek todo)]
+        (do
+          (check (and (< (count seen) 500) (not (seen [id token]))))
+          (let [[rows more] (page request (children-url drive id) token)
+                total (+ prior (count rows))
+                new-nodes (reduce (fn [acc row]
+                                    (check (and (= id (get-in row [:parentReference :id]))
+                                                (not (contains? acc (:id row))) (not (:root row))
+                                                (not (:deleted row))))
+                                    (update-node drive acc row))
+                                  nodes rows)
+                pending (into (pop todo) (for [row rows :when (:folder (new-nodes (:id row)))]
+                                           [(:id row) nil (get-in row [:folder :childCount]) 0]))]
+            ;; Count every direct child across pages, including skipped items.
+            (check (or (nil? expected)
+                       (and (nat-int? expected) (if more (<= total expected) (= total expected)))))
+            (check (<= (count new-nodes) 2500))
+            (recur (cond-> pending more (conj [id more expected total])) new-nodes (conj seen [id token]))))
+        {:nodes nodes}))))
+
+(defn- scan [request download {:keys [drive folder]} cursor]
+  (let [read! #(if folder (subtree request drive folder) (delta request drive %))
+        {:keys [nodes] :as current} (read! cursor)
+        prefix (if folder [(get-in nodes [folder :name])] [])]
+    {:rows (vec (for [[_ node] nodes :when (not (:folder node))]
+                  (assoc (dissoc node :parent) :folders (into prefix (folders nodes node)))))
+     :download! (fn [{:keys [id max-bytes]}]
+                  (let [data (download (str "https://graph.microsoft.com/v1.0/drives/" drive "/items/"
+                                            (identifier id) "/content") max-bytes)]
+                    (check (= max-bytes (alength ^bytes data)))
+                    data))
+     :finish! (fn []
+                (let [after (read! current)]
+                  (check (= nodes (:nodes after)))
+                  after))}))
+
+(defn transport [request download]
+  {:browse! (partial browse request)
+   :mirror! (partial scan request download)})

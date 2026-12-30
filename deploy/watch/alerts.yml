@@ -2,6 +2,11 @@
 groups:
   - name: simmis
     rules:
+      - alert: ScheduleOverdue
+        expr: simmis_work_oldest_seconds{phase="due"} > 300
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "A scheduled activity on {{ $labels.instance }} remains overdue. Check the room clock."}
       # An update takes about a minute
       - alert: Unreachable
         expr: probe_success == 0

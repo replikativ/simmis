@@ -1,8 +1,9 @@
 # External accounts
 
-Open **Personal settings → Connections → External accounts**. Each row names a
-provider, account and permission configured by this host. Choose **Connect**,
-check all three on the [paired terminal](mcp.md#pair-a-local-reviewer) and type
+Open **Personal settings → Connections → External accounts**. Choose **Connect**
+beside a configured address. If the host lets you add accounts, enter the
+primary address and choose **Add Google account**. Check the provider, address
+and permission on the [paired terminal](mcp.md#pair-a-local-reviewer) and type
 `CONNECT`. Continue to the provider from the same browser within five minutes.
 Starting another sign-in replaces the previous attempt. Use the exact primary
 address shown. Close the provider tab after confirmation.
@@ -51,17 +52,41 @@ It requires the verified email and checks the provider account ID again on renew
 | `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
 | `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
 | `:calendar-read` | `calendar.events.readonly` | Access check and separately approved team calendar in Timelines |
-| `:drive-read` | `drive.readonly` | Check the root folder ID, preview a mapped selection and copy a reviewed batch into a draft |
+| `:drive-read` | `drive.readonly` | Browse drives and folders, refresh a private mirror or review a draft import |
 
 Calendar and Drive permissions can cover more than one calendar or folder.
 The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
 to offer. The person must own the room and approve sharing there separately.
-For [file imports](workspace-import.md#copy-through-a-connected-account), the
+For [private mirrors](workspace-import.md#private-file-mirrors), the owner
+approves each refresh. For [file imports](workspace-import.md#copy-through-a-connected-account), the
 host maps a selection to an unattached Memory. Approve each independent copy
 on the paired terminal. Disconnecting cannot recall a copy already made.
 
-The host encrypts each refresh credential separately. Keep the host key
-across restarts. Disconnect before removing an offer or rotating the client.
+The host encrypts refresh credentials and saved selections together per
+offer. Keep the host key across restarts. Disconnect before removing an offer
+or rotating the client.
 If the provider stops accepting a permission, disconnect and connect again.
-Suspending the person invalidates existing
-permissions. Approve a new schedule after reconnecting.
+Suspending the person invalidates existing permissions. Approve a new
+schedule after reconnecting.
+
+## Let a person choose Drive accounts and folders
+
+To let one paired person add several Google accounts, include this offer in
+the same private file and restart the desktop once.
+
+```clojure
+[{:person "00000000-0000-0000-0000-000000000001"
+  :permission :drive-read
+  :client-id "drive-client" :client-secret "drive-secret"}]
+```
+
+The person can add up to 32 accounts using this client. Confirm and sign in
+for each one. Google grants read access to accessible Drive files. The
+[folder picker](workspace-import.md#choose-a-private-mirror-in-settings)
+limits what Simmis mirrors. It does not narrow Google's permission.
+
+Drive uses one offer per person. Leave the account address and locations
+to the person in Settings. Mail and calendar permissions name their account
+in the host file. A [draft import](workspace-import.md#copy-through-a-connected-account)
+still binds a specific connected account, selection and destination Memory
+on the host because the copy can outlive access to its source.

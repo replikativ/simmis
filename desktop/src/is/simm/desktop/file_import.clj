@@ -2,6 +2,7 @@
   "Offer fixed copies from personal connections into standalone Memories.
    The adapter owns selection, metadata, bytes and source revision checks."
   (:require [clojure.string :as str]
+            [is.simm.desktop.file-sources :as sources]
             [hasch.core :as hasch]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git]
@@ -13,15 +14,6 @@
 (defn- check [ok]
   (when-not ok (throw (ex-info "File import unavailable" {}))))
 
-(defn- mapping [offers {:keys [connection memory selection label] :as config}]
-  (let [offer (some #(when (and (:accepts-import? %)
-                                (= connection (select-keys % [:person :provider :address]))) %) offers)]
-    (check (and (= (set (keys config)) #{:connection :memory :selection :label})
-                (string? label) (not (str/blank? label)) (<= (count label) 80)
-                (string? memory) (= memory (str (parse-uuid memory)))
-                offer ((:accepts-import? offer) selection)))
-    (assoc config :id (str (hasch/uuid config)) :target (assoc connection :permission (:permission offer)))))
-
 (defn- destination [{:keys [organization]} actor {:keys [memory target]}]
   (when (= actor (:person target))
     (org/private-file-destination @organization (parse-uuid actor) (parse-uuid memory))))
@@ -32,7 +24,7 @@
       (let [conn (file-conn memory)]
         ;; Check on use so that opening Settings does not open every mapped Memory.
         (when (hidden/some? conn)
-          (throw (ex-info "Destination has hidden files" {::hidden true})))
+          (throw (ex-info "Destination has hidden files" {::sources/hidden true})))
         {:target (assoc target :subject (:subject grant)) :revision (:revision grant)
          :destination destination :head (files/head conn)}))))
 
@@ -79,7 +71,7 @@
                   (= #{:id :revision} (set (keys data))))))
     (live!)
     (let [scan ((:transport external-accounts) (:target initial) revision allowed?)
-          plan (scan selection)
+          plan ((:import! scan) selection)
           version (str (hasch/uuid [id initial (:revision plan)]))]
       (live!)
       (if preview
@@ -88,27 +80,23 @@
         {:preview version :files (:files plan) :batches (count (:batches plan))
          :skipped (count (:skipped plan)) :max-bytes (:max-bytes plan)}))))
 
-(defn service [{:keys [file-imports account-offers external-accounts] :as host}]
+(defn- mapping [offers {:keys [connection memory selection label] :as config}]
+  (let [offer (some #(when (and (:accepts-import? %)
+                                (= (dissoc connection :address) (select-keys % [:person :provider]))) %) offers)]
+    (check (and (= #{:connection :selection :label :memory} (set (keys config)))
+                (string? label) (not (str/blank? label)) (<= (count label) 80)
+                (string? memory) (= memory (str (parse-uuid memory)))
+                offer ((:accepts-import? offer) selection)))
+    ;; Apply the adapter's own primary address validation at startup.
+    (let [account ((:for-address offer) (:address connection))]
+      (assoc config :id (str (hasch/uuid config))
+             :target (select-keys account [:person :provider :address :permission])))))
+
+(defn service [{:keys [account-offers file-imports] :as host}]
   (when (seq file-imports)
-    (let [items (mapv (partial mapping account-offers) file-imports)
-          busy (atom false)]
-      (check (apply distinct? (map :id items)))
-      {:settings (fn [actor]
-                   (not-empty
-                    (vec (for [{:keys [id label target] :as item} items
-                               :let [dest (destination host actor item)]
-                               :when dest
-                               :let [grant ((:current external-accounts) target)]
-                               :when grant]
-                           (merge (select-keys target [:address :provider])
-                                  {:id id :label label :destination (:title dest) :revision (:revision grant)})))))
-       :change! (fn [actor live? data]
-                  (if-let [item (some #(when (and (= actor (get-in % [:target :person]))
-                                                  (= (:id %) (:id data))) %) items)]
-                    (if (compare-and-set! busy false true)
-                      (try (import! host actor live? item data)
-                           (catch Exception e
-                             {:error (if (::hidden (ex-data e)) :hidden :unavailable)})
-                           (finally (reset! busy false)))
-                      {:error :busy})
-                    {:error :denied}))})))
+    (let [items (mapv (partial mapping account-offers) file-imports)]
+      (check (= (count items) (count (set (map :id items)))))
+      (sources/service host (constantly items)
+                       (fn [host actor item]
+                         (when-let [dest (destination host actor item)] {:destination (:title dest)}))
+                       import!))))

@@ -18,6 +18,24 @@ DVERGR_HOME="$(mktemp -d)" clojure -Sdeps '{:aliases {:work {:extra-paths ["../r
 
 Choose one story per attempt with the last argument. Omitting it runs `stock`.
 
+**A working week** (`week`). Choose this to run all five stories in one company.
+The days describe the sequence of work. The exercise does not advance the clock.
+It uses up to nine agent Runs and stops at the first failed stage. The report
+keeps each attempted day under `:days`, with its answers, receipts and problems.
+
+| Day | What carries forward |
+|---|---|
+| Monday | Kim and Sam review the inquiry. The accepted record is the only customer. |
+| Tuesday | Elena borrows both tools. A second request for the drill must leave both loans alone. |
+| Wednesday | Kim and Sam accept the 40-bit order from the stock simulation. Nordic quotes 2.00 per bit. |
+| Thursday | Nordic bills 40 bits at 2.25. Mira checks the bill against the accepted quantity and quote, then checks Sam’s correction. |
+| Friday | Elena returns the drill. Sam leaves the return and the holiday notice pending. After the transfer and move, Kim approves both and asks Mira for a report. |
+
+The report must end with `Monday | Ladder | Elena Example | 40 | 80.00`.
+After reopening, the evaluator checks the customer, both loan records, order,
+holiday notice, journal, balances, recurring work and Kim’s charge. People
+and supplier documents are scripted. No order is sent.
+
 **Customer inquiry** (`inquiry`). Kim posts a phone inquiry and asks Mira
 to prepare a customer record. The evaluator checks Kim’s draft before
 review. It must add one typed customer page with the right name, email and
@@ -73,8 +91,8 @@ Sam through the usual draft, proposal and acceptance commands. Nothing is
 sent to a supplier.
 
 The final EDN map includes the story, problems and score. Lending, invoice
-review and handover list each task, answer, request cards and Run receipt under `:turns`. The other
-stories give one answer and receipt with trial cards or a draft ID and path.
+review and handover list each task, answer, request cards and Run receipt under `:turns`. Stock and inquiry
+give one answer and receipt with trial cards or a draft ID and path.
 A score of 1 means all checks passed, including those after reopening. A score of 0 records a failed attempt. A setup
 error without a report is not a score. The receipt includes elapsed
 milliseconds for the agent and credit charged in microdollars at list prices.
