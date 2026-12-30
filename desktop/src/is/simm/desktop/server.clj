@@ -21,6 +21,7 @@
             [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.file-import :as file-import]
+            [is.simm.desktop.file-mirror :as file-mirror]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -358,6 +359,7 @@
         mailbox (mail/settings host actor)
         calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
         accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
+        mirrors (when-let [settings (get-in host [:mirrors :settings])] (settings actor))
         imports (when-let [settings (get-in host [:imports :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
@@ -409,6 +411,7 @@
       (:build host) (assoc :build (:build host))
       calendars (assoc-in [:settings :calendars] calendars)
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
+      mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
       imports (assoc-in [:settings :personal :file-imports] imports)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
@@ -610,8 +613,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
-      (= uri "/file-import")
-      (respond (if-let [change! (get-in host [:imports :change!])]
+      (#{"/file-import" "/file-mirror"} uri)
+      (respond (if-let [change! (get-in host [(if (= uri "/file-import") :imports :mirrors) :change!])]
                  (change! signed-in #(= signed-in (:actor (active host token))) data)
                  {:error :denied}))
       (= uri "/room-calendar")
@@ -949,7 +952,7 @@
         host (assoc host :external-accounts
                     (external/service (assoc host :wake! changed!)
                                       (:private-root host) (:credential-key host) (:account-offers host)))
-        host (assoc host :imports (file-import/service host))]
+        host (assoc host :imports (file-import/service host) :mirrors (file-mirror/service host))]
     (if (seq room-calendars)
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]
@@ -1084,6 +1087,7 @@
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
                                   :private-root path :credential-key credential-key
+                                  :file-mirrors (setting "SIMMIS_FILE_MIRRORS" vector? "a vector of private selections")
                                   :file-imports (setting "SIMMIS_FILE_IMPORTS" vector? "a vector of source mappings")
                                   :account-offers (google/account-offers (System/getenv "SIMMIS_GOOGLE_ACCOUNTS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))

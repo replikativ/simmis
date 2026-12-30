@@ -14,6 +14,9 @@ async function run() {
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     await button('Settings').click();
+    await button('Refresh private mirror').click();
+    await button('Operations / Plans / meeting.txt').click();
+    await page.getByText('two', {exact:true}).waitFor();
     await button('Preview import').click();
     await page.getByText(/1 skipped/).waitFor();
     await button('Review and copy to draft').click();

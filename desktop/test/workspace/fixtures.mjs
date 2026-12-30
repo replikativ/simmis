@@ -1,4 +1,5 @@
 // Start one isolated provider per test. Only this fixture changes remote state.
+import {files} from './files.mjs';
 import {createServer as calendarServer} from 'emulates/google-calendar/server';
 import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
@@ -56,6 +57,12 @@ async function drive() {
         q.get('supportsAllDrives') !== 'true') return res.writeHead(403).end();
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
     switch (pathname) {
+      case '/drive/v3/changes/startPageToken': return json({startPageToken:version});
+      case '/drive/v3/changes': {
+        const cursor = q.get('pageToken');
+        if (!cursor || q.get('includeRemoved') !== 'true') break;
+        return json({changes:cursor === version ? [] : [{fileId:'notes'}], newStartPageToken:version});
+      }
       case '/drive/v3/files/team': return json(root);
       case '/drive/v3/files/plans': return json(sub);
       case '/drive/v3/files':
@@ -77,7 +84,7 @@ async function drive() {
   };
 }
 
-const fixture = await ({calendar, drive})[process.argv[2]]();
+const fixture = await ({calendar, drive, graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
 const input = createInterface({input:process.stdin});
 console.log(JSON.stringify(fixture.setup));
 try {
