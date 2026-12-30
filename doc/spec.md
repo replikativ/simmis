@@ -534,6 +534,8 @@ file would be exported from, so every part of the tree has a place in the text:
   that stand in a message the reader can see, and never for one inside a private network.
   A video plays only after a click, which contacts YouTube.
   `server_test/a-linked-page-has-a-card`, `link_card_test/only-public-sites-are-asked`, `link_card_test/a-site-is-asked-once`
+* **E19** A message is Markdown, as written. The box shows its formatting while one types, and changes nothing about it.
+  `server_test/a-message-looks-as-it-will-while-typing`
 
 ## Decisions
 

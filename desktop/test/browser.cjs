@@ -115,7 +115,7 @@ async function composerTest(page) {
   const requests=[];
   page.on('request', r=>requests.push(new URL(r.url()).pathname));
   const result=await page.evaluate(async () => {
-    const box=document.querySelector('.message-composer textarea');
+    const box=document.querySelector('.message-composer simmis-message-box');
     const log=document.querySelector('.conversation-scroll');
     const rows=Array.from(log.querySelectorAll('[data-message]'));
     const counts={}, restore=[];
@@ -141,26 +141,26 @@ async function composerTest(page) {
     await frame();
     restore.forEach(f=>f());
     return {counts,keys:times.length,ms:times.reduce((a,b)=>a+b,0),max:Math.max(...times),
-      stable:rows.every(n=>log.contains(n)) && box===document.activeElement};
+      stable:rows.every(n=>log.contains(n)) && box.contains(document.activeElement)};
   });
   console.log('Typing in 50-message room',result,requests);
   assert.ok(result.stable);
   assert.ok(Object.values(result.counts).every(n=>n===0));
   assert.ok(!requests.includes('/command'));
-  assert.equal(await input.inputValue(),'typing a short sentence');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'typing a short sentence');
   await input.fill('@gu');
   await input.press('Enter');
-  assert.equal(await input.inputValue(),'@guide ');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'@guide ');
   await input.fill('/res');
   await input.press('Enter');
-  assert.equal(await input.inputValue(),'@guide research ');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'@guide research ');
   await input.fill('keep this draft');
   const row=page.locator('[data-message]').first();
   await row.hover();
   await row.getByRole('button',{name:'Reply',exact:true}).click();
-  assert.equal(await input.inputValue(),'keep this draft');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'keep this draft');
   await page.getByRole('button',{name:/Reply to .*cancel/}).click();
-  assert.equal(await input.inputValue(),'keep this draft');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'keep this draft');
   // Hold the command while another edit supersedes its draft.
   let release;
   const gate=new Promise(resolve=>{release=resolve;});
@@ -177,13 +177,13 @@ async function composerTest(page) {
   } finally { release(); }
   await page.locator('[data-message]').getByText(sent,{exact:true}).waitFor();
   await page.waitForFunction(()=>!document.querySelector('.message-composer .desk-action').disabled);
-  assert.equal(await input.inputValue(),'new draft still here');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'new draft still here');
   await page.getByRole('link',{name:'Team room',exact:true}).click();
   await page.getByRole('heading',{name:'Team room',exact:true}).waitFor();
-  assert.equal(await input.inputValue(),'');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'');
   await page.getByRole('link',{name:'Research studio',exact:true}).click();
   await page.getByRole('heading',{name:'Research studio',exact:true}).waitFor();
-  assert.equal(await input.inputValue(),'new draft still here');
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'new draft still here');
   console.log('Completion, reply, immediate send, delayed acknowledgement and room switching passed');
 }
 
@@ -767,13 +767,13 @@ async function transcript(p) {
   const search=composer.getByLabel('Search files to cite');
   await search.fill('Calculation');await search.press('Enter');
   await composer.getByRole('button',{name:'Experiments/Calculation.md',exact:true}).click();
-  assert.match(await composer.locator('textarea').inputValue(),/simmis:memory\/[0-9a-f-]{36}\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
+  assert.match(await composer.locator('simmis-message-box').evaluate(n=>n.value),/simmis:memory\/[0-9a-f-]{36}\/\d+\/[0-9a-f-]+\/Experiments%2FCalculation.md/);
   await composer.getByRole('button',{name:'Attach file'}).click();
   const [chooser] = await Promise.all([p.waitForEvent('filechooser'),
     composer.getByRole('button',{name:'Upload and attach'}).click()]);
   await chooser.setFiles({name:'Plan.txt',mimeType:'text/plain',buffer:Buffer.from('One small step')});
-  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt\n'));
-  assert.match(await composer.locator('textarea').inputValue(),/Calculation.md\nsimmis:memory\/[0-9a-f-]{36}\//);
+  await p.waitForFunction(()=>document.querySelector('.message-composer simmis-message-box').value.endsWith('/Plan.txt\n'));
+  assert.match(await composer.locator('simmis-message-box').evaluate(n=>n.value),/Calculation.md\nsimmis:memory\/[0-9a-f-]{36}\//);
   assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].chat.at(-1).text,label+' live');
   const dropped=await p.evaluateHandle(()=>{
     const transfer=new DataTransfer();
@@ -783,13 +783,13 @@ async function transcript(p) {
   p.once('dialog',d=>d.accept());
   await composer.dispatchEvent('dragover',{dataTransfer:dropped});
   await composer.dispatchEvent('drop',{dataTransfer:dropped});
-  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Second.txt\n'));
-  assert.match(await composer.locator('textarea').inputValue(),/First.txt\nsimmis:memory\/[0-9a-f-]{36}\//);
+  await p.waitForFunction(()=>document.querySelector('.message-composer simmis-message-box').value.endsWith('/Second.txt\n'));
+  assert.match(await composer.locator('simmis-message-box').evaluate(n=>n.value),/First.txt\nsimmis:memory\/[0-9a-f-]{36}\//);
   assert.equal(mcp([['workspace',{room:STUDIO}]],true)[0].chat.at(-1).text,label+' live');
   const browse=p.getByLabel('Browse Research studio',{exact:true});
   if ((await browse.getAttribute('aria-expanded'))!=='true') await browse.click();
-  await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('textarea'));
-  await p.waitForFunction(()=>document.querySelector('.message-composer textarea').value.endsWith('/Plan.txt\n'));
+  await p.locator('.directory [data-file="Plan.txt"]').dragTo(composer.locator('simmis-message-box'));
+  await p.waitForFunction(()=>document.querySelector('.message-composer simmis-message-box').value.endsWith('/Plan.txt\n'));
   console.log('Pinned history, arrival during reading, Markdown and draft-only attachments passed');
 }
 
@@ -1203,7 +1203,7 @@ async function typingWhileRedrawn(page) {
   await input.press('Control+End');
   await page.keyboard.type(text, {delay:3});
   await page.evaluate(() => clearInterval(window.redraws));
-  assert.equal(await input.inputValue(), text);
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value), text);
   await input.fill('');
   console.log('Typing on while the box is redrawn passed');
 }
@@ -1224,9 +1224,11 @@ async function pastedPicture(page) {
     box.dispatchEvent(event);
     return event.defaultPrevented;
   }, kinds);
-  assert.equal(await paste(['text','image']),false,'text from an office program is pasted as text');
+  await paste(['text','image']);
+  assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'Just text','text from an office program is pasted as text');
+  await input.fill('');
   assert.equal(await paste(['image']),true);
-  await page.waitForFunction(() => /simmis:memory\/\S*Pictures%2F\S+\.png/.test(document.querySelector('[aria-label="Team message"]').value));
+  await page.waitForFunction(() => /simmis:memory\/\S*Pictures%2F\S+\.png/.test(document.querySelector('simmis-message-box').value));
   await input.press('Control+End');
   await page.keyboard.type('What is due?');
   await input.press('Enter');
@@ -1660,7 +1662,7 @@ async function collaboration(page, restored) {
   assert.equal(await page.getByRole('button',{name:'Markdown',exact:true}).count(),0);
   await page.getByLabel('Document actions').click();
   await click('Discuss revision');
-  assert.match(await page.getByLabel('Team message').inputValue(),/^simmis:memory\//);
+  assert.match(await page.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value),/^simmis:memory\//);
   await click('Post message');
   const citation=page.getByRole('button',{name:'Open revision · Notes.md',exact:true}).first();
   const [note] = await Promise.all([page.waitForEvent('download'),
@@ -1716,10 +1718,10 @@ async function collaboration(page, restored) {
   await context.click();
   await page.getByLabel('Team message').fill('@gu');
   await page.getByLabel('Team message').press('Enter');
-  assert.equal(await page.getByLabel('Team message').inputValue(),'@guide ');
+  assert.equal(await page.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value),'@guide ');
   await page.getByLabel('Team message').fill('/res');
   await page.getByLabel('Team message').press('Enter');
-  assert.equal(await page.getByLabel('Team message').inputValue(),'@guide research ');
+  assert.equal(await page.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value),'@guide research ');
   await page.getByLabel('Team message').fill('@guide research callback delays');
   await click('Post message');
   await page.locator('[data-message]').getByText(/Research plan — callback delays/).first().waitFor();
@@ -1762,7 +1764,7 @@ async function collaboration(page, restored) {
   await click('Join columns');
   await click('Chat');
   await page.locator('.conversation-scroll').waitFor();
-  assert.equal(await draft.inputValue(),'Pending room note');
+  assert.equal(await draft.evaluate(n=>n.closest('simmis-message-box').value),'Pending room note');
   await draft.fill('');
   console.log('Room source, inspected SCI Guide, pause, research and independent thread panes passed');
 }
@@ -2111,7 +2113,7 @@ async function assistants(page, restored) {
     assert.equal(await page.getByRole('button',{name:/Rehearse with|Ask @var via/}).count(),0);
     await input.fill('@va');
     await input.press('Enter');
-    assert.equal(await input.inputValue(),'@var ');
+    assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'@var ');
     await input.fill('@var review my meeting notes');
     await page.getByRole('button',{name:'Send to Vár'}).waitFor();
     await input.press('Enter');
@@ -2134,7 +2136,7 @@ async function assistants(page, restored) {
     await page.getByText(/Action refused · unknown-mention/).first().waitFor();
     await input.fill('Please @ad');
     await input.press('Enter');
-    assert.equal(await input.inputValue(),'Please @ada ');
+    assert.equal(await input.evaluate(n=>n.closest('simmis-message-box').value),'Please @ada ');
     await input.fill('Please @ada review the draft');
     await input.press('Enter');
   }
@@ -2555,7 +2557,7 @@ async function team(context, page, button, restored) {
     });
     assert.equal(await peer.getByRole('button',{name:'Unpin Team room · Memory'}).count(),0);
     assert.equal(await peer.getByText(checklist,{exact:true}).count(),0);
-    assert.equal(await peer.getByLabel('Team message').inputValue(),'Private draft retained');
+    assert.equal(await peer.getByLabel('Team message').evaluate(n=>n.closest('simmis-message-box').value),'Private draft retained');
     await button('System settings').click();
     await page.getByText('Template for new rooms').waitFor();
     await button('Close System').click();

@@ -69,6 +69,13 @@ Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
 activity, credit and attached Memories. Use the sliders icon for settings.
 
+## Write a message
+
+Bold text, lists, code and links look like that while you write. Use the buttons below the box, or Ctrl+B, Ctrl+I,
+Ctrl+E for code and Ctrl+K for a link. Text copied from a web page or a document keeps its formatting. Paste an address over selected words
+to link them. The message itself is Markdown, whose marks show on the line of the cursor, so you can type them, too.
+Enter sends, and Shift+Enter begins a new line.
+
 ## Links
 
 A web address in a message opens in a new tab. Under a message that a person wrote, up to three
