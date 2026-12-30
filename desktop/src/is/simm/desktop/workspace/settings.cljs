@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.memory.git :as git]
+            [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.ui.controls :as ui]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.workspace.navigation :as navigation]
@@ -494,8 +495,9 @@
 
 (defn- add-account [{:keys [id label description password? permission]} accounts reply dispatch!]
   (let [result (when (= id (:selection reply)) reply)]
-    (el/div {:key id}
-      (el/p {} (str label " · " description))
+    (el/div {:key id :class "connection-permission"}
+      (el/strong {} label)
+      (el/p {} description)
       (el/form {:class "settings-rename"
                 :on-submit (fn [event]
                              (.preventDefault event)
@@ -521,10 +523,10 @@
         visit! #(send! {:action :browse :page page :step %})]
     (el/div {}
       (when-not page
-        (el/button {:disabled (boolean (:pending reply)) :on-click #(send! {:action :browse})}
+        (el/button {:class "mirror-primary" :disabled (boolean (:pending reply)) :on-click #(send! {:action :browse})}
           "Choose a drive or folder"))
       (when pending (el/span {:role "status"} "Checking your selection…"))
-      (when changed (el/span {:role "status"} "Mirror saved. Review its first refresh below."))
+      (when changed (el/p {:role "status"} "Mirror saved. Refresh it below to see its files."))
       (when error (el/p {:role "alert"} "Could not use that selection. Check existing mirrors or choose again."))
       (when page
         (el/div {:class "mirror-picker" :key page}
@@ -539,8 +541,9 @@
                                    (.preventDefault event)
                                    (let [fields (js/FormData. (.-currentTarget event))]
                                      (send! {:action :save :page page :label (str/trim (.get fields "label"))})))}
-              (el/input {:name "label" :aria-label "Mirror name" :maxlength 80 :required true
-                         :value (subs (peek path) 0 (min 80 (count (peek path))))})
+              (el/label {} "Mirror name"
+                (el/input {:name "label" :aria-label "Mirror name" :maxlength 80 :required true
+                           :value (subs (peek path) 0 (min 80 (count (peek path))))}))
               (el/button {:type "submit"} "Save private mirror")))
           (el/p {} (if (seq path)
                      "Save this location including its subfolders, or open a folder below. Saving downloads no files."
@@ -552,26 +555,30 @@
           (when more? (el/button {:on-click #(visit! :more)} "Show next page")))))))
 
 (defn- external-accounts [accounts reply mirror-reply dispatch!]
-  (el/section {}
+  (el/section {:class "connections"}
     (el/strong {} "External accounts")
-    (el/p {:class "team-note"}
-      (str (if (some :password? accounts)
-             "Confirm with your Simmis password, then sign in with the provider. "
-             "Confirm each permission on your paired terminal, then sign in. ")
-           "Access stays on this host after sign-out. Connecting alone starts no sync and shares nothing."))
+    (el/p {:class "connection-note"} "Each permission stays active after sign-out. Connecting an account alone never syncs or shares files.")
     (mapv (fn [{:keys [id label address description revision] :as account}]
             (let [result (when (= id (:selection reply)) reply)
-                  change! #(dispatch! [:external-account (assoc (select-keys account [:id :revision]) :action %)])
+                  change! (fn [action]
+                            (when (or (not= :remove action)
+                                      (js/confirm (str "Disconnect " label " · " address "?\n" description
+                                                       (when (:picker? account)
+                                                         "\nThis removes every mirror on this permission. Encrypted history stays on the host."))))
+                              (dispatch! [:external-account (assoc (select-keys account [:id :revision]) :action action)])))
                   button (fn [action text]
                            (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                                        :on-click #(change! action)} text))]
-              (el/div {:key id}
-                (el/p {} (str label " · " address " · " description))
+              (el/div {:key id :class "connection-permission" :role "group"
+                       :aria-label (str label " · " address " · " description)}
+                (el/strong {} (str label " · " address))
+                (el/p {} description)
                 (if revision
                   (el/div {}
-                    (button :check "Check connection")
-                    (button :remove "Disconnect here")
                     (when (:picker? account) (file-picker account mirror-reply dispatch!))
+                    (el/div {:class "connection-actions"}
+                      (button :check "Check connection")
+                      (button :remove "Disconnect here"))
                     (when (= revision (:checked result)) (el/span {:role "status"} "Connection verified.")))
                   (el/div {}
                     (when (:url result)
@@ -583,8 +590,19 @@
                 (when (:error result)
                   (el/p {:role "alert"} "Could not confirm this permission. Check the account or reconnect.")))))
           (remove :add? accounts))
-    (mapv #(add-account % accounts reply dispatch!) (filter :add? accounts))
-    (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
+    (when-let [offers (seq (filter :add? accounts))]
+      (let [choices (el/div {}
+                      (el/p {:class "connection-note"}
+                        (if (some :password? offers)
+                          "Confirm each permission with your Simmis password, then sign in with the provider."
+                          "Confirm each permission on your paired terminal, then sign in with the provider."))
+                      (mapv #(add-account % accounts reply dispatch!) offers))]
+        (if (some :revision accounts)
+          (el/element :details {}
+            (el/element :summary {} "Add account or permission")
+            choices)
+          choices)))
+    (el/p {:class "connection-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
 (defn- share-version [rooms item {:keys [head review display files shared]} send!]
   (cond
@@ -603,7 +621,8 @@
                              (.preventDefault event)
                              (send! (confirmation event {:action :share :review review})))}
         (when (:password? item) (confirm-password))
-        (el/button {:type "submit"} "Share this version")))
+        (el/button {:type "submit"} "Share this version")
+        (el/button {:type "button" :on-click #(send! {:action :close-review})} "Cancel sharing")))
     (and head (seq rooms) (some (complement :skipped) files))
     (el/form {:class "settings-rename"
               :on-submit (fn [event]
@@ -621,10 +640,10 @@
     schedule
     (let [{:keys [until approval failed? last-success next storage-error?]} schedule]
       (el/div {}
-        (el/p {} (str "Every 15 minutes until " (.toLocaleString (js/Date. until))
+        (el/p {} (str "Scheduled checks until " (.toLocaleString (js/Date. until))
                       (if (< next until)
                         (str ". Next check due " (.toLocaleString (js/Date. next)))
-                        ". No further checks due")
+                        ". No further periodic checks due")
                       (when storage-error? ". Could not save schedule progress. Will retry.")
                       (when last-success (str ". Last refreshed " (.toLocaleString (js/Date. last-success))))
                       (when failed? ". Last attempt failed. Will retry.")))
@@ -632,7 +651,7 @@
     :else
     (el/element :details {}
       (el/element :summary {} "Schedule private refreshes")
-      (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. New versions stay private and end any room access to earlier versions.")
+      (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. When configured, Dropbox notifications can trigger earlier checks. New versions stay private and end any room access to earlier versions.")
       (el/form {:class "settings-rename"
                 :on-submit (fn [event]
                              (.preventDefault event)
@@ -640,8 +659,24 @@
         (when password? (confirm-password))
         (el/button {:type "submit"} "Start scheduled refresh")))))
 
-(defn- mirror-proposal [{:keys [password?]} {:keys [head editable text proposal change-id exported]} send!]
+(defn- publication-label [state]
+  (case state
+    :synced "Synced"
+    :conflict "Conflict"
+    :awaiting-upload "Awaiting upload"
+    :unverified "Sync unverified"
+    nil))
+
+(defn- mirror-proposal [{:keys [password? publish?]}
+                        {:keys [head editable text proposal change-id exported publication]} send!]
   (cond
+    publication
+    (el/p {:role "status"}
+      (case publication
+        :awaiting-upload "Merged locally. Open the file marked Awaiting upload to download your version. Refresh if the list is missing."
+        :synced "Merged and synced. The provider returned the accepted file."
+        :conflict "Merged locally. The provider file changed or refused the update. Check the current file before proposing again."
+        "Merged locally. Sync unverified. Refresh to check before making another proposal."))
     exported
     (el/div {}
       (el/p {:role "status"} "Proposal approved for download. The cloud file is unchanged.")
@@ -649,21 +684,42 @@
              :href (str "data:application/json;charset=utf-8," (js/encodeURIComponent exported))}
         "Download reviewed proposal"))
     proposal
-    (el/div {}
-      (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
-      (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
-      (when-let [drive (get-in proposal [:location :drive])]
-        (el/p {} (str "Drive ID " drive)))
-      (el/p {} "Current text")
-      (el/pre {} (:before proposal))
-      (el/p {} "Proposed text")
-      (el/pre {} (:after proposal))
-      (el/p {} "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider.")
-      (el/form {:on-submit (fn [event]
-                             (.preventDefault event)
-                             (send! (confirmation event {:action :export-proposal :change-id change-id})))}
-        (when password? (confirm-password))
-        (el/button {:type "submit"} "Approve for download")))
+    (let [[decision label] (case (:action proposal)
+                             "file-merge-v1" [:merge-proposal "Merge and sync"]
+                             "file-manual-v1" [:merge-manual "Merge for manual upload"]
+                             "file-proposal-v1" [:export-proposal "Approve for download"])]
+      (el/div {:class "mirror-review"}
+        (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
+        (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
+        (when-let [drive (get-in proposal [:location :drive])]
+          (el/p {} (str "Drive ID " drive)))
+        (when-let [{:keys [title memory path revision]} (:source proposal)]
+          (el/p {} (str "From " title " (" memory ") · " path " · " revision)))
+        (if-let [filename (:filename proposal)]
+          (el/div {}
+            (el/p {} (str "Replacement · " filename " · The destination keeps its name."))
+            (mapv (fn [[label {:keys [bytes sha256]}]]
+                    (el/p {:key label :style {:overflow-wrap "anywhere"}}
+                      (str label " · " bytes " bytes · SHA-256 " sha256)))
+                  [["Current" (:before proposal)] ["Proposed" (:after proposal)]]))
+          (el/div {:class "mirror-comparison"}
+            (el/div {} (el/strong {} "Current text") (el/pre {} (:before proposal)))
+            (el/div {} (el/strong {} "Proposed text") (el/pre {} (:after proposal)))))
+        (el/p {} (case decision
+                   :merge-manual
+                   "Merge into this private mirror and end previous room sharing. You upload the file yourself. Simmis checks it on refresh."
+                   :merge-proposal
+                   (str "Merge into this private mirror, end previous room sharing, replace the file at "
+                        (name (:provider proposal)) " for " (:address proposal) " and refresh the mirror.")
+                   "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider."))
+        (el/form {:class "settings-rename"
+                  :on-submit (fn [event]
+                               (.preventDefault event)
+                               (send! (confirmation event {:action decision :change-id change-id})))}
+          (when password? (confirm-password))
+          (el/button {:class "mirror-primary" :type "submit"} label)
+          (el/button {:type "button" :on-click #(send! {:head head :file (:file proposal)})}
+            "Back to file"))))
     editable
     (el/element :details {}
       (el/element :summary {} "Propose a text change")
@@ -671,36 +727,159 @@
       (el/form {:autocomplete "off"
                 :on-submit (fn [event]
                              (.preventDefault event)
-                             (send! {:action :propose :head head :file (:id editable)
-                                     :text (.get (js/FormData. (.-currentTarget event)) "replacement")}))}
+                             (send! (cond-> {:action :propose :head head :file (:id editable)
+                                             :text (.get (js/FormData. (.-currentTarget event)) "replacement")}
+                                      (= "merge" (some-> event .-submitter .-value))
+                                      (assoc (if publish? :publish? :manual?) true))))}
         (el/label {} "Proposed text"
           (el/textarea {:name "replacement" :required true :rows 6 :maxlength 8192 :spellcheck "false"
                         :ref (fn [^js node] (when node (set! (.-defaultValue node) text)))}))
-        (el/button {:type "submit"} "Review text change")))))
+        (el/button {:type "submit" :value "merge"} (if publish? "Review for sync" "Review for manual upload"))
+        (el/button {:type "submit" :value "download"} "Review for download")))))
 
-(defn- file-mirrors [offers rooms reply dispatch!]
-  (el/section {}
+(defn- mirror-memory [item memories request filename send!]
+  (when (seq memories)
+    (el/element :details {}
+      (el/element :summary {} "Work in a Memory")
+      (el/p {} "A draft keeps an independent copy. It survives disconnect and can be shared later. Accepting it changes only the Memory.")
+      (el/form {:on-submit
+                (fn [event]
+                  (.preventDefault event)
+                  (let [fields (js/FormData. (.-currentTarget event))
+                        target (assoc request :memory (.get fields "memory") :path (.get fields "path"))]
+                    (if (= "publish" (some-> event .-submitter .-value))
+                      (send! (assoc target :action :propose (if (:publish? item) :publish? :manual?) true))
+                      (send! (confirmation event (assoc target :action :copy-draft))))))}
+        (el/label {} "Private Memory"
+          (el/element :select {:name "memory" :aria-label "Private Memory" :required true}
+            (let [counts (frequencies (map :title memories))]
+              (mapv (fn [{:keys [title id]}]
+                      (el/element :option {:key id :value id}
+                        (if (> (counts title) 1) (str title " · " id) title)))
+                    memories))))
+        (el/label {} "File path in Memory"
+          (el/input {:name "path" :required true :maxlength 512
+                     :ref (fn [^js node] (when node (set! (.-defaultValue node) filename)))}))
+        (when (:password? item) (confirm-password))
+        (el/button {:type "submit"} "Copy to new draft")
+        (el/button {:type "submit" :value "publish" :formnovalidate true}
+          (if (:publish? item) "Review accepted file for sync" "Review accepted file for manual upload"))))))
+
+(defn- mirror-file [item memories {:keys [original head attempt local-size accepted-text] :as result} send!]
+  (when original
+    (let [request {:head head :file (:id original)}
+          decide #(send! (merge request {:attempt attempt} %))]
+      (el/div {:class "mirror-file"}
+        (el/strong {} (str (str/join " / " (:path original)) " · " (:size result) " bytes"))
+        (el/p {} (str "File ID " (:id original) " · Current revision " (:version original)))
+        (when attempt
+          (el/p {:class "mirror-notice" :role "status"}
+            (case (:local-state result)
+              :awaiting-upload "Awaiting upload. Download the local version. Check for newer edits before updating the original file, then refresh to verify."
+              :conflict "Conflict. Both versions are available. Compare or download them before choosing which to keep."
+              "Sync unverified. Refresh to check the provider before trying again.")))
+        (el/div {:class (when attempt "mirror-comparison")}
+          (el/div {}
+            (when attempt (el/strong {} "At provider"))
+            (when (:truncated? result)
+              (el/p {} "Partial preview. Download the provider version to compare the whole file."))
+            (when-let [text (:text result)] (el/pre {} text))
+            (el/button {:on-click #(decide {:action :download :side :provider})} "Download provider version"))
+          (when attempt
+            (el/div {}
+              (el/strong {} (str "Accepted locally · " local-size " bytes"))
+              (when accepted-text (el/pre {} accepted-text))
+              (el/button {:on-click #(decide {:action :download :side :local})} "Download local version"))))
+        (when attempt
+          (el/div {:class "mirror-decisions"}
+            (el/button {:on-click #(when (js/confirm "Keep the provider version and close this attempt? The local version stays in private history.")
+                                     (decide {:action :keep-provider}))} "Keep provider version")
+            (when (:publish? item)
+              (el/button {:on-click #(decide {:action :propose :publish? true})} "Review local version for sync"))))
+        (mirror-memory item memories request (:name result) send!)
+        (el/element :details {}
+          (el/element :summary {} (if (:publish? item) "Replace with a file" "Prepare a file for manual upload"))
+          (el/p {} "Choose any file up to 16 MiB. Check its name, size and checksum before merging.")
+          (el/element :input
+            {:type "file" :aria-label "Replacement file"
+             :on-change (fn [event]
+                          (let [input (.-target event) file (aget (.-files input) 0)]
+                            (set! (.-value input) "")
+                            (when file
+                              (if (> (.-size file) 16777216)
+                                (js/alert "Choose a file up to 16 MiB.")
+                                (transfer/read-file! file
+                                  (fn [{:keys [base64 path]}]
+                                    (when (.-isConnected input)
+                                      (send! (assoc request :action :propose :base64 base64 :filename path
+                                                    (if (:publish? item) :publish? :manual?) true))))
+                                  (fn [_] (js/alert "Could not read the selected file.")))))))}))))))
+
+(defn- mirror-list [{:keys [files head query view-id updated? unresolved] :as result} send! dispatch!]
+  (let [needs-attention? #(#{:awaiting-upload :conflict :unverified} (:publication %))
+        waiting (filterv needs-attention? files)
+        rows (if (seq waiting) (into waiting (remove needs-attention?) files) files)
+        path #(str/join " / " (conj (:folders %) (:name %)))
+        term (str/lower-case (str/trim (or query "")))
+        shown (if (empty? term) rows
+                  (filterv #(str/includes? (str/lower-case (str/join "/" (conj (:folders %) (:name %)))) term) rows))]
+    (el/div {:class "mirror-list"}
+      (when (pos? (or unresolved 0))
+        (el/p {:role "alert" :class "mirror-notice"}
+          (str "Unresolved local changes · " unresolved
+               (when (< (count (remove :skipped waiting)) unresolved)
+                 ". Some originals are missing or restricted. Restore access to the original files and refresh. A new file with the same name cannot resolve a change."))))
+      (el/p {:role "status"} (str (if updated? "New version" "Current provider files")
+                                  " · " (count files) (if (= 1 (count files)) " entry" " entries")
+                                  " · Preview closes in one minute"))
+      (when (and (:name result) (not (:original result)))
+        (el/div {}
+          (el/strong {} (str (:name result) " · " (:size result) " bytes"))
+          (when (:truncated? result) (el/p {} "Partial preview. Open the original at the provider to see the whole file."))
+          (el/pre {} (or (:text result) "No plain text preview."))))
+      (when (seq files)
+        (el/input {:type "search" :aria-label "Filter mirror files" :placeholder "Filter by folder or file name"
+                   :key (str view-id) :maxlength 512
+                   :on-input #(dispatch! [:mirror-filter view-id (.. % -target -value)])}))
+      (when (and (seq files) (empty? shown))
+        (el/p {:role "status"} "No matching files. Clear the filter to see all files."))
+      (el/div {:class "mirror-rows"}
+        (mapv (fn [{:keys [id skipped publication] :as file}]
+                (let [title (str (path file) (when publication (str " · " (publication-label publication))))]
+                  (if skipped
+                    (el/span {:key id :class (when (needs-attention? file) "mirror-action-needed")}
+                      (str title " · skipped (" (name skipped) ")"))
+                    (el/button {:key id :class (if (needs-attention? file) "mirror-action-needed" "thread-action")
+                                :on-click #(send! {:head head :file id})} title)))) shown)))))
+
+(defn- file-mirrors [offers rooms memories reply dispatch!]
+  (el/section {:class "file-mirrors"}
     (el/strong {} "Private file mirrors")
-    (el/p {:class "team-note"}
-      "Confirm each refresh to download and keep private versions on this host. Disconnecting ends access. Encrypted versions stay on this host.")
+    (el/p {:class "connection-note"}
+      "Refresh to check for changes and keep private versions on this host. Disconnecting ends access. Encrypted history stays here.")
     (mapv
       (fn [{:keys [id revision label address provider] :as item}]
         (let [result (when (and (= id (:selection reply)) (= revision (:grant reply))) reply)
-              send! #(dispatch! [:file-mirror (merge (select-keys item [:id :revision]) %)])]
-          (el/div {:key id}
-            (el/p {} (str label " · " (name provider) " · " address))
-            (el/form {:class "settings-rename"
-                      :on-submit (fn [event]
-                                   (.preventDefault event)
-                                   (send! (confirmation event {})))}
-              (when (:password? item) (confirm-password))
-              (el/button {:type "submit" :class "thread-action" :disabled (boolean (:pending reply))}
-                "Refresh private mirror"))
-            (mirror-schedule item send!)
-            (el/button {:disabled (boolean (:pending reply))
-                        :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
-                                     (send! {:action :forget}))}
-              "Remove mirror")
+              reviewing? (or (:proposal result) (:review result))
+              send! (fn [data]
+                      (let [request (merge (select-keys item [:id :revision]) data)]
+                        (case (:action data)
+                          :download (dispatch! [:mirror-download request (str (when (= :local (:side data)) "local-") (:name result))])
+                          :close-review (dispatch! [:close-picker])
+                          (dispatch! [:file-mirror request]))))]
+          (el/div {:key id :class "mirror-location" :role "group" :aria-label (str label " · " address)}
+            (el/div {:class "mirror-heading"}
+              (el/strong {} label)
+              (el/span {} (if (:publish? item) "Merge and sync available" "Manual upload")))
+            (el/p {} (str (name provider) " · " address))
+            (when-not reviewing?
+              (el/form {:class "settings-rename"
+                        :on-submit (fn [event]
+                                     (.preventDefault event)
+                                     (send! (confirmation event {})))}
+                (when (:password? item) (confirm-password))
+                (el/button {:type "submit" :class "mirror-primary" :disabled (boolean (:pending reply))}
+                  "Refresh private mirror")))
             (when (:pending result) (el/p {:role "status"} (if (:password? item) "Checking access…" "Checking access. Confirm any refresh on your paired terminal.")))
             (when-let [error (:error result)]
               (el/p {:role "alert"}
@@ -710,23 +889,23 @@
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))
             (share-version rooms item result send!)
+            (when (:resolved result) (el/p {:role "status"} "Provider version kept. Refresh to see the current files."))
+            (when-let [{:keys [memory proposal]} (:receipt result)]
+              (el/button {:on-click #(dispatch! [:layout :open (layout/proposal-tab memory proposal)])}
+                "Open file draft"))
+            (mirror-file item memories result send!)
             (mirror-proposal item result send!)
-            (when-let [rows (:files result)]
-              (el/div {}
-                (el/p {:role "status"} (str (if (:updated? result) "New version" "Up to date")
-                                            " · " (count rows) " entries · preview closes in one minute"))
-                (when (:name result)
-                  (el/div {}
-                    (el/strong {} (str (:name result) " · " (:size result) " bytes"))
-                    (el/pre {} (or (:text result) "No plain text preview."))))
-                (mapv (fn [{:keys [id folders name skipped]}]
-                        (let [title (str/join " / " (conj folders name))]
-                          (el/div {:key id}
-                            (if skipped
-                              (el/span {} (str title " · skipped (" (cljs.core/name skipped) ")"))
-                              (el/button {:class "thread-action"
-                                          :on-click #(send! {:head (:head result) :file id})} title)))))
-                      rows))))))
+            (when (:files result) (mirror-list result send! dispatch!))
+            (when-not reviewing?
+              (mirror-schedule item send!))
+            (when-not reviewing?
+              (el/element :details {}
+                (el/element :summary {} "Manage mirror")
+                (el/p {} "Removing this mirror ends access. Selecting it again starts a new history.")
+                (el/button {:disabled (boolean (:pending reply))
+                            :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
+                                         (send! {:action :forget}))}
+                  "Remove mirror"))))))
       offers)))
 
 (defn- file-imports [offers reply dispatch!]
@@ -943,7 +1122,7 @@
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-mirrors personal))]
-        (file-mirrors offers (:mirror-rooms state) (:mirror-reply state) dispatch!))
+        (file-mirrors offers (:mirror-rooms state) (:mirror-memories personal) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-imports personal))]
         (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]

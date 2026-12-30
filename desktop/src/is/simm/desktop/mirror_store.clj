@@ -44,9 +44,11 @@
               open #(sealed/unseal-bytes credential-key (scope %1) %2)
               read! #(open (purpose %) (repo/read-at conn head (path (:id %))))
               seal #(sealed/seal-bytes credential-key (scope %1) %2)
-              cursor (:mirror/cursor (d/entity @conn [:mirror/key "current"]))]
+              cursor (:mirror/cursor (d/entity @conn [:mirror/key "current"]))
+              receipts (:mirror/cursor (d/entity @conn [:mirror/key "receipts"]))]
           (check (= (some? head) (some? cursor)))
           (f {:conn conn :head head :seal seal :open open :read! read!
+              :receipts (if receipts (edn/read-string (String. ^bytes (open "receipts" receipts) "UTF-8")) {})
               :rows (when head (edn/read-string (String. ^bytes (open "manifest" (repo/read-at conn head "manifest")) "UTF-8")))
               :cursor (when cursor
                         (edn/read-string (String. ^bytes (sealed/unseal-bytes credential-key (scope "cursor") cursor)
@@ -56,8 +58,92 @@
 (defn- encode [data]
   (.getBytes ^String (binding [*print-length* nil *print-level* nil] (pr-str data)) "UTF-8"))
 
-(defn- publish [db plan cursor]
-  (conj (repo/prepared-commit-tx db plan) {:mirror/key "current" :mirror/cursor cursor}))
+(defn- receipts-tx [seal receipts]
+  {:mirror/key "receipts" :mirror/cursor (seal "receipts" (encode receipts))})
+
+(defn- publish [db plan updates]
+  (into (repo/prepared-commit-tx db plan) updates))
+
+(defn fingerprint [^bytes data]
+  {:bytes (alength data)
+   :sha256 (.formatHex (java.util.HexFormat/of)
+                       (.digest (java.security.MessageDigest/getInstance "SHA-256") data))})
+
+(defn accept!
+  "Commit the reviewed bytes and the single attempt together. Leave the
+   provider cursor at its last observation. A local payload never qualifies
+   for reuse as a downloaded revision, even after an interrupted upload."
+  [host binding display live! invalidate!]
+  (with-store host binding
+    (fn [{:keys [conn head seal rows receipts read!]}]
+      (let [{:keys [file version before after content]} display
+            row (some #(when (= file (:id %)) %) rows)
+            _ (check (and (= (:head display) (str head)) (= version (:version row))
+                          (= 2 (:payload row)) (not (:export row))
+                          (= before (if content (fingerprint (read! row)) (files/decode (read! row))))))
+            data (or content (.getBytes ^String after "UTF-8"))
+            _ (check (and (<= (alength ^bytes data) files/max-bytes)
+                          (or (nil? content) (= after (fingerprint data)))
+                          (<= (+ (alength ^bytes data) (reduce + 0 (keep :max-bytes (remove #{row} rows))))
+                              (* 1024 1024 1024))))
+            local (assoc row :payload (random-uuid) :max-bytes (alength data))
+            manifest (mapv #(if (= row %) local %) rows)
+            plan (repo/prepare-files conn {(path file) (seal (purpose local) data)
+                                           "manifest" (seal "manifest" (encode manifest))}
+                                     {:basis head :discard-changes? true
+                                      :message "Accept private file proposal" :author "Simmis"})
+            commit (get-in plan [:commit :geschichte.commit/id])
+            receipt {:commit commit :row local
+                     :state (if (= "file-manual-v1" (:action display)) :awaiting-upload :unverified)}]
+        (locking (:fence host)
+          (live!)
+          (check commit)
+          (invalidate!)
+          (d/transact conn [[:db.fn/call publish plan [(receipts-tx seal (assoc receipts file receipt))]]])
+          commit)))))
+
+(defn keep-provider! [host binding revision file attempt live!]
+  (with-store host binding
+    (fn [{:keys [conn head seal receipts]}]
+      (locking (:fence host)
+        (live!)
+        (check (and (= revision (str head)) (string? attempt)
+                    (= attempt (str (get-in receipts [file :commit])))
+                    (#{:conflict :unverified :awaiting-upload} (get-in receipts [file :state]))))
+        (d/transact conn [(receipts-tx seal (dissoc receipts file))])
+        {:head revision :resolved true}))))
+
+(defn conflict! [host binding file commit]
+  (with-store host binding
+    (fn [{:keys [conn seal receipts]}]
+      (check (= commit (get-in receipts [file :commit])))
+      (d/transact conn [(receipts-tx seal (assoc-in receipts [file :state] :conflict))]))))
+
+(defn- accepted [{:keys [conn open]} {:keys [commit row]}]
+  (open (purpose row) (repo/read-at conn commit (path (:id row)))))
+
+(defn- reconcile
+  "Only the verified provider tree can establish sync. Keep unresolved
+   commits across refresh and restart. Never replay an upload here."
+  [{:keys [conn open receipts rows read!] :as store} current]
+  (let [index (into {} (map (juxt :id identity)) current)
+        unchanged? (= rows current)
+        work (delay (repo/worktree conn))]
+    (reduce-kv
+      (fn [out id {:keys [row state synced-version] :as receipt}]
+        (let [{:keys [version skipped max-bytes] :as remote} (index id)]
+          (cond
+            (= :synced state) (if (= version synced-version) out (dissoc out id))
+            (or (nil? remote) skipped) (assoc-in out [id :state] :conflict)
+            (= version (:version row)) out
+            (and (= max-bytes (:max-bytes row))
+                 (java.util.Arrays/equals
+                   ^bytes (accepted store receipt)
+                   ^bytes (if unchanged? (read! remote)
+                              (open (purpose remote) (repo/read-entry conn (get @work (path id)))))))
+            (assoc out id {:state :synced :synced-version version :commit (:commit receipt)})
+            :else (assoc-in out [id :state] :conflict))))
+      receipts receipts)))
 
 (defn- inventory [rows]
   (check (and (vector? rows) (<= (count rows) 2500)
@@ -141,6 +227,13 @@
 (defn- listing [rows]
   (mapv #(select-keys % [:id :name :folders :skipped]) rows))
 
+(defn- owner-listing [rows receipts]
+  {:files (mapv (fn [file]
+                  (if-let [state (get-in receipts [(:id file) :state])]
+                    (assoc file :publication state) file))
+                (listing rows))
+   :unresolved (count (remove #(= :synced (:state %)) (vals receipts)))})
+
 (defn refresh!
   "Caller serializes operations and supplies the final authority fence.
    A scan returns the whole current inventory, a version-checked download
@@ -154,21 +247,22 @@
             plan (stage! store rows download! verify! live!)
             next-cursor (finish!)
             _ (check (and next-cursor (<= (alength ^bytes (encode next-cursor)) 4194304)))
-            checkpoint (seal "cursor" (encode next-cursor))
+            receipts (reconcile store rows)
+            updates (cond-> [{:mirror/key "current" :mirror/cursor (seal "cursor" (encode next-cursor))}]
+                      (not= receipts (:receipts store)) (conj (receipts-tx seal receipts)))
             revision (or (get-in plan [:commit :geschichte.commit/id]) head)]
         (locking (:fence host)
           (live!)
-          (when (or (:commit plan) (not= cursor next-cursor))
-            (d/transact conn [[:db.fn/call publish plan checkpoint]]))
-          {:head (str revision) :updated? (boolean (:commit plan))
-           :files (listing rows)})))))
+          (when (or (:commit plan) (not= cursor next-cursor) (< 1 (count updates)))
+            (d/transact conn [[:db.fn/call publish plan updates]]))
+          (assoc (owner-listing rows receipts) :head (str revision) :updated? (boolean (:commit plan))))))))
 
 (defn inspect
   "Read the current listing or one preview after checking the source.
    The caller chooses a row by private ID or by position in a shared view."
-  [host binding scan! live! revision choose]
+  [host binding scan! live! revision choose & [owner?]]
   (with-store host binding
-    (fn [{:keys [head cursor rows read!]}]
+    (fn [{:keys [head cursor rows read! receipts] :as store}]
       (live!)
       (check (and head (= revision (str head))))
       (let [row (when choose (choose rows))
@@ -176,14 +270,18 @@
             {current :rows finish! :finish! verify! :verify!} (scan! cursor)]
         (check (= rows (inventory current)))
         (let [data (when row (read! row))
-              text (when data (files/decode data))]
+              text (when data (files/decode data))
+              receipt (when (and owner? row) (get receipts (:id row)))
+              local (when (and receipt (not= :synced (:state receipt)))
+                      (accepted store receipt))]
           (check (finish!))
           ;; A listing discloses the paths of siblings as well. A quiet
           ;; provider change feed can lag direct item access checks.
           (verify-rows! verify! live! (remove :skipped rows))
           (locking (:fence host)
             (live!)
-            (cond-> {:head revision :files (listing rows)}
+            (with-meta
+              (cond-> (assoc (if owner? (owner-listing rows receipts) {:files (listing rows)}) :head revision)
               row (assoc :name (:name row) :size (alength ^bytes data))
               (and text (<= (count text) 8192) (nil? (:export row))
                    (not (re-find #"\r(?!\n)" text))
@@ -191,7 +289,13 @@
                    (re-find #"(?i)\.(txt|md)$" (:name row)))
               (assoc :editable {:id (:id row) :version (:version row)
                                 :path (conj (:folders row) (:name row))})
-              text (assoc :text (subs text 0 (min 8192 (count text)))))))))))
+              (and owner? row (nil? (:export row)))
+              (assoc :original {:id (:id row) :version (:version row) :path (conj (:folders row) (:name row))})
+              local (assoc :local-state (:state receipt) :attempt (str (:commit receipt)) :local-size (alength ^bytes local))
+              (and local (<= (alength ^bytes local) 24576)) (assoc :accepted-text (files/decode local))
+              (and owner? text (> (count text) 8192)) (assoc :truncated? true)
+              text (assoc :text (subs text 0 (min 8192 (count text)))))
+              (when owner? {:provider data :local local}))))))))
 
 (defn preview [host binding scan! live! revision id]
-  (inspect host binding scan! live! revision #(some (fn [row] (when (= id (:id row)) row)) %)))
+  (inspect host binding scan! live! revision #(some (fn [row] (when (= id (:id row)) row)) %) true))

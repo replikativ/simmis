@@ -416,6 +416,11 @@
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
       room-mirrors (assoc-in [:settings :room-mirrors] room-mirrors)
       mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
+      mirrors (assoc-in [:settings :personal :mirror-memories]
+                        (into [] (keep (fn [{:keys [id title]}]
+                                        (when (organization/private-file-destination @(:organization host)
+                                                (parse-uuid actor) (parse-uuid id))
+                                          {:id id :title title}))) (:owned roster)))
       imports (assoc-in [:settings :personal :file-imports] imports)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
@@ -539,7 +544,7 @@
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
-        data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
+        data (payload exchange (and (#{"/command" "/mcp" "/file-mirror"} uri) (active host token)))
         calendar-request (case uri "/observe" (:activity data) "/command" data nil)
         calendar? (and (:calendars host) (= :calendar (:op calendar-request)))
         version #(cond-> {:directory (ops/directory-version host)
@@ -577,7 +582,9 @@
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
-                  (let [[mime body] (encode exchange result)]
+                  (let [[mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
+                                      ["application/octet-stream" (:download result)]
+                                      (encode exchange result))]
                     (case (locking fence
                             (if limited?
                               (if-let [{:keys [path]} (client/current host token)]
@@ -794,9 +801,27 @@
         (try (stt/transcribe {:bytes bytes :chunk {:max-bytes 4194304 :seconds 120}})
              (finally (.release slot))))))))
 
+(defn- file-notification! [host ^HttpExchange exchange handler provider method]
+  (let [response
+        (try
+          (let [body (.readNBytes (.getRequestBody exchange) 65537)
+                headers (.getRequestHeaders exchange)]
+            (when (<= (alength body) 65536)
+              (handler {:method method :query (.getRawQuery (.getRequestURI exchange))
+                        :header (fn [name] (.getFirst headers name))
+                        :body body})))
+          (catch Exception _ nil))]
+    (when-let [subjects (:subjects response)]
+      ((get-in host [:mirrors :sync :notify!]) provider subjects))
+    (.set (.getResponseHeaders exchange) "X-Content-Type-Options" "nosniff")
+    (respond! exchange (if response 200 400) "text/plain"
+              (.getBytes ^String (or (:challenge response) "") "UTF-8"))))
+
 (defn- handle! [host ^HttpExchange exchange]
   (let [uri (.getPath (.getRequestURI exchange))
         method (.getRequestMethod exchange)
+        event (some #(when (and (:notification %) (= uri (str "/connections/events/" (name (:provider %))))) %)
+                    (:account-offers host))
         headers (.getRequestHeaders exchange)
         local (str "127.0.0.1:" (.getPort (.getLocalAddress exchange)))
         ;; Any other name is refused, so a hostile page cannot reach this
@@ -814,6 +839,8 @@
         (respond! exchange ((:hear! host) uri #(json/read-value (.readNBytes (.getRequestBody exchange) 65536) json/keyword-keys-object-mapper))
                   "text/plain" (byte-array 0))
         (nil? origin) (reply! exchange 403 {})
+        (and event (= origin (:origin host)) (#{"GET" "POST"} method))
+        (file-notification! host exchange (:notification event) (:provider event) method)
         (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
              (= uri "/google/callback"))
         (callback! (:finish! (:gmail-connector host)) exchange "google")

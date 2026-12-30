@@ -747,6 +747,31 @@
 .room-preferences { max-width:var(--page-width); margin-inline:auto; overflow-wrap:anywhere; }
 .room-preferences p { color:var(--mono-text-secondary); }
 .settings-row, .settings-rename { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.connections, .file-mirrors { overflow-wrap:anywhere; margin:12px 0 20px; }
+.connection-note { margin:6px 0; font-size:var(--text-sm); }
+.connection-permission { padding-block:12px; border-bottom:1px solid var(--mono-border); }
+.connection-permission > p, .mirror-location p { margin-block:4px 8px; }
+.connection-actions, .mirror-decisions, .mirror-heading { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.mirror-heading { justify-content:space-between; }
+.mirror-heading span { font-size:var(--text-sm); background:var(--mono-bg-elevated); padding:3px 8px; border-radius:5px; }
+.mirror-location { border:1px solid var(--mono-border); border-radius:8px; padding:14px; margin-block:12px; }
+.mirror-location form { margin:8px 0; }
+.mirror-review, .mirror-list, .mirror-decisions { margin-block:14px; border-top:1px solid var(--mono-border); padding-top:12px; }
+.mirror-list input { width:100%; margin-bottom:6px; }
+.mirror-rows { display:grid; grid-template-columns:minmax(0,1fr); max-height:19rem; overflow:auto; }
+.mirror-rows > span { color:var(--mono-text-secondary); font-size:var(--text-sm); padding:6px 8px; }
+.mirror-rows button { text-align:left; overflow-wrap:anywhere; }
+.mirror-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:10px; margin:12px 0; }
+.mirror-comparison > div { min-width:0; background:var(--mono-bg-surface); padding:10px; border-radius:6px; }
+.mirror-comparison strong { font-size:var(--text-sm); }
+.mirror-comparison pre { margin:6px 0; }
+.file-mirrors pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:16rem; overflow:auto; padding:10px; background:var(--mono-bg-base); }
+.file-mirrors textarea { display:block; width:100%; resize:vertical; padding:8px; color:inherit; background:var(--mono-bg-base); border:1px solid var(--mono-border); border-radius:5px; }
+.file-mirrors label { display:grid; gap:4px; min-width:0; margin:6px 0; }
+.file-mirrors :is(button, select, input) { max-width:100%; }
+.mirror-file { padding:12px; margin-block:12px; border:1px solid var(--mono-border); border-radius:8px; }
+.mirror-file p { font-size:var(--text-sm); }
+
 .mirror-picker { margin:8px 0 16px; padding:0 12px 12px; border:1px solid var(--mono-border); border-radius:8px; }
 .mirror-picker form { margin-top:12px; }
 .mirror-picker p { font-size:var(--text-sm); }
@@ -774,6 +799,23 @@
 }
 :is(.room-desktop, .share-bar, .picture-viewer) button:disabled { opacity:.55; cursor:default; }
 .room-desktop :is(button, summary, select):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.room-desktop .room-preferences :is(.connections,.file-mirrors) :is(button,summary) {
+  font-size:13px; min-height:34px; max-width:100%; white-space:normal;
+}
+.room-desktop .room-preferences :is(.connections,.file-mirrors) button.mirror-primary {
+  color:white; background:var(--accent); padding-inline:12px;
+}
+.room-preferences .mirror-notice, .room-desktop .room-preferences .mirror-rows .mirror-action-needed {
+  background:var(--status-unread-bg); border-inline-start:3px solid var(--status-unread);
+  padding:8px 10px; color:var(--mono-text-primary); border-radius:4px;
+}
+.room-desktop .room-preferences button.mirror-primary:hover { filter:brightness(.92); }
+.room-preferences .mirror-decisions button, .room-preferences .mirror-comparison button { box-shadow:inset 0 0 0 1px var(--mono-border); }
+@container (max-width:600px) {
+  .room-desktop .room-preferences :is(.connections,.file-mirrors) :is(button,summary,input,select) { min-height:44px; font-size:14px; }
+  .room-preferences :is(.connections,.file-mirrors) .settings-rename > :is(input,button,select) { flex:1 1 100%; }
+  .mirror-location { padding:10px; }
+}
 .preferences-heading, .path-name, .mount-choice, .settings-add > summary, .mount-search {
   display:flex; align-items:center; gap:8px;
 }

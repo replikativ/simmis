@@ -437,6 +437,20 @@
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
                 :close-picker (swap! state update :enquiries dissoc :mirror-reply)
+                :mirror-filter
+                (swap! state session/filter-mirror x y)
+                :mirror-download
+                (let [session (:token @link)
+                      view-id (get-in @state [:enquiries :mirror-reply :view-id])]
+                  ((:mirror! transport) session x
+                   (fn [{:keys [download]}]
+                     (when (and view-id (= session (:token @link))
+                                (= view-id (get-in @state [:enquiries :mirror-reply :view-id])))
+                       (if download
+                         (let [url (js/URL.createObjectURL download)]
+                           (transfer/download! {:path y} url)
+                           (js/setTimeout #(js/URL.revokeObjectURL url) 60000))
+                         (js/alert "File changed or unavailable. Refresh the mirror."))))))
                 (:file-mirror :file-import :external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
                 (let [session (:token @link)
                       location [:enquiries (case op :file-mirror (if (#{:room-read :withdraw} (:action x))
@@ -460,12 +474,12 @@
                   (send! session x
                          (fn [reply]
                            (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                             (let [result (merge (dissoc pending :pending :id) reply)]
+                             (let [result (cond-> (merge (dissoc pending :pending :id) reply)
+                                            (= op :file-mirror) (assoc :view-id (:id pending)))]
                                (swap! state assoc-in location result)
                                (when (= op :file-mirror)
                                  (js/setTimeout
-                                   #(when (identical? result (get-in @state location))
-                                      (swap! state update :enquiries dissoc (second location)))
+                                   #(swap! state session/expire-mirror (second location) (:id pending))
                                    (session/mirror-timeout-ms result))))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})

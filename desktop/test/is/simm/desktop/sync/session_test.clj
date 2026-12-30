@@ -840,6 +840,13 @@
 (deftest private-file-previews-leave-with-settings
   (is (= 300000 (session/mirror-timeout-ms {:page "folder"})))
   (is (= 60000 (session/mirror-timeout-ms {:head "revision" :text "confidential"})))
+  (let [state {:enquiries {:mirror-reply {:view-id :current :files []}}}
+        filtered (session/filter-mirror state :current "confidential")]
+    (is (= "confidential" (get-in filtered [:enquiries :mirror-reply :query])))
+    (is (= filtered (session/filter-mirror filtered :previous "stale")))
+    (is (= filtered (session/expire-mirror filtered :mirror-reply :previous)))
+    (is (= {:enquiries {}} (session/expire-mirror filtered :mirror-reply :current)))
+    (is (= {:enquiries {}} (session/forget-sources filtered))))
   (doseq [reply [{:pending true} {:page "folder"} {:text "confidential"}]]
     (let [shown {:layout (layout/step (layout/initial) [:open :settings])
                  :enquiries {:mirror-reply reply}}
