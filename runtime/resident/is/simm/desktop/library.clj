@@ -43,7 +43,7 @@
    'simmis.art art/functions
    'simmis.ui {'guide #'ui-guide 'compose #'ui/compose}
    'simmis.simulation {'trial #'world-tools/trial}
-   'simmis.camera {'draw #'world-tools/draw-frames}
+   'simmis.camera {'draw #'world-tools/draw-frames 'asset-plan #'world-tools/asset-plan}
    'simmis.machine {'status #'machine/status 'fingerprint #'machine/fingerprint
                     'monotonic-ms #'machine/monotonic-ms}
    'simmis.library {'source #'source}})

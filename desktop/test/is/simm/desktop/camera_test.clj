@@ -23,6 +23,26 @@
                  :let [c (.getRGB image x y) r (bit-and (bit-shift-right c 16) 255) b (bit-and c 255)]
                  :when (> r (+ b 90))] 1))))
 
+(deftest the-browser-owner-outlives-caller-interruption
+  (let [started (promise) closed (promise) stopped (promise)
+        caller (Thread/startVirtualThread
+                (fn []
+                  (try
+                    (#'camera/with-browser-owner
+                     (fn []
+                       (deliver started (Thread/currentThread))
+                       (try (Thread/sleep 30000)
+                            (finally (deliver closed true)))))
+                    (catch InterruptedException _ (deliver stopped (realized? closed))))))]
+    (try
+      (let [owner (deref started 5000 nil)]
+        (is (some? owner))
+        (when owner (is (not (.isVirtual ^Thread owner)))))
+      (finally (.interrupt caller)))
+    (is (= true (deref stopped 5000 :timeout)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"test failure"
+                          (#'camera/with-browser-owner #(throw (ex-info "test failure" {})))))))
+
 (deftest a-scene-is-drawn
   (when (camera/available?)
     (let [{:keys [problems] :as far} (take! pond)]

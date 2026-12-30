@@ -868,6 +868,9 @@ the others follow. An organization is such a room together with the rooms that f
   Owners see a bounded tree of same-room descendants on recent Runs. The Run ledger
   supplies each outcome independently of the coordinator's answer. Notifications only
   signal a refresh. `runs_test/helper-events-invalidate-only-the-active-family`
+  For a failed helper the tree can also name a known failure reason and explain
+  it in fixed words. Raw errors and unknown reasons stay out of the tree.
+  `runs_test/helper-failures-use-only-known-reasons`
   The owner may request an additional opening hold for simultaneous hires. Existing credit
   and room limits still apply. `run_money_test/concurrent-helpers-can-have-a-larger-opening-hold`
   For a revision the owner may instead limit the entire Run, including its helpers.
@@ -1051,6 +1054,13 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  A Run can inspect the same validated declarations before reading any files.
+  The SCI library can collect the declared bytes from the Run's filesystem or
+  a supplied reader, preserving subdirectories and enforcing the same size limits.
+  `world_tools_test/load-only-declared-media-in-the-run`
+  The camera keeps its browser's launching thread alive through capture.
+  If the caller stops, it waits for cleanup before another capture can start.
+  `camera_test/the-browser-owner-outlives-caller-interruption`
   A Run can also render supplied model and scene text with declared asset bytes
   through the same trial and camera. It receives the picture and digests for
   the scene, supplied frames, declared media and PNG without a file write or model call.

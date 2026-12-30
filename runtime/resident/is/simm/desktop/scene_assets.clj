@@ -24,20 +24,28 @@
              (every? #(re-matches #"[a-zA-Z0-9][a-zA-Z0-9._-]*" %) (str/split path #"/" -1)))
     (get formats (some-> (second (re-find #"\.([^.]+)$" path)) str/lower-case))))
 
+(defn plan
+  "Validate all declarations before reading any media. Keep each relative name once, in order."
+  [code]
+  (let [names (->> (str/split-lines code)
+                   (keep #(second (re-matches #"[ \t]*// @asset[ \t]+(.*)" %)))
+                   (map str/trim) distinct (take 33) vec)]
+    (when (> (count names) 32) (problem! "A scene can declare up to 32 assets."))
+    (doseq [path names]
+      (when-not (media-type path)
+        (problem! (str "Invalid scene asset name or format: " (subs path 0 (min 160 (count path)))))))
+    {:names names :max-size max-size :max-total max-total}))
+
 (defn bundle
   "Resolve declared assets under base.assets, or by name for supplied data when base is nil."
   [base code read!]
   (try
-    (let [names (->> (str/split-lines code)
-                     (keep #(second (re-matches #"[ \t]*// @asset[ \t]+(.*)" %)))
-                     (map str/trim) distinct (take 33) vec)]
-      (when (> (count names) 32) (problem! "A scene can declare up to 32 assets."))
+    (let [{:keys [names max-size max-total]} (plan code)]
       (when (seq names)
         (let [left (volatile! max-total)]
           {:items
            (mapv (fn [name]
                    (let [mime (media-type name)
-                         _ (when-not mime (problem! (str "Invalid scene asset name or format: " (subs name 0 (min 160 (count name))))))
                          path (if base (str base ".assets/" name) name)
                          ^bytes raw (read! path)]
                      (when (or (not (bytes? raw)) (large/pointer raw))

@@ -450,6 +450,37 @@
     (sci/add-namespace! ctx 'draft {'rules rules 'code code 'options options})
     (sci/eval-string* ctx "(simmis.scene/render draft/rules draft/code draft/options)")))
 
+(deftest load-only-declared-media-in-the-run
+  (let [ctx (sandbox/create-base-ctx)
+        asked (atom [])
+        load! (fn [path] (swap! asked conj path) (byte-array [1 2]))
+        code "// @asset a.png\n// @asset signs/a.png\n// @asset a.png"]
+    (library/inject! ctx nil)
+    (sci/add-namespace! ctx 'babashka.fs {'read-all-bytes load!})
+    (sci/add-namespace! ctx 'draft {'code code 'load! load!})
+    (let [evaluate #(sci/eval-string* ctx %)]
+      (is (= ["a.png" "signs/a.png"]
+             (evaluate "(:names (simmis.camera/asset-plan draft/code))")))
+      (is (empty? @asked))
+      (is (= #{"a.png" "signs/a.png"}
+             (evaluate "(set (keys (simmis.scene/assets draft/code \"Bus.assets\")))")))
+      (is (= ["Bus.assets/a.png" "Bus.assets/signs/a.png"] @asked))
+      (reset! asked [])
+      (is (thrown-with-msg? Exception #"Invalid scene asset"
+                            (evaluate "(simmis.scene/assets (str draft/code \"\\n// @asset ../x.jpg\") draft/load!)")))
+      (is (empty? @asked))
+      (is (thrown-with-msg? Exception #"unavailable: a.png"
+                            (evaluate "(simmis.scene/assets draft/code {})")))
+      (with-redefs [assets/max-size 1]
+        (is (thrown-with-msg? Exception #"limit: a.png"
+                              (evaluate "(simmis.scene/assets draft/code draft/load!)")))
+        (is (= ["a.png"] @asked)))
+      (reset! asked [])
+      (with-redefs [assets/max-total 3]
+        (is (thrown-with-msg? Exception #"limit: signs/a.png"
+                              (evaluate "(simmis.scene/assets draft/code draft/load!)")))
+        (is (= ["a.png" "signs/a.png"] @asked))))))
+
 (deftest capture-a-draft-from-supplied-data
   (let [calls (atom [])
         pixels (png true)

@@ -142,7 +142,7 @@ From `world`:
 
 From `simmis/scene`:
 - For several materials on one image, use `const sheet = atlas(await texture(world, 'tiles.png'))`. Read `sheet.width` and `sheet.height`. Use `sheet.region(x, y, width, height)` as a texture or `sheet.uv(x, y)` for a mesh vertex. Coordinates start at the top left in pixels. Regions share the image and have independent transforms. Leave padding between tiles for filtering.
-- `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, skyLight, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
+- `stage({size, sky, from})` makes renderer, camera, light with shadows, and orbit controls for a world of about `size` metres around the origin. `y` is up, the ground is x and z. It returns `{THREE, scene, camera, controls, renderer, sun, skyLight, each, onClick, onMove}`. `each((dt, seconds) => ...)` runs before every picture. Keep the stage's animation loop intact. Calling `renderer.setAnimationLoop` replaces it and can leave the canvas frozen while controls update. `onClick(() => objects, hit => ...)` and `onMove(() => objects, (hit, event) => ...)` give the nearest hit, with `hit.point` and `hit.object`.
 - `label(text, {size, color, back})` is a sign that always faces the viewer. `sign.write(text)` changes it.
 - `follow(world)` returns a function to call on each draw. Until the first frame it returns `null`. Then it gives `{before, now, part}` around the display time. Match the same object in both frames and move it by the fraction `part`. Both frames can be the same. Keep input acknowledgements and measurements on `world.onFrame`.
 - `follow(world, {bufferTicks: 2, continuous: (a, b) => a.state.route === b.state.route})` allows for a late frame and snaps to a changed route. Choose 1 to 5 ticks of delay (default 1). The test is optional. Return false for a seek, loop or other jump in your model. Pausing, looking back, changing copies and taking a camera sample already snap to the selected tick.
@@ -159,16 +159,23 @@ through the usual file tools and return only the measurements.
 
 ```clojure
 (require '[simmis.scene :as scene] '[babashka.fs :as fs])
-(let [picture (scene/render (slurp "Bus.model.clj") (slurp "Bus.scene.js")
+(let [code (slurp "Bus.scene.js")
+      media (scene/assets code "Bus.assets")
+      picture (scene/render (slurp "Bus.model.clj") code
                             {:seconds 2 :from [6 2 6] :at [0 1 0]
-                             :assets {"trim.png" (fs/read-all-bytes "Bus.assets/trim.png")}})]
+                             :assets media})]
   (when-let [raw (:png picture)]
     (fs/write-bytes "/scratch/review.png" raw))
   (dissoc picture :png))
 ```
 
-Give :assets only for declared files. Keys are names from // @asset and values
-are bytes. Use :views with :at instead of :from for 2–6 positions in one image.
+Use (simmis.camera/asset-plan code) to see the relative :names and byte limits
+without reading files. scene/assets reads exactly those names, including nested
+paths like signs/stop.png, through the Run's filesystem. Its second argument
+can also be a function or map from each name to bytes. To preview one edit,
+pass (assoc media "signs/stop.png" new-png) as :assets. Reuse the map for
+camera/draw until the declarations or bytes change.
+Use :views with :at instead of :from for 2–6 positions in one image.
 Use vectors for coordinates and a JSON string for :inputs as in simmis_world.
 Source texts can each have up to 1048576 characters. Allow time for the browser
 and capture one picture per call. Inspect :rules for trial failures and :scene
