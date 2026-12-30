@@ -50,6 +50,9 @@
             (valid? [id {:keys [owner revision until] :as task}]
               (and task (not @stopped) (= task (get @tasks id)) (< (now) until)
                    (selection owner id revision)))
+            (due [id {:keys [approval next earliest]}]
+              (max (get @failures id 0)
+                   (if (= approval (get @hints id)) (or earliest 0) next)))
             (notify! [provider subjects]
               (locking fence
                 (when-not @stopped
@@ -57,10 +60,9 @@
                           :let [{:keys [target]} (valid? id task)]
                           :when (and (= provider (:provider target))
                                      (contains? subjects (:subject ((:current external-accounts) target))))]
-                    (swap! hints assoc id approval)))))
-            (due [id {:keys [approval next earliest]}]
-              (max (get @failures id 0)
-                   (if (= approval (get @hints id)) (or earliest 0) next)))
+                    (let [before (due id task)]
+                      (swap! hints assoc id approval)
+                      (when (< (due id task) before) (wake! (:owner task))))))))
             (change! [actor live? {:keys [id revision stop confirm] :as data}]
               (cond
                 (and (string? stop) (= #{:id :revision :action :stop} (set (keys data))))
@@ -105,14 +107,18 @@
                                   :else (assoc task :failed? true)))
                       (wake! (:owner task)))))))
             (dispatch! [submit!]
-              (locking fence (recover!))
               ;; Reserve at most two background slots. The oldest due
               ;; selection gets the next free slot, including after restart.
-              (doseq [[id task] (sort-by (fn [[id task]] (due id task)) @tasks)
+              ;; Snapshot each deadline once. Hints can change while sorting.
+              (doseq [[id _] (sort-by second
+                               (locking fence
+                                 (recover!)
+                                 (into [] (for [[id task] @tasks
+                                                :let [deadline (min (due id task) (:until task))]
+                                                :when (<= (max deadline (get @failures id 0)) (now))]
+                                            [id deadline]))))
                       :while (and (not @stopped) (< (count @running) 2))
-                      :when (and (<= (get @failures id 0) (now))
-                                 (<= (min (due id task) (:until task)) (now))
-                                 (not (contains? @running id)))]
+                      :when (not (contains? @running id))]
                 (swap! running conj id)
                 (submit! (fn []
                            (try (tick! id)
@@ -126,8 +132,9 @@
                      (let [task (get roster id)
                            retry (get @failures id)]
                        (when (and (= actor (:owner task)) (= revision (:revision task)) (< (now) (:until task)))
-                         (cond-> (select-keys task [:approval :until :next :last-success :failed?])
-                           retry (assoc :storage-error? true :next (max (:next task) retry)))))
+                         (cond-> (assoc (select-keys task [:approval :until :last-success :failed?])
+                                         :next (due id task))
+                           retry (assoc :storage-error? true))))
                      {:unavailable? true})))
        :tick! (fn
                 ([] (dispatch! (fn [f] (f))))

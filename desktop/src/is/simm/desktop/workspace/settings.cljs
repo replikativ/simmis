@@ -622,10 +622,10 @@
     schedule
     (let [{:keys [until approval failed? last-success next storage-error?]} schedule]
       (el/div {}
-        (el/p {} (str "Every 15 minutes or on provider changes until " (.toLocaleString (js/Date. until))
+        (el/p {} (str "Scheduled checks until " (.toLocaleString (js/Date. until))
                       (if (< next until)
                         (str ". Next check due " (.toLocaleString (js/Date. next)))
-                        ". No further checks due")
+                        ". No further periodic checks due")
                       (when storage-error? ". Could not save schedule progress. Will retry.")
                       (when last-success (str ". Last refreshed " (.toLocaleString (js/Date. last-success))))
                       (when failed? ". Last attempt failed. Will retry.")))
@@ -633,7 +633,7 @@
     :else
     (el/element :details {}
       (el/element :summary {} "Schedule private refreshes")
-      (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. Provider notifications can trigger earlier checks. New versions stay private and end any room access to earlier versions.")
+      (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. When configured, Dropbox notifications can trigger earlier checks. New versions stay private and end any room access to earlier versions.")
       (el/form {:class "settings-rename"
                 :on-submit (fn [event]
                              (.preventDefault event)
