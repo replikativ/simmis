@@ -781,6 +781,8 @@
         (el/div {:class (when attempt "mirror-comparison")}
           (el/div {}
             (when attempt (el/strong {} "At provider"))
+            (when (:truncated? result)
+              (el/p {} "Partial preview. Download the provider version to compare the whole file."))
             (when-let [text (:text result)] (el/pre {} text))
             (el/button {:on-click #(decide {:action :download :side :provider})} "Download provider version"))
           (when attempt
@@ -814,7 +816,7 @@
                                   (fn [_] (js/alert "Could not read the selected file.")))))))}))))))
 
 (defn- mirror-list [{:keys [files head query view-id updated? unresolved] :as result} send! dispatch!]
-  (let [needs-attention? #(and (not (:skipped %)) (#{:awaiting-upload :conflict :unverified} (:publication %)))
+  (let [needs-attention? #(#{:awaiting-upload :conflict :unverified} (:publication %))
         waiting (filterv needs-attention? files)
         rows (if (seq waiting) (into waiting (remove needs-attention?) files) files)
         path #(str/join " / " (conj (:folders %) (:name %)))
@@ -825,7 +827,7 @@
       (when (pos? (or unresolved 0))
         (el/p {:role "alert" :class "mirror-notice"}
           (str "Unresolved local changes · " unresolved
-               (when (< (count waiting) unresolved)
+               (when (< (count (remove :skipped waiting)) unresolved)
                  ". Some originals are missing or restricted. Restore access to the original files and refresh. A new file with the same name cannot resolve a change."))))
       (el/p {:role "status"} (str (if updated? "New version" "Current provider files")
                                   " · " (count files) (if (= 1 (count files)) " entry" " entries")
@@ -833,6 +835,7 @@
       (when (and (:name result) (not (:original result)))
         (el/div {}
           (el/strong {} (str (:name result) " · " (:size result) " bytes"))
+          (when (:truncated? result) (el/p {} "Partial preview. Open the original at the provider to see the whole file."))
           (el/pre {} (or (:text result) "No plain text preview."))))
       (when (seq files)
         (el/input {:type "search" :aria-label "Filter mirror files" :placeholder "Filter by folder or file name"
@@ -844,7 +847,8 @@
         (mapv (fn [{:keys [id skipped publication] :as file}]
                 (let [title (str (path file) (when publication (str " · " (publication-label publication))))]
                   (if skipped
-                    (el/span {:key id} (str title " · skipped (" (name skipped) ")"))
+                    (el/span {:key id :class (when (needs-attention? file) "mirror-action-needed")}
+                      (str title " · skipped (" (name skipped) ")"))
                     (el/button {:key id :class (if (needs-attention? file) "mirror-action-needed" "thread-action")
                                 :on-click #(send! {:head head :file id})} title)))) shown)))))
 

@@ -293,6 +293,7 @@
               (assoc :original {:id (:id row) :version (:version row) :path (conj (:folders row) (:name row))})
               local (assoc :local-state (:state receipt) :attempt (str (:commit receipt)) :local-size (alength ^bytes local))
               (and local (<= (alength ^bytes local) 24576)) (assoc :accepted-text (files/decode local))
+              (and owner? text (> (count text) 8192)) (assoc :truncated? true)
               text (assoc :text (subs text 0 (min 8192 (count text)))))
               (when owner? {:provider data :local local}))))))))
 

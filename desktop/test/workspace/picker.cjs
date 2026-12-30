@@ -59,6 +59,7 @@ async function run() {
       assert.equal(await page.getByText('Manage mirror', {exact:true}).count(), 0);
       await button('Back to file').click();
       await page.getByText('Propose a text change', {exact:true}).click();
+      assert.equal(await page.getByLabel('Proposed text').inputValue(), 'one');
       await page.getByLabel('Proposed text').fill('Team plan');
       await button('Review for sync').click();
       await confirm('Merge and sync');
@@ -96,6 +97,37 @@ async function run() {
       await confirm('Merge and sync');
       await button('Archive / plan.txt · Synced').click();
       assert.deepEqual(await download('provider'), buffer);
+
+      // Exercise the presentation of a mixed inventory after the real provider flow.
+      await page.clock.install();
+      await page.route('**/file-mirror', route => route.fulfill({
+        contentType:'application/edn',
+        body:`{:head "example" :unresolved 2 :files
+          [{:id "a" :folders [] :name "ordinary.txt"}
+           {:id "b" :folders [] :name "restricted.txt" :publication :conflict :skipped :restricted}
+           {:id "c" :folders ["Notes"] :name "waiting.txt" :publication :awaiting-upload}]}`
+      }), {times:2});
+      await confirm('Refresh private mirror');
+      await page.getByText(/Some originals are missing or restricted/).waitFor();
+      const rows = page.locator('.mirror-rows > *');
+      assert.deepEqual(await rows.allTextContents(), [
+        'restricted.txt · Conflict · skipped (restricted)', 'Notes / waiting.txt · Awaiting upload', 'ordinary.txt'
+      ]);
+      assert.equal(await rows.first().evaluate(el => el.tagName), 'SPAN');
+      assert.ok(await rows.nth(1).evaluate(el => {
+        const style = getComputedStyle(el);
+        return parseFloat(style.borderInlineStartWidth) > 0 && style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+      }));
+      await page.clock.fastForward(30000);
+      await confirm('Refresh private mirror');
+      await filter.fill('waiting');
+      await button('ordinary.txt').waitFor({state:'detached'});
+      await page.clock.fastForward(35000);
+      await button('Notes / waiting.txt · Awaiting upload').waitFor();
+      await filter.fill('ordinary');
+      await button('ordinary.txt').waitFor();
+      await page.clock.fastForward(30000);
+      await filter.waitFor({state:'detached'});
       assert.deepEqual(errors, []);
       return;
     }

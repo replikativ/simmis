@@ -208,7 +208,8 @@ you can add mirrors without changing the host configuration.
    the source.
 3. Files with unresolved changes appear first. Filter the list by folder
    or file name, for example `plans/meeting`. Skipped items include a reason.
-   Select a file to preview up to 8,192 characters of plain text. Other files
+   Select a file to preview up to 8,192 characters of plain text. Longer
+   texts show a **Partial preview** warning. Other files
    show their size. Filtering only searches this list and keeps its original
    one-minute expiry. Leaving Settings clears the preview and filter. Refresh
    again to reopen the list or see source changes.

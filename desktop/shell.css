@@ -761,10 +761,6 @@
 .mirror-rows { display:grid; grid-template-columns:minmax(0,1fr); max-height:19rem; overflow:auto; }
 .mirror-rows > span { color:var(--mono-text-secondary); font-size:var(--text-sm); padding:6px 8px; }
 .mirror-rows button { text-align:left; overflow-wrap:anywhere; }
-.mirror-notice, .room-preferences .file-mirrors .mirror-action-needed {
-  background:var(--status-unread-bg); border-inline-start:3px solid var(--status-unread);
-  padding:8px 10px; color:var(--mono-text-primary); border-radius:4px;
-}
 .mirror-comparison { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:10px; margin:12px 0; }
 .mirror-comparison > div { min-width:0; background:var(--mono-bg-surface); padding:10px; border-radius:6px; }
 .mirror-comparison strong { font-size:var(--text-sm); }
@@ -808,6 +804,10 @@
 }
 .room-desktop .room-preferences :is(.connections,.file-mirrors) button.mirror-primary {
   color:white; background:var(--accent); padding-inline:12px;
+}
+.room-preferences .mirror-notice, .room-desktop .room-preferences .mirror-rows .mirror-action-needed {
+  background:var(--status-unread-bg); border-inline-start:3px solid var(--status-unread);
+  padding:8px 10px; color:var(--mono-text-primary); border-radius:4px;
 }
 .room-desktop .room-preferences button.mirror-primary:hover { filter:brightness(.92); }
 .room-preferences .mirror-decisions button, .room-preferences .mirror-comparison button { box-shadow:inset 0 0 0 1px var(--mono-border); }
