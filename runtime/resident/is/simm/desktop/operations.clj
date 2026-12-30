@@ -1058,12 +1058,13 @@
    (fn [{:keys [run-id room-id]}]
      (when (authority/room-of host room-id)
        (locking (:fence host)
-         (when (authority/run-principals host room-id run-id)
+         (if (authority/run-principals host room-id run-id)
            (let [{:keys [catalog scope room]} (authority/run-scope host room-id run-id)]
              (mapv (fn [{[id] :target}]
                      ;; Git would show hidden files.
                      {:id id :native? (= id (native catalog room)) :git? (not (hidden/some? ((:file-conn host) id)))})
-                   (memory/file-paths catalog scope room)))))))
+                   (memory/file-paths catalog scope room)))
+           []))))
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
      (boolean
@@ -1219,7 +1220,7 @@
         memories (locking (:fence host)
                    (let [{:keys [catalog scope]} (directory-view host (:owner desk))]
                      (mapv (comp first :target) (memory/file-paths catalog scope room))))]
-    (memory-fs/attach! control (:file-conn host) memories)
+    (memory-fs/attach! control host memories)
     (let [w ((if fresh? ws/open! ws/default!) control endpoint)]
       (memory-fs/reach! control w memories)
       w)))

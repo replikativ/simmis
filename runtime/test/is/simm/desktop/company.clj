@@ -201,7 +201,7 @@
                    (assoc :room (:room-id host))))))
 
 (defn- open-desk [root host {:keys [id title] :as room} serve]
-  (ledger/with-room root id title
+  (ledger/with-room root id title host
     (fn [control]
       (ops/with-workspace control (assoc host :room room :notify! (constantly nil)) serve))))
 
@@ -210,13 +210,14 @@
     (fn [lookup]
       (branches/with-service lookup (map str (organization/git-memories @conn))
         (fn [branches]
-          ((fn step [[r & more] desks]
-             (if r
-               (open-desk root {:organization conn :branches branches :file-conn lookup} r #(step more (assoc desks (:id r) %)))
-               (let [host (merge (desks (:id (first stored)))
-                                 {:fence (Object.) :file-conn lookup :branches branches :lookup desks :desks (constantly desks)})]
-                 (ops/with-memory-tools host #(g host)))))
-           stored {}))))))
+          (let [base {:fence (Object.) :organization conn :branches branches :file-conn lookup}]
+            ((fn step [[r & more] desks]
+               (if r
+                 (open-desk root base r #(step more (assoc desks (:id r) %)))
+                 (let [host (merge base (desks (:id (first stored)))
+                                   {:lookup desks :desks (constantly desks)})]
+                   (ops/with-memory-tools host #(g host)))))
+             stored {})))))))
 
 (defn- build-rooms [root owner-name peer-names rooms]
   (with-people (people-in root)

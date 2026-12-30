@@ -1,80 +1,112 @@
 (ns is.simm.desktop.memory-mount
-  "A Memory in a Dvergr world. Runs and workspaces branch it as any other
-   system. Their work moves between forks, and never into the Memory itself:
-   it gets there by an accepted proposal (`branches/accept!`)."
-  (:require [dvergr.substrate.geschichte :as workspace]
+  "Borrowed Memory providers may enter private worlds only. Publication
+   remains an independent Simmis proposal decision."
+  (:require [clojure.java.io :as io]
+            [datahike.api :as d]
+            [dvergr.substrate.geschichte :as gs]
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
-            [geschichte.workspace :as gw]
             [is.simm.desktop.files :as files]
-            [org.replikativ.spindel.yggdrasil :as ygg]
-            [yggdrasil.adapters.geschichte :as gy]
-            [yggdrasil.protocols :as p]))
+            [is.simm.desktop.organization :as organization]
+            [is.simm.memory :as memory]))
 
-(defn- check [v]
-  (when-not v (throw (ex-info "Memory access refused" {:reason :denied})))
-  v)
+(def guide
+  "The scratch workspace's AGENTS.md, which Dvergr puts in an agent's
+   system prompt. A Run cannot settle a repository with no commit, so the
+   scratch workspace starts with this one."
+  (str "# Your workspace\n\n"
+       "Use relative paths for project work. Use /scratch/ only for private working files. "
+       "Absolute paths outside /memories are private and never submitted for review.\n\n"
+       "The Memory marked project holds shared code. Read its AGENTS.md if present. "
+       "Use /memories/<id>/src/ for shared Clojure. Import does not run the project. A Memory can require SCI tests of proposals. "
+       "In clojure_eval explicitly select trusted Memories for require with "
+       "(require '[simmis.memory :as mem]) (mem/with-sources [\"<id>\"] #(require 'example :reload)). "
+       "Use the actual ID. Private sources take precedence. Loaded namespaces stay in your REPL. "
+       "Check tool results before claiming a change.\n\n"
+       "/memories/<id> holds each Memory of this room you may read. A Memory "
+       "you may not propose to is read-only. What you write to a Memory stays "
+       "in your workspace until a person accepts it.\n"))
 
-(defn- changed? [overlay]
-  (not= (or (p/base-ref overlay) "empty") (files/head (gy/connection overlay))))
+(defn system-id [memory] (str "simmis-memory-" memory))
 
-(defn- uncommitted? [overlay]
-  (not (:clean? (repo/status (gy/connection overlay)))))
+(defn- borrowed [id]
+  ;; The profile owns the native leases and closes them after all rooms.
+  {:system-id id :owned? false :release! (fn [_])})
 
-(defn- clean-origin?
-  "A logical Git snapshot starts clean. A Datahike checkpoint also copies
-   the index and worktree, even if the parent has since cleaned them."
-  [{:keys [base overlay]}]
-  (if-let [origin (:checkpoint base)]
-    (:clean? (repo/status (atom (gw/resolve-checkpoint (gy/connection overlay) origin))))
-    (some? (:snapshot base))))
+(defn- owner-view [db room]
+  (when-let [owner (get-in (d/entity db [:room/id room]) [:room/owner :party/id])]
+    (organization/view db owner)))
 
-(defn- commit-worktree!
-  "Commit what a stopped fork wrote through its filesystem. A merge carries
-   commits only, so without this an agent's file edits would vanish when its
-   Run settles into its workspace."
-  [overlay]
-  (when (uncommitted? overlay)
-    (let [conn (gy/connection overlay)]
-      (repo/stage-all! conn)
-      (repo/commit! conn {:message "Files written in a Run" :author "simmis"}))))
+(defn- permission [{:keys [catalog scope]} room id action]
+  ;; Upper bound for private worlds. The filesystem additionally intersects
+  ;; the Run's admission ceiling with current assignment and initiator rights.
+  (try
+    (memory/admit catalog scope (str room) [(str id) :main]
+                  (case action :read :read :write :propose))
+    (catch clojure.lang.ExceptionInfo e
+      (when-not (= :denied (:reason (ex-data e))) (throw e)))))
 
-(defn- policy
-  "How forks of the Memory `sid`, registered in the world `root`, are merged."
-  [root sid]
-  (let [memory? (fn [parent] (and (some? parent) (identical? parent (get (systems/held root) sid))))]
-    {:conflicts
-     (fn [{:keys [parent child overlay] :as ctx}]
-       (cond
-         (not (clean-origin? ctx)) [{:reason :dirty-memory-origin}]
-         (nil? parent) []
-         (memory? parent) (if (changed? overlay) [{:reason :needs-a-proposal}] [])
-         :else (vec (p/conflicts parent (str (p/snapshot-id parent)) (str (p/snapshot-id child))))))
-     :merge
-     (fn [{:keys [parent overlay] :as ctx}]
-       ;; Forced settlement can bypass conflict detection.
-       (check (clean-origin? ctx))
-       (if (memory? parent)
-         (check (not (or (changed? overlay) (uncommitted? overlay))))
-         ;; Committed or not, a fork's files move with it: dropping uncommitted
-         ;; edits here would lose an agent's work without a trace.
-         (do (commit-worktree! overlay)
-             ;; Listing a newly attached, empty Memory opens an overlay with
-             ;; no commit to publish. Spindel still owns its normal disposal.
-             (when (changed? overlay) (p/merge-down! overlay)))))}))
+(defn- authorizer [room-id incarnation scratch sid organization]
+  ;; A registry commit checks both actions on every mount. Compute one
+  ;; owner view per immutable input. A different snapshot always misses.
+  (let [last-view (volatile! nil)]
+    (fn [db room name system action]
+      (when (= [room-id incarnation] [(:id room) (:incarnation room)])
+        (cond
+          (and (= name sid) (= system scratch)) {:revision scratch}
+          (and organization (= name (system-id system)))
+          (let [[prior view] @last-view
+                current (if (identical? prior db)
+                          view
+                          (let [fresh (owner-view db incarnation)]
+                            (vreset! last-view [db fresh])
+                            fresh))]
+            (permission current incarnation system action)))))))
+
+(defn world-spec!
+  "Initialize a room under the exclusive profile lease. A fresh owner can
+   acquire that lease only after the previous host and its ledgers drain
+   or the process exits. Unused Memory leases are staged on demand."
+  [w incarnation room-id directory scratch ledger {:keys [organization fence]}]
+  (let [sid (str "simmis-scratch-" (name room-id))
+        id (get-in @scratch [:config :store :id])
+        fence (or fence (Object.))]
+    (io/make-parents directory "room")
+    (repo/init! scratch {:name "Scratch"})
+    (when-not (repo/head-commit scratch)
+      (repo/commit-files! scratch {"AGENTS.md" (.getBytes ^String guide "UTF-8")}
+                          {:message "Workspace instructions" :author "simmis"}))
+    (gs/register! w sid scratch)
+    (gs/select-workspace! w sid)
+    {:registry (or organization ledger) :directory directory :incarnation incarnation
+     :with-fence! (fn [f] (locking fence (f)))
+     :quiescent? (fn [prior] (= [room-id incarnation] (take 2 (:room prior))))
+     :registrations {sid (borrowed id)}
+     ;; Only an already inaccessible, borrowed Memory may be omitted from a
+     ;; new Run. Its workspace, past reviews and required guards stay intact.
+     :exclude-at-fork? (fn [_ room name system]
+                         (and (= incarnation (:incarnation room))
+                              (= name (system-id system))))
+     :authorize (authorizer room-id incarnation id sid organization)}))
 
 (defn register!
-  "Register the Memory `id` in the root world, once, and return its system id.
-   A separate code workspace has to be selected already, so that Dvergr does not
-   take this Memory for it."
-  [world lookup id]
-  (check (and (workspace/workspace-selected? world) (workspace/current-system world)
-              (string? id) (not (ygg/fork-of world))))
-  (let [sid (str "simmis-memory-" id)
-        handle (gy/create (check (lookup id)) {:system-name sid})
-        store (check (first (gy/workspace-id handle)))]
-    (check (not-any? #(= store (first (gy/workspace-id %))) (vals (systems/held world))))
-    (systems/register! world handle :repo
-                       {:id sid :policy (policy world sid)
-                        :meta {:dvergr.agent.checkpoint/durable? true}})
-    sid))
+  "Stage Memories without exposing their canonical handles to a workspace.
+   Authorize before opening any file store. Dvergr checks the grant again
+   when staging and when attaching the private version."
+  [{:keys [organization file-conn fence]} {:keys [ctx incarnation]} ids]
+  (when-not (and organization file-conn fence (gs/workspace-selected? ctx)
+                 (not (systems/parent-world? ctx)))
+    (throw (ex-info "Memory access refused" {:reason :denied})))
+  (locking fence
+    (let [view (owner-view @organization incarnation)]
+      (doseq [id ids
+              :let [uuid (and (string? id) (parse-uuid id))
+                    sid (system-id id)]]
+        (when-not (and uuid (= id (str uuid)) (permission view incarnation uuid :read))
+          (throw (ex-info "Memory access refused" {:reason :denied})))
+        (when-not (systems/registration ctx sid)
+          (let [conn (file-conn id)]
+            (when-not (and (files/connection-for? conn id) (:clean? (repo/status conn)))
+              (throw (ex-info "A Memory needs a matching, clean origin" {:reason :denied})))
+            (systems/stage! ctx sid (gs/handle sid conn) :repo
+                            (assoc (borrowed uuid) :proposal-only? true))))))))

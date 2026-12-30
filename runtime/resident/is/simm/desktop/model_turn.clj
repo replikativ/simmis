@@ -75,8 +75,6 @@
 (defn open! [control notify! personal?]
   (do
     (install!)
-    ;; Seed the guide at boot so a passive preview sees the same parent as a hire.
-    (memory-fs/select-scratch! control)
     (let [active (atom nil)]
       ;; Owned and drained by the room. The durable activity log supplies
       ;; the final projection even if the last notification arrives late.
@@ -414,9 +412,8 @@
                           :when (or (nil? seed) (= memory (:memory seed)))]
                       (let [change (if maintenance
                                      (memory-fs/complete-markdown! w change
-                                       (maintenance/journal-links
-                                        (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))
-                                        change))
+                                       (partial maintenance/journal-links
+                                        (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))))
                                      change)
                             prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
                         (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
@@ -518,10 +515,10 @@
       (requests/open! id)
       (try
         (when-not (context/separate? turn) (programs/go-on! host w endpoint))
-        (memory-fs/catch-up! w (:file-conn host) (constantly true))
+        (memory-fs/catch-up! w (:file-conn host) (memory-fs/writable (:memory-authority turn)))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
-                            (memory-fs/seed! w (:file-conn host) memory (partial (:copy-proposal! host) memory review tip))))
+                            (memory-fs/seed! w memory (partial (:copy-proposal! host) memory review tip))))
               workflow (:workflow turn)
               definition (if workflow
                            (context/workflow-agent turn (memory-fs/seeded-file w seed (:path workflow)))

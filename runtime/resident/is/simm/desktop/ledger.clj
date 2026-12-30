@@ -4,7 +4,7 @@
             [datahike.api :as dh]
             [dvergr.agent.checkpoint :as checkpoint]
             [dvergr.substrate.geschichte :as gs]
-            [dvergr.agent.run :as run]
+            [dvergr.substrate.systems :as systems]
             [dvergr.chat.schema :as chat]
             [dvergr.search.secondary :as secondary]
             [dvergr.discourse :as d]
@@ -14,9 +14,10 @@
             [dvergr.room.store.datahike :as ds]
             [dvergr.runtime.ctx :as ctx]
             [hasch.core :as hasch]
+            [is.simm.desktop.memory-mount :as mount]
             [kontor.governance :as governance]))
 
-(defn- provision! [conn profile room-id title scratch]
+(defn- provision! [w conn profile room-id title scratch directory incarnation host]
   (let [chat-id (hasch/uuid [::chat profile])]
     (chat/ensure-full-schema! conn)
     (when-not (dh/entity @conn [:db/ident secondary/message-fulltext-ident])
@@ -26,14 +27,14 @@
       (dh/transact conn [(assoc (chat/create-chat-entity {:id chat-id :title title})
                                 :room/slug (store/room-id->slug room-id) :room/type :internal)]))
     (r/install-connection! conn room-id chat-id)
-    (let [room-store (assoc (checkpoint/embedded-store (ds/make conn)) ::scratch scratch)]
-      (run/reconcile-orphaned-runs! {:id room-id :store room-store})
-      (d/make-room {:id room-id :ctx (ctx/world {:slice-ms 5}) :store room-store}))))
+    (let [room-store (checkpoint/embedded-store (ds/make conn))
+          spec (mount/world-spec! w incarnation room-id (str directory "-world") @scratch conn host)]
+      (d/make-room {:id room-id :ctx w :store room-store :world-spec spec}))))
 
 (defn- with-store
   "The caller holds the profile lock. A stable mint receipt replaces a
    separate provisioning marker, including after an interrupted first boot."
-  [path folder room-id title serve]
+  [path folder room-id title incarnation host serve]
   (let [directory (.getCanonicalPath (io/file path folder))
         ;; From the room, not its place on disk, so an instance can be moved.
         profile (hasch/uuid [::profile (name room-id)])
@@ -50,27 +51,29 @@
                                       :id (hasch/uuid [::scratch profile])})]
                       (when-not (dh/database-exists? cfg) (dh/create-database cfg))
                       (dh/connect cfg)))
+          w (ctx/world {:slice-ms 5})
           ledger (volatile! nil)]
       (try
-        (let [room (provision! conn profile room-id title scratch)]
+        (let [room (provision! w conn profile room-id title scratch directory incarnation host)]
           (vreset! ledger (lifecycle/ledger-of room))
           (try
             (serve room profile)
-            (finally
-              (try (d/close-room! room)
-                   (finally (when (realized? scratch) (dh/release @scratch)))))))
+            (finally (d/close-room! room))))
         (finally
           ;; Keep the store open if any of its writers still own work.
           (when-let [stuck (and @ledger (lifecycle/drain! #{@ledger} 30000))]
             (throw (ex-info "Room ledger did not drain" {:ledgers stuck})))
+          (systems/unload! w)
+          (when (realized? scratch) (dh/release @scratch))
           (governance/ungovern! conn)
           (dh/release conn))))))
 
 (defn with-room
   "Each room has its own database and wallet. The path comes only from the id
    the organization assigned, never from a title."
-  [path id title serve]
-  (let [uuid (parse-uuid id)]
-    (when-not (and uuid (= id (str uuid))) (throw (ex-info "Invalid room" {})))
-    (with-store path (str "private-" uuid) (keyword (str "private-" uuid)) title
-      (fn [room _] (serve room)))))
+  ([path id title serve] (with-room path id title nil serve))
+  ([path id title host serve]
+   (let [uuid (parse-uuid id)]
+     (when-not (and uuid (= id (str uuid))) (throw (ex-info "Invalid room" {})))
+     (with-store path (str "private-" uuid) (keyword (str "private-" uuid)) title uuid host
+       (fn [room _] (serve room))))))

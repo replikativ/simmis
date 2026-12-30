@@ -104,6 +104,7 @@ added there.
   A revoked or missing attachment cannot resolve to scratch or to a host path.
   A new Run can omit a withdrawn attachment. The change cannot drop a guard
   from an existing review or erase what the agent already learned (R9).
+  `memory_fs_test/an-absent-memory-never-resolves-to-private-scratch`,
   `memory_mount_test/withdrawal-closes-a-cached-mount`,
   `memory_mount_test/reject-dirty-origin-and-missing-binding`,
   `run_tools_test/an-agent-reads-selected-large-file-bytes`
