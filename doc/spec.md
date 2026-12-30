@@ -270,8 +270,12 @@ added there.
   personal connections. Dropbox checks current visibility even when
   its change cursor is quiet. OneDrive checks the configured directory
   and stable account ID. Never send credentials to a download redirect
-  or retain a temporary download link. A folder refresh must stay within its selected subtree and
+  or retain a temporary download link. SharePoint discovery needs a
+  separate delegated permission. Show libraries only from sites selected
+  by the host and accessible to this person. Check the site and library
+  again on each use. A folder refresh must stay within its selected subtree and
   reject an incomplete listing or a change during transfer.
+  `workspace_google_test/selected-sharepoint-libraries-follow-user-access`,
   `workspace_google_test/onedrive-through-local-service`,
   `workspace_google_test/graph-downloads-follow-one-private-link`,
   `workspace_google_test/dropbox-oauth-through-local-service`,

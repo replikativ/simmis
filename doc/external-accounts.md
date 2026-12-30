@@ -129,3 +129,28 @@ Choose a drive returned by Microsoft or open a folder within it.
 The host follows one [download redirect](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content)
 to an HTTPS subdomain of `sharepoint.com` or `files.1drv.com`.
 Other content hosts and national clouds are currently unsupported.
+
+## Enable selected SharePoint libraries
+
+Use a separate Microsoft web client for the organization with the same
+`<SIMMIS_URL>/connections/callback/microsoft` redirect. Enable offline
+access, delegated `User.Read` and delegated
+[Sites.Selected](https://learn.microsoft.com/en-us/graph/permissions-selected-overview).
+An administrator must also give that application a **read** grant on each
+site. Add the Graph site IDs to the instance file. Each combines a hostname,
+site collection UUID and web UUID. For example, replace the values below.
+
+```clojure
+{:provider :microsoft :permission :site-read
+ :client-id "application-id" :client-secret "secret-value"
+ :tenant "11111111-1111-1111-1111-111111111111"
+ :sites ["example.sharepoint.com,22222222-2222-2222-2222-222222222222,33333333-3333-3333-3333-333333333333"]}
+```
+
+In **Personal settings → Connections** choose **Add SharePoint account**.
+The picker displays site and library names together. Choose a library or
+a folder within it. Only sites the person can read appear. Simmis checks
+membership of the library in that site again before returning a preview
+or publishing a refresh. Changing the configured set of sites requires a
+new connection. OneDrive permission and its mirrors remain independent.
+Tenant-wide site search and personal Microsoft accounts are excluded.
