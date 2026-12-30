@@ -94,3 +94,16 @@
       (if next-token
         (recur (into items rows) next-token (conj seen token))
         (into items rows)))))
+
+(defn workspace-check! [token permission]
+  ;; Probe only the service, without reading event text or listing files.
+  (case permission
+    :calendar-read
+    (check (= "calendar#events"
+              (:kind (request (fixed-reader "https://www.googleapis.com"
+                                            #"/calendar/v3/calendars/primary/events" (constantly token))
+                              "/calendar/v3/calendars/primary/events" {:fields "kind" :maxResults 1}))) :invalid)
+    :drive-read
+    (check (seq (:id (request (fixed-reader "https://www.googleapis.com"
+                                            #"/drive/v3/files/root" (constantly token))
+                              "/drive/v3/files/root" {:fields "id"}))) :invalid)))

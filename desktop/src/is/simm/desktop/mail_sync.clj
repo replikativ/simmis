@@ -12,42 +12,47 @@
 (def interval (* 15 60 1000))
 (def lifetime (* 7 24 60 60 1000))
 
-(defn- run-copy! [{:keys [sync file]} source allowed? publish!]
+(defn- run-copy! [{:keys [sync file reader]} source allowed? publish!]
   (if (= "gmail" (:provider source))
     ((requiring-resolve 'is.simm.desktop.mail-import/refresh-gmail!)
-     (google/standing-reader (:credential-file sync) allowed?) source file publish!)
+     (or reader (google/standing-reader (:credential-file sync) allowed?)) source file publish!)
     (do (check (allowed?))
         ((requiring-resolve 'is.simm.desktop.mail-import/refresh-mirror!) sync source file publish!))))
 
-(defn- task [{:keys [mail fence organization reviewers] :as host} actor {:keys [id sync provider] :as offer} stopped now]
+(defn- task [{:keys [mail fence organization reviewers external-accounts] :as host} actor {:keys [id sync provider] :as offer} stopped now]
   (let [selection (str id)
         source (select-keys offer [:provider :address :folder :account :google-account :window])
         gmail? (= provider "gmail")
+        target (when (and gmail? (= {:connection true} sync))
+                 (google/mail-target actor source :mail-read))
+        grant-revision #(when (and target external-accounts) ((:revision external-accounts) target))
         _ (check (and (contains? reviewers actor) (map? sync)
-                      (= (set (keys sync)) (if gmail? #{:credential-file} #{:directory :name}))
-                      (every? #(and (string? %) (seq %)) (vals sync))
-                      (.isAbsolute (java.io.File. ^String (if gmail? (:credential-file sync) (:directory sync))))))
+                      (or target
+                          (and (= (set (keys sync)) (if gmail? #{:credential-file} #{:directory :name}))
+                               (every? #(and (string? %) (seq %)) (vals sync))
+                               (.isAbsolute (java.io.File. ^String (if gmail? (:credential-file sync) (:directory sync))))))))
         {:keys [read! write!]} (private/mail-store host "sync" id)
         plan (atom (read!))
         connection #(org/mail-connection @organization (parse-uuid actor) id)
         valid? (fn [p]
                  (and (:id p) (not @stopped) (< (now) (:until p))
+                      (or (nil? target) (and (:grant p) (= (:grant p) (grant-revision))))
                       (= (:connection p) (connection))))
         save! (fn [p] (write! p) (reset! plan p) ((:wake! mail) actor))
         run! (or (:refresh-mail! host) run-copy!)]
     {:status (fn [item]
                (if (and (valid? @plan) (= (:revision item) (str (get-in @plan [:connection :revision]))))
                  (select-keys @plan [:id :until :last-success :failed? :next :partial])
-                 {}))
+                 (if (and target (not (grant-revision))) {:needs-connection? true} {})))
      :prepare (fn [revision]
-                (let [c (connection)]
-                  (when (and (not @stopped) (:connected? c) (= revision (str (:revision c)))
+                (let [c (connection) grant (grant-revision)]
+                  (when (and (or (nil? target) grant) (not @stopped) (:connected? c) (= revision (str (:revision c)))
                              (not (valid? @plan)))
-                    {:connection c :prior (:id @plan)
+                    {:connection c :grant grant :prior (:id @plan)
                      :display {:action "mail-sync-v1" :source (dissoc source :google-account)
                                :minutes 15 :days 7 :limit (fmt/window source) :storage "private-plaintext-file"}})))
-     :start! (fn [{:keys [connection]}]
-               (save! {:id (str (random-uuid)) :connection connection :until (+ (now) lifetime) :next (now)})
+     :start! (fn [{:keys [connection grant]}]
+               (save! {:id (str (random-uuid)) :connection connection :grant grant :until (+ (now) lifetime) :next (now)})
                {:changed true})
      :cancel! (fn [revision token]
                 (if (and token (= token (:id @plan)) (= revision (str (get-in @plan [:connection :revision]))))
@@ -67,7 +72,9 @@
                                   (and (= p @plan) (valid? p) (< (now) deadline)))
                       result (try
                                (check (allowed?))
-                               (run! offer source allowed? (partial mail/publish-copy! host actor selection source allowed?))
+                               (let [offer (cond-> offer
+                                             target (assoc :reader ((:transport external-accounts) target (:grant p) allowed?)))]
+                                 (run! offer source allowed? (partial mail/publish-copy! host actor selection source allowed?)))
                                (catch Exception _ nil))]
                   (locking fence
                     (when (and (= p @plan) (valid? p))

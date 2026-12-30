@@ -431,11 +431,12 @@
                    (fn [reply]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
                        (swap! state assoc-in location (assoc reply :head (:head y)))))))
-                (:mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
+                (:external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
                 (let [session (:token @link)
-                      location [:enquiries :mail-reply]
-                      pending {:pending true :selection (:selection x) :refresh? (= op :refresh-gmail) :id (random-uuid)}
+                      location [:enquiries (if (= op :external-account) :account-reply :mail-reply)]
+                      pending {:pending true :selection (if (= op :external-account) (:id x) (:selection x)) :refresh? (= op :refresh-gmail) :id (random-uuid)}
                       send! (case op
+                              :external-account (:account! transport)
                               :resolve-mail (:mail-send! transport)
                               :mail-sync (:mail-sync! transport)
                               :refresh-gmail (:refresh-gmail! transport)

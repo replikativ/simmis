@@ -9,7 +9,7 @@
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
-                                   (#{"/mail-review" "/conversation-source" "/mail-sync"} path) 135000
+                                   (#{"/connections" "/mail-review" "/conversation-source" "/mail-sync"} path) 135000
                                    (= path "/google/verify") 195000
                                    (= path "/google/share") 315000
                                    (= path "/mail-send") 335000
@@ -127,6 +127,7 @@
        :login! (fn [credentials reply!] (request! nil (cond (:invitation credentials) "/join" (:reset credentials) "/reset" :else "/login") credentials reply!))
        :forgotten! (fn [data reply!] (request! nil "/forgot" data reply!))
        :reset-link! (fn [token data reply!] (request! token "/reset-link" data reply!))
+       :account! (fn [token data reply!] (request! token "/connections" data reply!))
        :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
        :mail-send! (fn [token data reply!] (request! token "/mail-send" data reply!))
        :mail-sync! (fn [token data reply!] (request! token "/mail-sync" data reply!))

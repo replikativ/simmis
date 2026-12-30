@@ -1,6 +1,6 @@
 (ns is.simm.desktop.google-connection
-  "Online OAuth for an existing private Gmail selection. Only the paired
-   reviewer can authorize checks or refreshes. No offline access or token storage."
+  "Google adapter. Temporary Gmail checks and durable account permissions
+   have separate clients, callbacks and lifetimes."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -63,10 +63,10 @@
     (.nextBytes (SecureRandom.) bytes)
     (base64 bytes)))
 
-(defn- authorize [client-id redirect state verifier]
+(defn- authorize [client-id redirect state verifier required access]
   (str "https://accounts.google.com/o/oauth2/v2/auth?"
        (form {:client_id client-id :redirect_uri redirect :response_type "code"
-              :scope (str/join " " scopes) :access_type "online" :include_granted_scopes "false"
+              :scope (str/join " " required) :access_type access :include_granted_scopes "false"
               :prompt "select_account consent" :state state :code_challenge_method "S256"
               :code_challenge (base64 (.digest (MessageDigest/getInstance "SHA-256")
                                                (.getBytes ^String verifier StandardCharsets/US_ASCII)))})))
@@ -152,7 +152,7 @@
                                               :source (select-keys source [:address :provider :folder :account :google-account :window])})
                     (swap! (:withdrawals mail) assoc close! [actor (str folder)])
                     ((:wake! mail) actor)
-                    {:url (authorize client-id redirect state verifier) :cookie cookie}))))
+                    {:url (authorize client-id redirect state verifier scopes "online") :cookie cookie}))))
             (claim! [cookie state]
               (locking fence
                 (when (and (seq cookie) (seq state))
@@ -246,3 +246,63 @@
                         (partial mail/publish-copy! host actor selection source
                                  #(and (live?) (= plan (prepare)))))
           (catch Exception _ {:error :unavailable}))))))
+
+(defn mail-target [actor {:keys [address google-account]} permission]
+  {:person actor :provider :google :permission permission :address address :subject google-account})
+
+(def ^:private permissions
+  {:mail-read     ["Read Gmail, including mailbox history" "gmail.readonly"]
+   :mail-send     ["Send email through Gmail" "gmail.send"]
+   :calendar-read ["Read events on accessible calendars" "calendar.events.readonly"]
+   :drive-read    ["Read and download accessible Drive files" "drive.readonly"]})
+
+(defn- account-offer [{:keys [person address permission client-id client-secret] :as config}]
+  (let [[description scope] (get permissions permission)
+        required ["openid" "email" (str "https://www.googleapis.com/auth/" scope)]
+        exchange #(exchange! (assoc % :client_id client-id :client_secret client-secret))
+        verify (fn [response valid?]
+                 (let [[token] (checked-token required response)
+                       request (google/gmail-token-reader token)
+                       fetch (fn [& args] (check (valid?)) (apply request args))
+                       subject (if (= permission :mail-read)
+                                 (google/gmail-account fetch address)
+                                 (google/identity-key fetch address))]
+                   (when (#{:drive-read :calendar-read} permission)
+                     (check (valid?))
+                     (google/workspace-check! token permission))
+                   {:subject subject
+                    :transport (case permission
+                                 :mail-read fetch
+                                 :mail-send (fn [thread message]
+                                              ((requiring-resolve 'is.simm.desktop.mail-send/gmail!) token thread message))
+                                 nil)}))]
+    (check (and (= #{:person :address :permission :client-id :client-secret} (set (keys config)))
+                scope (string? person) (= person (str (parse-uuid person)))
+                (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)
+                (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret])))
+    {:person person :provider :google :label "Google" :address address
+     :permission permission :description description :binding [client-id required]
+     :begin (fn [redirect state]
+              (let [verifier (pkce)]
+                {:url (authorize client-id redirect state verifier required "offline") :challenge verifier}))
+     :complete! (fn [redirect expected verifier query valid?]
+                  (let [{:strs [code state error iss]} (parameters query)]
+                    (check (and (= expected state) (not error) (seq code)
+                                (or (nil? iss) (= iss "https://accounts.google.com")) (valid?)))
+                    (let [{:keys [refresh_token] :as response}
+                          (exchange {:redirect_uri redirect :grant_type "authorization_code"
+                                     :code code :code_verifier verifier})]
+                      (check (and (string? refresh_token) (re-matches #"[!-~]+" refresh_token)))
+                      {:subject (:subject (verify (dissoc response :refresh_token) valid?))
+                       :credential refresh_token})))
+     :open! (fn [credential valid?]
+              (check (valid?))
+              (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?))}))
+
+(defn account-offers [file]
+  (when file
+    (try
+      (let [configs (private/credential file)]
+        (check (and (vector? configs) (seq configs)))
+        (mapv account-offer configs))
+      (catch Exception _ (throw (ex-info "Invalid private Google accounts configuration" {}))))))
