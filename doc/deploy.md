@@ -226,13 +226,24 @@ the proxy and paid models.
 | `--journal` | Exhaust A’s 8 MiB journal, check delivery, loss counters, isolation and recovery |
 | `--storage` | Reject an oversized volume, then test both journals and push A below the write reserve. Check readiness, reads, write refusal, diagnostics, B’s writes and recovery without a restart. Uses disposable 384 MiB memory filesystems that lose data on stop. |
 | `--pressure` | Post, replay, save and read eight times per installation before and during two guest CPU loops on A. Check slot occupancy, third-account refusal, journal recovery, scheduled work, restart and file readback. |
-| `--pressure 120` | Run each measurement period for at least 120 seconds. Accepts 1 to 999 seconds. |
+| `--pressure 120` | Use normal JVM compilation. Run warm-up, baseline, guest load and recovery for at least 120 seconds **each**. Accepts 1 to 999 seconds. |
 
-Each pressure run prints completed cycles, elapsed time and the median, 95th percentile and
+Use the short check for correctness. It limits JVM compilation to speed up startup. For
+latency measurements, specify a duration. Allow time for startup, guest setup and restart
+in addition to the four periods. Compare A with itself before, during and after load. B runs
+the same requests without guests and helps identify changes that affect both installations.
+The file history grows throughout the trial.
+
+Each period prints completed cycles, elapsed time and the median, 95th percentile and
 maximum milliseconds for posts, saves and file reads. Each installation issues one request
 at a time. The cycle also includes reading the file head and replaying the post. Each guest
-holds 64 MiB. A run fails if the guests exit before the loaded sample ends. A small sample
-or a single shared host cannot establish a latency guarantee.
+holds 64 MiB. A run fails if the guests exit before the loaded sample ends.
+
+Under `:cpu`, `:server-us` and `:guest-us` are CPU microseconds used by the server group and
+the machine pool during the cycles. Divide by `:elapsed-ms` and 1,000 to get average cores.
+Compare `:throttled-periods` with `:periods` to see how often the instance hit its CPU quota.
+This ratio counts periods. It cannot tell you how long a particular request waited.
+A small sample or a single shared host cannot establish a latency guarantee.
 
 To inspect synthetic events later, export `SIMMIS_TEST_JOURNALS=$(mktemp -d)` before running
 a check with a journal. It leaves a copy under `a/` and `b/`.

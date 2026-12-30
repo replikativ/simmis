@@ -24,6 +24,10 @@ export SIMMIS_PORT=47295 SIMMIS_URL=""
 cp compose.yaml "$lab"
 mkdir "$lab/deploy"
 cp deploy/{limits.yaml,seccomp.json} "$lab/deploy"
+# Speed up startup for short correctness checks only. Timed trials use
+# the same compiler settings as the deployed server.
+export TRIAL_JVM_OPTIONS=-XX:TieredStopAtLevel=1
+if (( SIMMIS_TRIAL_SECONDS )); then export TRIAL_JVM_OPTIONS=""; fi
 cat >"$lab/check.yaml" <<'YAML'
 services:
   simmis:
@@ -34,7 +38,7 @@ services:
       SIMMIS_TRIAL_SECONDS: "${SIMMIS_TRIAL_SECONDS}"
       SIMMIS_HEAP: 1280m
       SIMMIS_PROCESSORS: "1"
-      JAVA_TOOL_OPTIONS: "-XX:TieredStopAtLevel=1"
+      JAVA_TOOL_OPTIONS: "${TRIAL_JVM_OPTIONS}"
       SIMMIS_METRICS_TOKEN: ${TEST_TOKEN}
 YAML
 # Only the disposable test containers get this initializer. An ordinary

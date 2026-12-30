@@ -29,6 +29,10 @@ grep -x "simmis_pool_occupied $1" <<<"$metrics"
 grep -x "simmis_pool_refusals_total $2" <<<"$metrics"
 SH
 }
+if (( SIMMIS_TRIAL_SECONDS )); then
+  echo "Warm-up A and B"
+  pair
+fi
 echo "Baseline A and B"
 pair
 trial a guest >"$lab/guest" & guest_pid=$!
@@ -56,3 +60,7 @@ wait "$guest_pid"
 cat "$lab/guest"
 check_pool a 0 1
 compose a exec -T simmis cat /sys/fs/cgroup/machines/cpu.stat
+if (( SIMMIS_TRIAL_SECONDS )); then
+  echo "After guests stop on A"
+  pair
+fi
