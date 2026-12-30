@@ -984,12 +984,8 @@
                                               (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))
                                   :telegram-stores (telegram-store/stores path (or credential-key
                                                                     (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id)
-<<<<<<< HEAD
-                                  :telegram-audio media/audio
                                   :link-card (link-card/cards)
-=======
                                   :telegram-files {:fetch media/fetch :send! media/send!}
->>>>>>> origin/main
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login

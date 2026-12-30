@@ -22,11 +22,8 @@
             [is.simm.desktop.instance :as instance]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.large :as large]
-<<<<<<< HEAD
             is.simm.desktop.link-card-test
-=======
             [is.simm.desktop.operations :as operations]
->>>>>>> origin/main
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
             is.simm.desktop.room-calendar-test
