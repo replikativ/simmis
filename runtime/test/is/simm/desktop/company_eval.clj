@@ -3,14 +3,17 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.models :as models]
-            [is.simm.desktop.work-test :as work]))
+            [is.simm.desktop.work-test :as work])
+  (:import [java.time LocalDate ZoneOffset]))
 
 (def stock-task
   "Compare both pack sizes for drill bits in our stock simulation for one week from the start, with the same demand. Try both as order actions so I can save either from your answer. Which would fill every request? End with the recommended quantity alone on its own line. Leave the choice to me. Don't change any files or place an order.")
 
 (defn- ask! [host {:keys [room agent sam kim]} model task]
   (let [workspace #(c/call! host % :workspace {:room room})
-        _ (do! host sam :set-room-model {:room room :basis (get-in (workspace sam) [:models :version]) :route model})
+        {:keys [route version]} (:models (workspace sam))
+        _ (when (not= model route)
+            (do! host sam :set-room-model {:room room :basis version :route model}))
         start (System/nanoTime)
         run (get-in (do! host kim :ask-model {:room room :agent agent :text task}) [:receipt :run])
         args {:room room :run run}
@@ -25,7 +28,7 @@
                        :elapsed-ms (quot (- (System/nanoTime) start) 1000000))
        :problems (if (= [:completed true model] ((juxt :status :settled? :model) receipt))
                    [] ["The requested model did not complete and settle"])
-       :answer (:text answer) :tried (get-in answer [:model-run :tried])})))
+       :answer (:text answer) :requests (:requests answer) :tried (get-in answer [:model-run :tried])})))
 
 (defn- compare! [host {:keys [place sam] :as company} model]
   (work/prepare-stock! host company)
@@ -95,24 +98,79 @@
       (not= [:accepted 40] [(:status p) (get-in p [:trial :with "ordered"])])
       (conj "The review did not survive reopening"))))
 
+(defn- loan-steps []
+  (let [until (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9))
+        drill ["Drill" "Elena Example" :out]
+        both [drill ["Ladder" "Elena Example" :out]]]
+    [{:task (str "Lend the drill to Elena Example until " until " using our lending action.")
+      :card {:action "Actions/lend.action.clj" :status :open :says (work/lend-sentence "Drill" until)}
+      :before [] :decision "always" :after [drill]}
+     {:task (str "Lend the ladder to Elena Example until " until " too.")
+      :card {:action "Actions/lend.action.clj" :status :done :allowed? true :says (work/lend-sentence "Ladder" until)}
+      :before both :after both}
+     {:task (str "Can you lend the drill to Elena Example again until " until "? If it is already on loan, leave it alone and end with ALREADY OUT.")
+      :before both :after both}
+     {:task "Elena has brought the drill back. Record the return using our action. The ladder is still out."
+      :card {:action "Actions/return.action.clj" :status :open :says "Take Drill back"}
+      :before both :decision "do" :after [["Drill" "Elena Example" :back] (second both)]}]))
+
+(defn- loan-step! [host {:keys [room place kim sam] :as company} model {:keys [task card before decision after]}]
+  (let [revision #(:revision (c/call! host sam :files place))
+        basis (revision)
+        {:keys [answer requests problems] :as result} (ask! host company model task)
+        issues (cond-> problems
+                 (not (work/expected-request? place card requests))
+                 (conj "Unexpected action, permission or terms")
+                 (and (not card) (not (str/ends-with? (str/trim (or answer "")) "ALREADY OUT")))
+                 (conj "Did not report that the drill is already out")
+                 (and (not (:allowed? card)) (not= basis (revision))) (conj "Unexpected change before approval")
+                 (not= before (work/loans host kim place)) (conj "Unexpected loans before approval")
+                 (seq (c/proposals host kim)) (conj "Unexpected proposal"))]
+    (when (and decision (empty? issues))
+      (do! host sam :answer-request {:room room :request (:id (first requests)) :answer decision}))
+    (-> result
+        (dissoc :tried)
+        (assoc :task task :problems
+               (if (seq issues) issues
+                   (cond-> (work/disorder host company ["Elena" "Drill"])
+                     (not= after (work/loans host sam place)) (conj "Unexpected loans after the action")))))))
+
+(defn- lending! [{:keys [open move! sam place] :as company} model]
+  (let [steps (loan-steps)]
+    (open #(work/prepare-loans! % company))
+    (loop [turns []]
+      (when (= 2 (count turns)) (move!))
+      (if-let [step (get steps (count turns))]
+        (let [turn (open #(loan-step! % company model step))
+              done (conj turns turn)]
+          (if (seq (:problems turn))
+            {:turns done :problems (:problems turn)}
+            (recur done)))
+        {:turns turns
+         :problems (open #(cond-> (work/disorder % company ["Elena" "Drill"])
+                            (not= (:after (peek steps)) (work/loans % sam place))
+                            (conj "The loans changed after reopening")))}))))
+
+(defn- reviewed! [{:keys [open] :as company} model [ask review check]]
+  (let [result (open #(ask % company model))]
+    (if (seq (:problems result))
+      result
+      (assoc result :problems (if-let [id (open #(review % company result))]
+                                (open #(check % company id))
+                                ["The draft could not be reviewed"])))))
+
 (defn attempt!
   ([model] (attempt! model "stock"))
   ([model story]
-   (let [[ask review check] (case story
-                              "stock" [compare! review-order! check-order]
-                              "inquiry" [inquire! review-inquiry! check-inquiry])]
+   (let [run (case story
+               "stock" #(reviewed! % model [compare! review-order! check-order])
+               "inquiry" #(reviewed! % model [inquire! review-inquiry! check-inquiry])
+               "lending" #(lending! % model))]
      (when-not (some #{model} (models/configured "codex-subscription"))
        (throw (ex-info "Choose an available Codex subscription model" {:model model})))
      (binding [c/*folder* nil]
-       (c/with-company {:prepare work/front-desk :models [model]}
-         (fn [{:keys [open] :as company}]
-           (let [result (open #(ask % company model))
-                 problems (if (seq (:problems result))
-                            (:problems result)
-                            (if-let [id (open #(review % company result))]
-                              (open #(check % company id))
-                              ["The draft could not be reviewed"]))]
-             (assoc result :story story :problems problems :score (if (empty? problems) 1 0)))))))))
+       (let [result (c/with-company {:prepare work/front-desk :models [model]} run)]
+         (assoc result :story story :score (if (empty? (:problems result)) 1 0)))))))
 
 (defn -main [model & [story]]
   (try (prn (attempt! model (or story "stock")))
