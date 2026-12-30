@@ -52,7 +52,7 @@
                          {:action :connect :id id})
         cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
         state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
-    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=test&state=" state)
+    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback/google?code=test&state=" state)
                                  (str "Cookie: " cookie) nil)) "/connections/connected"))))
 
 (defn- through-desktop! [file source correct!]

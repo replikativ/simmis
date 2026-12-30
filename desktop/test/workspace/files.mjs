@@ -8,6 +8,21 @@ export async function files(provider) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const json = (body, status = 200) => res.writeHead(status, {'Content-Type':'application/json'}).end(JSON.stringify(body));
+    if (req.method === 'POST' && provider === 'dropbox' && url.pathname === '/oauth2/token') {
+      let raw = '';
+      for await (const part of req) raw += part;
+      const form = new URLSearchParams(raw);
+      if (form.get('client_id') !== 'test' || form.get('client_secret') !== 'fixture-secret')
+        return json({error:'invalid_client'}, 401);
+      const first = form.get('grant_type') === 'authorization_code';
+      if (first ? form.get('code') !== 'test' || !/^[A-Za-z0-9_-]{43}$/.test(form.get('code_verifier')) ||
+                  form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/dropbox'
+                : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
+        return json({error:'invalid_grant'}, 400);
+      return json({scope:'account_info.read files.metadata.read files.content.read', account_id:'dbid:ada',
+                   access_token:'fixture', token_type:'bearer', expires_in:3600,
+                   ...(first ? {refresh_token:'fixture-refresh'} : {})});
+    }
     if (provider === 'graph' && url.pathname === '/private/plan' && !req.headers.authorization)
       return res.end(step >= 2 ? 'two' : 'one');
     if (req.headers.authorization !== 'Bearer fixture') return json({}, 403);
@@ -27,6 +42,8 @@ export async function files(provider) {
         return res.end(text);
       }
       const body = JSON.parse(raw);
+      if (url.pathname === "/2/users/get_current_account" && body === null)
+        return json({email_verified:true, email:"ada@example.invalid", account_id:"dbid:ada"});
       const dir = {'.tag':'folder', id:'id:folder', name:folder,
         path_lower:'/' + folder.toLowerCase(), path_display:'/' + folder};
       if (url.pathname === '/2/files/get_metadata' && body.path === dir.id)

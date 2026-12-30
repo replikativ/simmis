@@ -1,6 +1,6 @@
 (ns is.simm.desktop.dropbox-mirror
   "Dropbox v2. Follow a connected account or folder, without mounted folders.
-   Injected read transport only. No live account offer yet."
+   The account adapter supplies the verified read transport."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]))
 
@@ -89,9 +89,11 @@
                       (do (check (= ancestors (take depth folders)))
                           [(:id row) (assoc row :folders (vec (drop (dec depth) folders)))]))))))
 
-(defn- scan [request download selection cursor]
+(defn- scan [request download selection _cursor]
   (let [read! #(if (= selection {:root true}) (listing request "" "/" %) (subtree request (:folder selection)))
-        {:keys [nodes] :as current} (read! cursor)]
+        ;; An unchanged cursor does not establish continued sharing rights.
+        ;; Rebuild from current metadata before accepting a cached version.
+        {:keys [nodes] :as current} (read! nil)]
     {:rows (vec (vals nodes))
      :download! (fn [{:keys [id version max-bytes]}]
                   (let [{:keys [metadata data]} (download "/2/files/download" {:path id :rev version} max-bytes)]
@@ -101,6 +103,8 @@
      :finish! (fn []
                 (let [after (read! current)]
                   (check (= nodes (:nodes after)))
+                  (when (:root selection)
+                    (check (= nodes (:nodes (read! nil)))))
                   after))}))
 
 (defn transport [request download]
