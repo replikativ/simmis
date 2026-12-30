@@ -726,3 +726,66 @@
       (is (thrown? Exception ((:mirror! (dropbox/transport pages nil)) {:folder "id:team"} nil))))
     (reset! result (assoc child :path_lower "/work/team2/plan"))
     (is (thrown? Exception (scan)))))
+
+(deftest instance-connectors-isolate-people
+  (with-provider "drive"
+    (fn [_ _ _ _]
+      (let [config {:permission :drive-read :client-id "client" :client-secret "private"}
+            renewed (atom [])
+            login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            settings #(get-in (%1 "/observe" %2 {}) [:settings :personal])
+            target #(select-keys % [:id :revision])
+            first-account #(first (:external-accounts (settings %1 %2)))]
+        (with-redefs [connection/exchange!
+                      (fn [{:keys [code refresh_token]}]
+                        (swap! renewed conj (or code refresh_token))
+                        (cond-> {:access_token "fixture" :expires_in 3600 :token_type "Bearer"
+                                 :scope "openid email https://www.googleapis.com/auth/drive.readonly"}
+                          code (assoc :refresh_token "start")))
+                      google/gmail-token-reader
+                      (fn [_] (fn [_ _ _] (json/write-value-as-bytes
+                                           {:email_verified true :email "fixture@example.invalid" :sub "fixture"})))
+                      google/workspace-check! (fn [_ _])]
+          (#'server/with-server
+            (fn [post port]
+              (let [ada (login post)
+                    invite (post "/command" ada {:op :add-person :command (str (random-uuid))
+                                                 :role "admin" :name "Eve" :email "other@example.invalid"})
+                    eve (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
+                    connect (fn [token template password]
+                              (#'server/proxy-request port "/connections"
+                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token)
+                                {:id (:id template) :address "fixture@example.invalid"
+                                 :action :connect :confirm password}))
+                    template (first-account post ada)
+                    other (first-account post eve)]
+                (is (:password? template))
+                (is (:password? other))
+                (is (not= (:id template) (:id other)))
+                (is (= :denied (:error (edn/read-string (second (connect eve template "second admin"))))))
+                (is (= :login (:error (edn/read-string (second (connect ada template "wrong"))))))
+                (is (empty? @renewed))
+                (let [[headers body] (connect ada template "correct horse")
+                      cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                      state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
+                  (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=ok&state=" state)
+                                              (str "Cookie: " cookie) nil)) "/connections/connected")))
+                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "hosted")]
+                  (is (zero? exit) err))
+                (let [mirror (first (:file-mirrors (settings post ada)))
+                      request (target mirror)]
+                  (is (:password? mirror))
+                  (is (= :login (:error (post "/file-mirror" ada request))))
+                  (is (= :login (:error (post "/file-mirror" ada (assoc request :confirm "wrong")))))
+                  (is (= :denied (:error (post "/file-mirror" eve (assoc request :confirm "second admin")))))
+                  (is (nil? (:file-mirrors (settings post eve))))
+                  (is (= [other] (:external-accounts (settings post eve))))
+                  (is (not (re-find #"correct horse|client-secret|:credential" (pr-str (settings post ada))))))))
+            {:origin "https://desk.invalid" :authority "desk.invalid"
+             :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+             :organization-id (random-uuid)
+             :account-setup (fn [_] [(connection/client config)])
+             :again (fn [post _]
+                      (let [ada (login post)]
+                        (is (:revision (first-account post ada)))
+                        (is (= ["Quarterly plans"] (mapv :label (:file-mirrors (settings post ada)))))))}))))))

@@ -20,6 +20,7 @@
             [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.external-accounts :as external]
+            [is.simm.desktop.connectors :as connectors]
             [is.simm.desktop.file-import :as file-import]
             [is.simm.desktop.file-mirror :as file-mirror]
             [is.simm.desktop.files :as files]
@@ -1090,7 +1091,7 @@
                                   :mail-root path :mail-key credential-key :organization-id id
                                   :private-root path :credential-key credential-key
                                   :file-imports (setting "SIMMIS_FILE_IMPORTS" vector? "a vector of source mappings")
-                                  :account-offers (google/account-offers (System/getenv "SIMMIS_GOOGLE_ACCOUNTS_FILE"))
+                                  :account-offers (connectors/offers (System/getenv "SIMMIS_CONNECTORS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
                                                                     "a public channel or vector of public channels")]
                                               (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))

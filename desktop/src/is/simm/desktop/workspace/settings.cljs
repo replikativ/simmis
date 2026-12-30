@@ -478,7 +478,21 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
-(defn- add-account [{:keys [id label description]} accounts reply dispatch!]
+(defn- confirm-password []
+  (el/input {:name "confirm" :type "password" :autocomplete "current-password"
+             :required true :maxlength 200 :aria-label "Confirm your Simmis password"
+             :placeholder "Simmis password"}))
+
+(defn- confirmation [event data]
+  (let [form (.-currentTarget event)
+        input (.namedItem (.-elements form) "confirm")]
+    (if input
+      (let [password (.-value input)]
+        (set! (.-value input) "")
+        (assoc data :confirm password))
+      data)))
+
+(defn- add-account [{:keys [id label description password? permission]} accounts reply dispatch!]
   (let [result (when (= id (:selection reply)) reply)]
     (el/div {:key id}
       (el/p {} (str label " · " description))
@@ -486,14 +500,17 @@
                 :on-submit (fn [event]
                              (.preventDefault event)
                              (let [fields (js/FormData. (.-currentTarget event))]
-                               (dispatch! [:external-account {:action :connect :id id
-                                                              :address (str/trim (.get fields "address"))}])))}
+                               (dispatch! [:external-account
+                                           (confirmation event {:action :connect :id id
+                                                                :address (str/trim (.get fields "address"))})])))}
         (el/input {:name "address" :type "email" :required true :maxlength 254
                    :aria-label (str label " account email") :placeholder "Primary email address"})
+        (when password? (confirm-password))
         (el/button {:type "submit" :disabled (boolean (:pending reply))} (str "Add " label " account")))
-      (when (:pending result) (el/p {:role "status"} "Check your paired terminal."))
-      (when (:error result) (el/p {:role "alert"} "Could not start sign-in. Check the address and existing accounts."))
-      (when (and (:url result) (not-any? #(and (= label (:label %)) (:picker? %) (= (:address result) (:address %))) accounts))
+      (when (:pending result) (el/p {:role "status"} (if password? "Confirming…" "Check your paired terminal.")))
+      (when (:error result) (el/p {:role "alert"} (if (= :login (:error result)) "Check your Simmis password."
+                                                    "Could not start sign-in. Check the address and existing accounts.")))
+      (when (and (:url result) (not-any? #(and (= label (:label %)) (= permission (:permission %)) (= (:address result) (:address %))) accounts))
         (el/a {:href (:url result) :target "_blank" :rel "noopener noreferrer"}
           (str "Continue to " label " as " (:address result)))))))
 
@@ -538,7 +555,10 @@
   (el/section {}
     (el/strong {} "External accounts")
     (el/p {:class "team-note"}
-      "Confirm each permission on your paired terminal, then sign in. Access stays on this host after sign-out. Connecting alone starts no sync and shares nothing.")
+      (str (if (some :password? accounts)
+             "Confirm with your Simmis password, then sign in with the provider. "
+             "Confirm each permission on your paired terminal, then sign in. ")
+           "Access stays on this host after sign-out. Connecting alone starts no sync and shares nothing."))
     (mapv (fn [{:keys [id label address description revision] :as account}]
             (let [result (when (= id (:selection reply)) reply)
                   change! #(dispatch! [:external-account (assoc (select-keys account [:id :revision]) :action %)])
@@ -570,23 +590,29 @@
   (el/section {}
     (el/strong {} "Private file mirrors")
     (el/p {:class "team-note"}
-      "Review each refresh on your paired terminal. Only you can preview the current files. Disconnecting ends access. Encrypted versions stay on this host.")
+      "Confirm each refresh to download and keep private versions on this host. Disconnecting ends access. Encrypted versions stay on this host.")
     (mapv
       (fn [{:keys [id revision label address provider] :as item}]
         (let [result (when (and (= id (:selection reply)) (= revision (:grant reply))) reply)
               send! #(dispatch! [:file-mirror (merge (select-keys item [:id :revision]) %)])]
           (el/div {:key id}
             (el/p {} (str label " · " (name provider) " · " address))
-            (el/button {:class "thread-action" :disabled (boolean (:pending reply))
-                        :on-click #(send! {})} "Refresh private mirror")
+            (el/form {:class "settings-rename"
+                      :on-submit (fn [event]
+                                   (.preventDefault event)
+                                   (send! (confirmation event {})))}
+              (when (:password? item) (confirm-password))
+              (el/button {:type "submit" :class "thread-action" :disabled (boolean (:pending reply))}
+                "Refresh private mirror"))
             (el/button {:disabled (boolean (:pending reply))
                         :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
                                      (send! {:action :forget}))}
               "Remove mirror")
-            (when (:pending result) (el/p {:role "status"} "Checking access. Confirm any refresh on your paired terminal."))
+            (when (:pending result) (el/p {:role "status"} (if (:password? item) "Checking access…" "Checking access. Confirm any refresh on your paired terminal.")))
             (when-let [error (:error result)]
               (el/p {:role "alert"}
                 (case error
+                  :login "Check your Simmis password."
                   :declined "Refresh declined."
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))

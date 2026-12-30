@@ -1,12 +1,12 @@
 # External accounts
 
-Open **Personal settings → Connections → External accounts**. Choose **Connect**
-beside a configured address. If the host lets you add accounts, enter the
-primary address and choose **Add Google account**. Check the provider, address
-and permission on the [paired terminal](mcp.md#pair-a-local-reviewer) and type
-`CONNECT`. Continue to the provider from the same browser within five minutes.
-Starting another sign-in replaces the previous attempt. Use the exact primary
-address shown. Close the provider tab after confirmation.
+Open **Personal settings → Connections → External accounts**. Choose the
+permission you need, enter the provider's primary address and choose
+**Add Google account**. Confirm with your current Simmis password. If you
+have a [paired terminal](mcp.md#pair-a-local-reviewer), check the provider,
+address and permission there and type `CONNECT` instead. Continue to
+the provider from the same browser within five minutes. Starting another
+sign-in replaces the previous attempt. Close the provider tab after confirmation.
 
 **Check connection** asks the provider again. It sends no messages and copies
 no conversations, events or files into Simmis. **Disconnect here** removes
@@ -19,29 +19,30 @@ a room or grant a room or agent use of the account. The [mail guide](mail.md)
 describes separate decisions for the copy, scheduled sync and each real reply.
 The short-lived Google checks for sharing a selection stay separate.
 
-## Configure a Google account for testing
+## Enable Google for the instance
 
-Use synthetic accounts. Configure the public HTTPS `SIMMIS_URL`, the paired
-reviewer and the [host key](mail.md#scheduled-private-sync). Register
+Use test accounts. Configure the public HTTPS `SIMMIS_URL` and a persistent
+[host key](mail.md#scheduled-private-sync). Register
 `<SIMMIS_URL>/connections/callback` as the exact web redirect for each
 [OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server).
-Keep queries, cookies and request bodies out of proxy logs. This pilot supports
-one paired person per host and multiple accounts for that person.
+Keep queries, cookies and request bodies out of proxy logs. Each enabled permission is available to every signed-in person on the
+instance, including people who join later. The optional local terminal can
+still be paired with one person. It does not review other people's actions.
 
-Set `SIMMIS_GOOGLE_ACCOUNTS_FILE` to the absolute path of a private EDN file
+Set `SIMMIS_CONNECTORS_FILE` to the absolute path of a private EDN file
 owned by the host user, mode 0400 or 0600, outside Memories, repositories
-and the web root. Give each permission a dedicated client. Use the person
-ID from Personal settings. For example, to offer two independent permissions
-on one account, start with the following file and replace the example values.
+and the web root. Give each permission a dedicated client. For example,
+enable private file mirrors for everyone with this offer.
 
 ```clojure
-[{:person "00000000-0000-0000-0000-000000000001"
-  :address "ada@example.invalid" :permission :mail-read
-  :client-id "read-client" :client-secret "read-secret"}
- {:person "00000000-0000-0000-0000-000000000001"
-  :address "ada@example.invalid" :permission :mail-send
-  :client-id "send-client" :client-secret "send-secret"}]
+[{:provider :google :permission :drive-read
+  :client-id "drive-client" :client-secret "drive-secret"}]
 ```
+
+Add one entry per additional permission. Never put addresses, person IDs,
+tokens or folder IDs here. A connection enables the requested permission.
+Configuring a mailbox, sharing a calendar or copying into a Memory still
+requires its own setup and approval.
 
 Restart the desktop. The Google adapter requests offline access with `openid`,
 `email` and exactly one service scope under `https://www.googleapis.com/auth/`.
@@ -71,22 +72,12 @@ schedule after reconnecting.
 
 ## Let a person choose Drive accounts and folders
 
-To let one paired person add several Google accounts, include this offer in
-the same private file and restart the desktop once.
-
-```clojure
-[{:person "00000000-0000-0000-0000-000000000001"
-  :permission :drive-read
-  :client-id "drive-client" :client-secret "drive-secret"}]
-```
-
-The person can add up to 32 accounts using this client. Confirm and sign in
-for each one. Google grants read access to accessible Drive files. The
-[folder picker](workspace-import.md#choose-a-private-mirror-in-settings)
+Once the instance enables `:drive-read`, anyone can choose one or more
+Google accounts in Settings. A person can connect up to 32 accounts per
+provider permission. Google grants read access to accessible Drive files.
+The [folder picker](workspace-import.md#choose-a-private-mirror-in-settings)
 limits what Simmis mirrors. It does not narrow Google's permission.
 
-Drive uses one offer per person. Leave the account address and locations
-to the person in Settings. Mail and calendar permissions name their account
-in the host file. A [draft import](workspace-import.md#copy-through-a-connected-account)
-still binds a specific connected account, selection and destination Memory
-on the host because the copy can outlive access to its source.
+A [draft import](workspace-import.md#copy-through-a-connected-account) still
+binds a specific account, selection and destination Memory on the host
+because the copy can outlive access to its source.

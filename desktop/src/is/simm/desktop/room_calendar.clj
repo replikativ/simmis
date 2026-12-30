@@ -2,6 +2,7 @@
   "One team calendar per room. Keep approvals and observations in memory.
    The room reader separately admits each person to the timeline."
   (:require [clojure.string :as str]
+            [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.trusted-review :as review])
   (:import [java.util.concurrent Executors ScheduledExecutorService ScheduledFuture TimeUnit]))
@@ -34,7 +35,11 @@
   (if (contains? selection :connection)
     (let [fields [:person :provider :address]
           offer (some #(when (and (= :calendar-read (:permission %))
-                                  (= connection (select-keys % fields))) %) offers)]
+                                  (:accepts-calendar? %))
+                         (if-let [for-address (:for-address %)]
+                           (for-address (:address connection)) %))
+                      (external/offers-for offers (:person connection)))]
+      (check (= connection (select-keys offer fields)))
       (check (and (:accepts-calendar? offer) ((:accepts-calendar? offer) calendar))))
     (check (and (string? token-file) (.isAbsolute (java.io.File. token-file))))))
 

@@ -10,8 +10,9 @@
   (when-not ok (throw (ex-info "File mirror unavailable" {}))))
 
 (defn- change! [{:keys [fence external-accounts] :as host} actor live?
-                {:keys [target selection label]} {:keys [id revision head file] :as data}]
-  (let [current #((:current external-accounts) target)
+                {:keys [target selection label]} {:keys [id revision head file confirm] :as data}]
+  (let [data (if head data (dissoc data :confirm))
+        current #((:current external-accounts) target)
         grant (current)
         _ (check (some #(and (= id (:id %)) (= revision (:revision %)))
                        ((:selections external-accounts) actor)))
@@ -28,7 +29,7 @@
                   (and (string? head) (string? file) (= #{:id :revision :head :file} (set (keys data))))
                   (= #{:id :revision} (set (keys data))))))
     (live!)
-    (let [decision (when-not head (review/decide! host actor prepare identity))]
+    (let [decision (when-not head (review/personal! host actor confirm prepare identity))]
       (if (:error decision)
         decision
         (let [source ((:transport external-accounts) (assoc target :subject (:subject grant)) revision allowed?)
@@ -107,7 +108,8 @@
                        (when-let [head (:head reply)]
                          (locking (:fence host) (swap! heads assoc id head)))
                        reply)))
-          service (sources/service host (:selections external-accounts) (constantly {}) action)]
+          describe (fn [_ actor _] (if (contains? (:reviewers host) actor) {} {:password? true}))
+          service (sources/service host (:selections external-accounts) describe action)]
       (assoc service
              :change! (fn [actor live? data]
                         (if (#{:browse :save} (:action data))
