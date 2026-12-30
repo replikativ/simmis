@@ -107,6 +107,22 @@
 (defn- bounded [s]
   {:text (clip s text-limit) :cut? (> (count s) text-limit)})
 
+(defn trial
+  "Find the exact card, subject to the same visibility as the answer."
+  [{:keys [state] :as host} actor {:keys [run trial memory generation]}]
+  (let [snapshot @state
+        turn (get-in snapshot [:turns run])]
+    (when (and (= :completed (:status turn)) (:published? turn)
+               (not (get-in snapshot [:changed (str (:response turn)) :deleted?]))
+               (readable? host actor turn))
+      (let [cards (:tried turn)
+            same-start (juxt :memory :generation :path :seconds
+                             #(get-in % [:decision :revision]) #(get-in % [:decision :action]))]
+        (when-let [chosen (some #(when (= [memory generation trial]
+                                          [(:memory %) (:generation %) (get-in % [:decision :id])]) %) cards)]
+          {:trial chosen
+           :alternatives (filterv #(and (not= chosen %) (= (same-start chosen) (same-start %))) cards)})))))
+
 (defn detail
   "One step in full, or nil when it is not this person's to read."
   [{:keys [state] :as host} actor {:keys [run step]}]

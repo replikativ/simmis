@@ -522,6 +522,20 @@
         before (tree (:geschichte.commit/id (first (:geschichte.commit/parents (repo/commit-by-id conn revision)))))]
     (some #(when-not (or (= large/attributes-path %) (contains? before %)) %) (keys (tree revision)))))
 
+(defn saved-revision "What the command `id` made, whoever gave it, or nil."
+  [conn id] (some-> (:file-save/revision (d/entity @conn [:file-save/id (parse-uuid id)])) str))
+
+(defn replaced?
+  "Whether what is at `path` now came there after the file that the command `id` had put there was gone."
+  [conn id path]
+  (let [snapshot (atom @conn) saved (:file-save/revision (d/entity @snapshot [:file-save/id (parse-uuid id)]))]
+    (loop [at (some-> (head snapshot) parse-uuid) gone? false]
+      (if (or (nil? at) (= saved at))
+        (and (some? at) gone?)
+        (let [{:geschichte.commit/keys [parents] recorded :geschichte.commit/snapshot} (repo/commit-by-id snapshot at)
+              there? (if recorded (some? (revision-entry (revision-db snapshot (str at)) path)) (contains? (repo/tree-at snapshot at) path))]
+          (recur (:geschichte.commit/id (first parents)) (or gone? (not there?))))))))
+
 (defn large-path!
   "Refuse a path that no large file can have."
   [path]

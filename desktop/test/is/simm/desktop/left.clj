@@ -23,6 +23,7 @@
     (.mkdirs root)
     (let [passed? (binding [company/*folder* root t/*report-counters* (ref t/*initial-report-counters*)]
                     (t/test-vars [#'work/from-an-inquiry-to-a-tool-that-came-back #'work/an-invoice-is-checked-posted-and-corrected])
+                    (work/leave-trials!)
                     (t/successful? @t/*report-counters*))]
       (when passed?
         (company/with-people (company/people-in root) #(let-in! % root))

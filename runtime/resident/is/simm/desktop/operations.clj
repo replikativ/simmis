@@ -60,6 +60,8 @@
             [is.simm.desktop.transcript :as transcript]
             [is.simm.desktop.issues :as issues]
             [is.simm.desktop.large :as large]
+            [is.simm.desktop.office :as office]
+            [geschichte.lfs.store :as lfs-store]
             [is.simm.schema.managed :as managed]
             [is.simm.desktop.screens :as screens]
             [is.simm.memory :as memory]
@@ -1158,8 +1160,12 @@
                               (:job (simulation-job! host (:initiator access)
                                                      (assoc request :room room :memory memory
                                                             :path path :generation generation))))))
-                   (let [snapshot (atom @((:file-conn host) memory))]
-                     {:key [room memory generation path] :text (files/source snapshot path (files/head snapshot))}))))))))
+                   (let [snapshot (atom @((:file-conn host) memory))
+                         revision (files/head snapshot)
+                         db (delay (files/revision-db snapshot revision))]
+                     {:key [room memory generation path] :revision revision
+                      :present? #(some? (files/revision-entry @db %))
+                      :text (files/source snapshot path revision)}))))))))
 
 (defn- programs-of
   "What a live Run of host's rooms may start, and the assignment's Run that it belongs
@@ -1480,7 +1486,7 @@
    outside the fence, which it enters by itself to check what the person may do
    and to publish."
   [op args]
-  (or (= :simulation-job op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
+  (or (#{:simulation-job :draft-trial} op) (contains? contract/proposal-ops op) (contains? #{:wiki-note :propose-file} op)
       (and (some? (:proposal args)) (contains? contract/file-ops op) (not= :file-receipt op))))
 
 (defn prepare-views!
@@ -1544,14 +1550,44 @@
         (require! id :invalid)
         (invoke-room! (assoc host ::submission {:proposal id :memory memory}) actor op args)))))
 
+(defn- trial-card [host actor {:keys [room] :as origin}]
+  (when-let [desk (room-host host room)]
+    (when (can? desk actor :read)
+      (steps/trial desk actor origin))))
+
+(defn- draft-trial! [host actor {:keys [room] :as args}]
+  (let [origin (dissoc args :command)
+        allowed! (fn []
+                   (may-draft! host actor args)
+                   (or (trial-card host actor origin) (require! false :denied)))
+        {:keys [action text revision]} (get-in (locking (:fence host) (allowed!)) [:trial :decision])]
+    (git-server/change! host actor
+                        (assoc args :room (draft-room host actor room) :basis revision)
+                        allowed!
+                        (fn [child]
+                          (let [reply (actions/run! child actor
+                                                    {:command (:command args) :basis revision :action action :text text :op :run-action})]
+                            {:reply reply :title (:said reply)
+                             :step (assoc (::actions/step (meta reply)) :origin origin)})))))
+
+(defn- with-trial [host actor reply]
+  ;; The proposal can outlive the reader's right to see the Run.
+  (if-let [origin (get-in reply [:proposal :origin])]
+    (let [{:keys [trial alternatives]} (locking (:fence host) (trial-card host actor origin))]
+      (update reply :proposal #(cond-> (dissoc % :origin)
+                                 trial (assoc :trial (assoc trial :run (:run origin) :room (:room origin))
+                                              :alternatives alternatives))))
+    reply))
+
 (defn- proposal-operation! [host actor op args]
   (try
     (let [[_ _ props required] (get (catalog) op)]
       (require! (contract/valid? (contract/object props required) args) :invalid)
       (case op
+        :draft-trial (draft-trial! host actor args)
         :simulation-job (simulation-job! host actor args)
         :read-proposal
-        (let [{:keys [proposal] :as reply} (git-server/read! host actor args)
+        (let [{:keys [proposal] :as reply} (with-trial host actor (git-server/read! host actor args))
               {:keys [manage-agents? room shown version]} proposal
               offers (when (and manage-agents? room (= (:number shown) version))
                        (assessment/choices (:draft-checks host) room proposal))]
@@ -1622,6 +1658,91 @@
             (locking fence (save! (files/head conn)))))
         (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))))
 
+;; Files that a chat outside of Simmis brings into a room and takes out of it. For the host only.
+
+(defn- memory-of
+  "The Memory of a room that `chosen?` picks from those that this person has there."
+  [host actor room chosen?]
+  (some #(when (= room (:id %)) (first (filter chosen? (:memories %)))) (:directory (directory/describe (directory/view host actor)))))
+
+(defn- free-path [conn path]
+  (let [;; Also the names of folders
+        taken? (into #{} (comp (map (comp str/lower-case :path)) (mapcat #(reductions (fn [a b] (str a "/" b)) (str/split % #"/")))) (:files (files/tree conn)))
+        [_ base extension] (re-matches #"(?s)(.*?)(\.[^./]+)?" path)]
+    (first (remove (comp taken? str/lower-case) (cons path (map #(str base " " % extension) (iterate inc 2)))))))
+
+(defn place-file
+  "What `keep-file!` is going to do with these bytes, for the owner of the room: the `:memory`, which is that of the attachments of
+   the room, or its own if they could not hide files in the other one, and of a file beside the history its `:digest`, and that it is `:new?` if the Memory never had it. Write this
+   down first, as nobody can tell afterwards."
+  [{:keys [file-conn organization] :as host} owner {:keys [room path bytes]}]
+  (let [can-hide? #(access/memory-can? host owner :hide (:id %))
+        own (str (organization/own-memory @organization (parse-uuid room)))
+        {memory :id :keys [permission]} (or (memory-of host owner room (every-pred :default? can-hide?)) (memory-of host owner room #(= own (:id %))))]
+    (cond
+      (not= "write" permission) {:error :denied}
+      (or (office/office? path) (and (not (files/binary? path)) (some? (files/decode bytes)))) {:memory memory}
+      :else (let [digest (.formatHex (java.util.HexFormat/of) (.digest (java.security.MessageDigest/getInstance "SHA-256") bytes))]
+              {:memory memory :digest digest :new? (nil? (some-> (large/store (file-conn memory) false) (lfs-store/info digest)))}))))
+
+(defn keep-file!
+  "Save the bytes of a file where `place-file` said, with the rights of the owner of the room, who let others bring files,
+   and by its `author`, near `path` if that is taken. Documents and texts are ordinary files, so that people and assistants can work with them.
+   Others go beside the history, however small they are, so that they can be erased. Asks `still?` under the fence whether it is still
+   wanted. Answers the `:path` and a `:link` for a message."
+  [{:keys [fence file-conn] :as host} owner {:keys [room author command path memory digest still? ^bytes bytes]}]
+  (let [{:keys [generation permission]} (memory-of host owner room #(= memory (:id %)))]
+    (if (not= "write" permission)
+      {:error :denied}
+      (let [conn (file-conn memory)
+            cmd (with-meta {:room room :memory memory :generation generation :command command :path (free-path conn path) :create-only true}
+                  {::files/author (files/author conn author)})
+            {:keys [error receipt]}
+            (cond
+              ;; It was saved before an interruption.
+              (files/saved-revision conn command) {:receipt {:path (files/saved-path conn command)}}
+              digest (upload! host owner cmd (java.io.ByteArrayInputStream. bytes) (alength bytes) still?)
+              :else (locking fence
+                      (if (still?)
+                        (invoke! host owner :save-file (assoc cmd :basis (files/head conn) :base64 (.encodeToString (java.util.Base64/getEncoder) bytes)))
+                        {:error :denied})))]
+        (if error
+          {:error error}
+          {:path (:path receipt)
+           :link (str "simmis:memory/" memory "/" generation "/" (files/saved-revision conn command) "/"
+                      (str/replace (java.net.URLEncoder/encode ^String (:path receipt) "UTF-8") "+" "%20"))})))))
+
+(defn forget-file!
+  "Take away what `keep-file!` saved with these commands, for the owner of the room. A
+   `:new?` file beside the history is erased for good. Others are deleted and hidden in all versions, also as
+   others changed them. Something else
+   that has the same name by now stays, under another one if need be."
+  [{:keys [fence file-conn] :as host} owner {:keys [room memory digest new? command page]}]
+  (try
+    (let [{:keys [generation]} (memory-of host owner room #(= memory (:id %)))
+          where (if generation {:room room :generation generation} {:generation directory/owned-generation})
+          _ (require! (access/memory-can? host owner :hide memory) :denied)
+          conn (file-conn memory)
+          arrange! (fn [kind file]
+                     (let [{:keys [error]} (invoke! host owner :arrange-files (merge where {:memory memory :kind kind :files [file] :command (str (random-uuid)) :basis (files/head conn)}))]
+                       (require! (nil? error) error)))]
+      (doseq [[id digest erase?] [[command digest new?] [page]] :when (and id (files/saved-revision conn id))]
+        (locking fence
+          (let [path (files/saved-path conn id) revision (files/head conn)
+                ;; A folder can have that name by now.
+                there? (some #(or (= path %) (str/starts-with? % (str path "/"))) (map :path (:files (files/tree conn))))
+                other? (and there? (if digest
+                                     (not= digest (:oid (large/pointer (repo/read-at conn (parse-uuid revision) path))))
+                                     (files/replaced? conn id path)))]
+            (cond
+              (not erase?) (do (when other? (arrange! "move" {:path path :destination (free-path conn path)}))
+                               (arrange! "hide" {:path path}))
+              (and there? (not other?)) (arrange! "delete" {:path path})))))
+      ;; Its bytes can be there without a revision that names them.
+      (when (and new? (some-> (large/store conn false) (lfs-store/info digest))) (large/erase! conn digest owner))
+      {})
+    (catch clojure.lang.ExceptionInfo e {:error (or (:reason (ex-data e)) :unavailable)})))
+
 (defn fetch
   "A file as a browser gets it by itself: its `:path` with its `:base64` or, of a large
    one, its `:oid` and the `:store` that has it. `target` is that of `:files` or, with a
@@ -1635,6 +1756,30 @@
     (cond (nil? document) nil
           (nil? oid) document
           (nil? state) {:path (:path document) :oid oid :store (large/store (file-conn memory) false)})))
+
+(defn kept-file
+  "The `:store` and `:oid` of a file beside the history that `keep-file!` saved, or nil if this person
+   cannot read it, or something else is there by now."
+  [host actor {:keys [room memory path digest]}]
+  (when-let [{:keys [generation]} (memory-of host actor room #(= memory (:id %)))]
+    (let [{:keys [oid] :as found} (fetch host actor {:room room :memory memory :generation generation :path path})]
+      (when (and oid (= oid digest)) found))))
+
+(defn linked-file
+  "The file that a link in a message of a room names, as this person can read it there now: its
+   `:name`, `:size` and a function `:open` for its bytes. Nil if they cannot."
+  [host actor room link]
+  (when-let [[_ memory generation revision path] (re-matches #"simmis:memory/([a-z0-9-]{1,64})/([0-9]{1,9})/([0-9a-f-]{36})/([^\s]+)" link)]
+    (let [path (try (java.net.URLDecoder/decode ^String (str/replace path "+" "%2B") "UTF-8") (catch IllegalArgumentException _ nil))
+          {:keys [base64 store oid]} (when path (fetch host actor {:room room :memory memory :generation (parse-long generation) :revision revision :path path}))
+          bytes (when base64 (.decode (java.util.Base64/getDecoder) ^String base64))]
+      (cond
+        bytes {:name (last (str/split path #"/")) :size (alength bytes) :open #(java.io.ByteArrayInputStream. bytes)}
+        oid {:name (last (str/split path #"/")) :size (:size (lfs-store/info store oid)) :open #(lfs-store/open-stream store oid)}))))
+
+(defn kept-bytes [host actor row]
+  (when-let [{:keys [store oid]} (kept-file host actor row)]
+    (with-open [in ^java.io.InputStream (lfs-store/open-stream store oid)] (.readAllBytes in))))
 
 (defn- observe-experiment! [host parked [room desk {:keys [run batch-basis] :as turn}]]
   (try

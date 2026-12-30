@@ -333,6 +333,9 @@
                        {:command id-field :agent id-field :workspace id-field :basis {:type "integer" :minimum 0}}
                        [:command :agent :workspace :basis]]
    :model-run ["Read a room Run and settlement. An optional measurement reports the checked draft version, phase and score. waiting-for-helpers? marks a parked coordinator. Set family to include up to 31 owned descendants." :admin {:run id-field :family {:type "boolean"}} [:run]]
+   :draft-trial ["Start a draft with the action tried in one simulation copy. Use the run and decision id from a trial card. The Memory must still be at the revision used for the trial." :read
+                 (assoc file-fields :run id-field :trial id-field :command id-field)
+                 [:memory :generation :run :trial :command]]
    :run-step ["Read one step of a room Run in full: a tool call's input and result, or a thought. Take run and step from a message's model-run. Refused unless you may read every Memory the Run could use." :read
               {:run id-field :step id-field} [:run :step]]
    :add-agent ["Add an owner-defined local agent to this room. Handle omits @. Use workspace agent-version as basis." :manage-agents
@@ -374,7 +377,7 @@
    :book-report ["Read the business book of a Memory. Dates are inclusive UTC days (YYYY-MM-DD). as-of-tx is the recording cut in epoch milliseconds. For ledger supply account. Pass next as offset." :read
                  (merge file-fields book-fields) [:memory :generation]]})
 
-(def room-ops (into file-ops #{:simulation-job :change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
+(def room-ops (into file-ops #{:simulation-job :draft-trial :change-message :screen-pictures :keep-screen :clear-screen :calendar :wiki-history :message-history :run-history :agent-memories :model-context :ask-model :steer-model :stop-model :model-run :run-step :refresh-workspace :set-room-model :add-agent :set-agent :execution :repl :program :install-checklist :set-monitor :set-call-default :set-guide :source :document :workspace :raise-issue :change-issue :settle-issue :answer-request :withdraw-permission :post :import-transcript :wiki-note :propose-file :receipt :recover}))
 
 (def room-required
   ;; A Memory reached through ownership, and a command that is not a room's,

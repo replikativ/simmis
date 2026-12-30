@@ -298,7 +298,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/large-files-and-tickets`, `git_server_test/large-files-with-git-lfs`
 * **C12** A large file is erased for good when the owner of its Memory or room asks and an admin approves. Its bytes
   are then gone from every version, and the history says that it was erased. Nobody else, no assistant and no
-  single step does it, and the admin sees only what the request says.
+  single step does it, and the admin sees only what the request says. Whoever brought a file from Telegram can have it erased
+  by themselves (E17), unless the Memory had it before.
   `erasure_test/a-large-file-is-erased-for-good`
 * **C13** With less than 256 MB free on the disk nothing new begins: no messages, files, rooms, proposals or Runs. What makes
   room, ends work or takes a right away still works, and so does reading. A database that could not write takes nothing any more until the
@@ -486,6 +487,14 @@ file would be exported from, so every part of the tree has a place in the text:
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
   pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
+* **E17** A file that a linked person sends to the group is saved as theirs in the Memory
+  that attachments of the room come from, and named in their message, which waits for it. Whoever connected the group lets
+  people of the room add files so, but not replace any. If this owner could not hide files in that Memory again, it is the room's own. What is said in a voice message
+  stands in the message, which asks an assistant if it begins with its name. A longer recording gets a page beside it. Files of
+  others are only mentioned. Pictures, sound, video and other files that nobody edits here lie beside the history, however small.
+  After /forget they are erased for good. Documents, texts and pages of what is said are ordinary files, so /forget
+  deletes and hides them. What others brought or saved later under the same name stays. A file that a person names in a message of the main chat is sent after it, as far as
+  Telegram takes it. What an assistant names is not. `server_test/a-room-and-its-telegram-group-are-one`
 
 * **E18** A web page linked in a message of a person gets a card with its title and picture. Showing it makes no
   reader's browser contact the site: the server asks, once for all readers, and keeps the card for up to a day. It asks for https addresses
@@ -768,7 +777,11 @@ is called a simulation in Simmis becomes a use of these.
   angles in one picture, with one model call only when a question is asked.
   `art_test/a-sheet-in-the-runs-interpreter`, `camera_test/several-angles-of-one-frame`,
   `world_tools_test/several-angles-use-one-question`
-* **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
+* **S4** Copies are never merged. A person can save one action tried at the start of a published model in a new
+  draft (D3). The action and inputs come from the recorded trial, at its Memory revision. A reviewer who can
+  still read the Run sees the figures behind the first draft and comparable trials in that answer. Acceptance
+  checks the action again (C5). **Gap:** selecting several steps or a decision made during live play.
+  `work_test/order-stock-from-a-copy`, `desktop/test/work.cjs`
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.
   `worlds_test/rules-know-no-chance-of-their-own`
@@ -910,10 +923,9 @@ behind it can be replaced.
   middle and goes on from a copy in another place. What came of the work is read as people read it, and not from the
   script of the agent, so that the same checks can judge a real one (T8).
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
-  `work_test/a-colleague-leaves`
-  The first two leave their company in one folder, and the desktop opens it. Each of its people finds in the browser
+  `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
+  The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-  **Gap:** stock is not ordered yet.
 * **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
   whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
 
@@ -921,7 +933,7 @@ behind it can be replaced.
 |---|---|---|
 | An inquiry becomes a customer record | An agent reads a message and drafts a record, a person corrects and proposes it, another accepts it, others find it (C1, C6, D3) | tested |
 | A tool is lent and comes back | An agent asks, a person says yes, the owner allows it for the room (C2, C3, C5) | tested |
-| Stock is ordered | Two plans meet the same customers in a simulation, and the better one is proposed (S6, D3) | S4 to take the plan over from a copy |
+| A purchase order is prepared | Two packs meet the same demand. Kim proposes the one that fills every request and Sam accepts it (S4, S6, D3, C5) | Sending it to a supplier is a separate effect (C4) |
 | An invoice is checked, posted and corrected | An agent compares it with the order, a person posts it, a second entry corrects it (M4) | tested, C4 and M6 for an agent to post it |
 | A colleague leaves | Their rooms, Memories and recurring work get a new owner, and their agents start afresh (R4, R6, R9, A5) | tested |
 

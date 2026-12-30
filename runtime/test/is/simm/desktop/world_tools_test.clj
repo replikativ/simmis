@@ -130,7 +130,8 @@
         token (world-tools/bind! (fn [{:keys [actor]} memory path]
                                    (swap! asked conj [actor memory path])
                                    (if (= memory "secret") (throw (ex-info "denied" {:reason :denied}))
-                                       {:service service :key [(str run) memory 1 path] :text @text :name "mira" :actor "m1" :run run})))
+                                       {:service service :key [(str run) memory 1 path] :text @text :name "mira" :actor "m1" :run run
+                                        :revision "published" :present? #{"pond.scene.js" "feed.action.clj"}})))
         call {:path "pond.scene.js" :title "More bread" :seconds 20
               :inputs "[{\"at\": 0, \"value\": {\"type\": \"bread\", \"x\": 3, \"z\": 3}}]"}]
     (try
@@ -154,12 +155,22 @@
                                          [#"no copy 7" {:copy 7}] [#"of a Memory" {:path "/tmp/pond.model.clj"}]
                                          [#"Refused: denied" {:path "/memories/secret/pond.model.clj"}]]]
                 (is (re-find pattern (str (attempt! changes))))))
+            (testing "only one initial action from the published Memory can start a draft"
+              (let [feed {:at 0 :value {:action "feed.action.clj" :inputs {:amount 1}}}]
+                (doseq [[from inputs] [["now" [feed]]
+                                       ["start" [(assoc feed :at 1)]]
+                                       ["start" [feed feed]]
+                                       ["start" [(assoc-in feed [:value :action] "missing.action.clj")]]
+                                       ["start" [(assoc-in feed [:value :inputs :amount] [1])]]]]
+                  (let [result (attempt! {:from from :inputs (json/write-value-as-string inputs)})]
+                    (is (:id result) (pr-str result))
+                    (is (nil? (:decision (peek (world-tools/tried run)))))))))
             (testing "a draft of the rules is not what people have"
               (reset! text (str (example "clojure") "\n"))
               (is (re-find #"other rules" (attempt!)))
               (reset! text nil)
               (is (re-find #"once your proposal is accepted" (attempt!))))
-            (is (= 1 (count (world-tools/tried run))))
+            (is (= 5 (count (world-tools/tried run))))
             (world-tools/forget! run)
             (is (nil? (world-tools/tried run))))))
       (finally (world-tools/unbind! token) (worlds/close! service)))))

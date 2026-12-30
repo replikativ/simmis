@@ -32,6 +32,7 @@ SIMMIS_JITSI_APP_ID=simmis
 SIMMIS_JITSI_JWT_SECRET=$invitations
 SIMMIS_TRANSCRIPTS_DIR=$(with transcription /transcripts)
 SIMMIS_RECORDINGS_DIR=$(with recording /recordings)
+SIMMIS_SPEECH_URL=$(with transcription ws://speech:8000)
 END
 # The transcriber cannot send a header, so its secret is in the address
 cat >transcriber.properties <<END

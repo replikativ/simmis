@@ -1152,6 +1152,8 @@
 .link-picture { width: 96px; height: 72px; flex: none; object-fit: cover; border-radius: 6px; } .room-desktop .link-play { position: relative; padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; } .link-play img, .link-video { width: 100%; aspect-ratio: 16/9; object-fit: cover; border: 0; border-radius: 6px; }
 .link-play::after { content: "▶"; position: absolute; inset: 0; margin: auto; width: 56px; height: 40px; line-height: 40px; text-align: center; font-size: 18px; color: #fff; background: #000a; border-radius: 10px; }
 .web-host { opacity: .65; font-size: .9em; }
+.file-attachment:has(.note-sound) { flex-wrap: wrap; } .note-sound { flex-basis: 100%; max-width: 560px; height: 36px; }
+.web-link { color: inherit; text-underline-offset: .18em; overflow-wrap: anywhere; } .web-host { opacity: .65; font-size: .9em; }
 .note-picture { display: block; max-width: 100%; border-radius: 6px; background: #fff; }
 .word-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px; }
 .word-actions span { opacity:.7; }

@@ -6,7 +6,7 @@
 
 (defn page-path [path] (some-> (re-matches playable (str path)) second (str " transcript.md")))
 
-(defn- page [path chunks]
+(defn page "What is said in a file, with the time of each stretch." [path chunks]
   (str "# What is said in " (last (str/split path #"/")) "\n\n"
        "Written down by a program from `" path "`. Words can be wrong, and it does not say who speaks.\n"
        (str/join (for [{:keys [start-seconds text]} chunks :when (not (str/blank? text))
