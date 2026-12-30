@@ -5,8 +5,8 @@
             [datahike.api :as dh]
             [dvergr.discourse :as d]
             [dvergr.rooms.forks :as forks]
-            [hasch.core :as hasch]
-            [org.replikativ.spindel.yggdrasil :as ygg]))
+            [dvergr.substrate.systems :as systems]
+            [hasch.core :as hasch]))
 
 (defn install! [conn]
   (let [schema (for [[attr type] [[:cut/id :db.type/uuid]
@@ -46,7 +46,7 @@
 (defn- basis [room]
   (let [fork (d/fork-descriptor room)]
     {:room (:id room) :parent (:fork/parent-id fork) :fork (:fork/id fork)
-     :stores (ygg/snapshot-ids (:ctx room))
+     :stores (systems/versions (:ctx room))
      :storage-token (forks/state-token room)}))
 
 (defn prepare-cut
