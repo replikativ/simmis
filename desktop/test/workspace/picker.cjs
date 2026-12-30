@@ -40,11 +40,28 @@ async function run() {
       await button('Dropbox').click();
       await button('Save private mirror').click();
       await confirm('Refresh private mirror');
+      const schedule = page.getByText('Schedule private refreshes', {exact:true});
+      await schedule.click();
+      await button('Start scheduled refresh').waitFor();
+      await schedule.click();
+      const filter = page.getByRole('searchbox', {name:'Filter mirror files'});
+      await filter.fill('missing');
+      await page.getByText(/No matching files/).waitFor();
+      assert.equal(await button('Notes / plan.txt').count(), 0);
+      await filter.fill('NOTES/plan');
       await button('Notes / plan.txt').click();
       await page.getByText('Propose a text change', {exact:true}).click();
       await page.getByLabel('Proposed text').fill('Team plan');
       await button('Review for sync').click();
       await page.getByText(/replace the file at dropbox for ada/).waitFor();
+      assert.equal(await button('Refresh private mirror').count(), 0);
+      assert.equal(await schedule.count(), 0);
+      assert.equal(await page.getByText('Manage mirror', {exact:true}).count(), 0);
+      await button('Back to file').click();
+      await page.getByText('Propose a text change', {exact:true}).click();
+      assert.equal(await page.getByLabel('Proposed text').inputValue(), 'one');
+      await page.getByLabel('Proposed text').fill('Team plan');
+      await button('Review for sync').click();
       await confirm('Merge and sync');
       await page.getByText(/Merged and synced/).waitFor();
       await button('Notes / plan.txt · Synced').click();
@@ -65,6 +82,8 @@ async function run() {
       await confirm('Merge and sync');
       await page.getByText(/Merged locally.*refused/).waitFor();
       await button('Archive / plan.txt · Conflict').click();
+      await page.getByText('At provider', {exact:true}).waitFor();
+      await page.getByText(/Conflict. Both versions/).waitFor();
       const download = async side => {
         const saved = page.waitForEvent('download');
         await button('Download ' + side + ' version').click();
@@ -78,9 +97,41 @@ async function run() {
       await confirm('Merge and sync');
       await button('Archive / plan.txt · Synced').click();
       assert.deepEqual(await download('provider'), buffer);
+
+      // Exercise the presentation of a mixed inventory after the real provider flow.
+      await page.clock.install();
+      await page.route('**/file-mirror', route => route.fulfill({
+        contentType:'application/edn',
+        body:`{:head "example" :unresolved 2 :files
+          [{:id "a" :folders [] :name "ordinary.txt"}
+           {:id "b" :folders [] :name "restricted.txt" :publication :conflict :skipped :restricted}
+           {:id "c" :folders ["Notes"] :name "waiting.txt" :publication :awaiting-upload}]}`
+      }), {times:2});
+      await confirm('Refresh private mirror');
+      await page.getByText(/Some originals are missing or restricted/).waitFor();
+      const rows = page.locator('.mirror-rows > *');
+      assert.deepEqual(await rows.allTextContents(), [
+        'restricted.txt · Conflict · skipped (restricted)', 'Notes / waiting.txt · Awaiting upload', 'ordinary.txt'
+      ]);
+      assert.equal(await rows.first().evaluate(el => el.tagName), 'SPAN');
+      assert.ok(await rows.nth(1).evaluate(el => {
+        const style = getComputedStyle(el);
+        return parseFloat(style.borderInlineStartWidth) > 0 && style.backgroundColor !== 'rgba(0, 0, 0, 0)';
+      }));
+      await page.clock.fastForward(30000);
+      await confirm('Refresh private mirror');
+      await filter.fill('waiting');
+      await button('ordinary.txt').waitFor({state:'detached'});
+      await page.clock.fastForward(35000);
+      await button('Notes / waiting.txt · Awaiting upload').waitFor();
+      await filter.fill('ordinary');
+      await button('ordinary.txt').waitFor();
+      await page.clock.fastForward(30000);
+      await filter.waitFor({state:'detached'});
       assert.deepEqual(errors, []);
       return;
     }
+    await page.getByText('Add account or permission', {exact:true}).click();
     await page.getByLabel('Google account email').fill('more@example.invalid');
     await confirm('Add Google account');
     const link = page.getByRole('link', {name:'Continue to Google as more@example.invalid'});
@@ -99,7 +150,7 @@ async function run() {
     await page.getByLabel('Mirror name').fill('Quarterly plans');
     assert.equal(await page.getByLabel('Mirror name').inputValue(), 'Quarterly plans');
     await button('Save private mirror').click();
-    await page.getByText(/Quarterly plans · google/).waitFor();
+    await page.getByRole('group', {name:/Quarterly plans · /}).getByText('Manual upload', {exact:true}).waitFor();
     await confirm('Refresh private mirror');
     await button('Plans / meeting.txt').click();
     await page.locator('pre').filter({hasText:/^one\s*$/}).waitFor();
@@ -108,7 +159,7 @@ async function run() {
       const proposed = page.getByLabel('Proposed text');
       assert.equal(await proposed.inputValue(), 'one\n');
       await proposed.fill('Updated agenda\nTomorrow');
-      await button('Review text change').click();
+      await button('Review for download').click();
       await page.getByText('Updated agenda Tomorrow', {exact:true}).waitFor();
       await page.getByText(/File ID notes/).waitFor();
       await confirm('Approve for download');
@@ -122,6 +173,12 @@ async function run() {
       await page.getByLabel('Room for this version').selectOption({label:'Operations'});
       await button('Review room access').click();
       await page.getByText(/Share “Quarterly plans” with Operations/).waitFor();
+      await button('Cancel sharing').click();
+      await button('Refresh private mirror').waitFor();
+      assert.equal(await button('Share this version').count(), 0);
+      await confirm('Refresh private mirror');
+      await page.getByLabel('Room for this version').selectOption({label:'Operations'});
+      await button('Review room access').click();
       await confirm('Share this version');
       await page.getByText(/Shared. Open the room/).waitFor();
       await page.setViewportSize({width:1280, height:900});
@@ -154,6 +211,10 @@ async function run() {
       await preview.getByText(/^Plans \/ meeting.txt · /).waitFor();
       assert.ok(await preview.evaluate(node => node.scrollWidth <= node.clientWidth &&
         node.getBoundingClientRect().right <= window.innerWidth));
+      for (const name of ['Download provider version','Download local version','Keep provider version']) {
+        const box = await button(name).boundingBox();
+        assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 390, name);
+      }
       const pendingFile = page.waitForEvent('download');
       await button('Download local version').click();
       assert.equal(require('node:fs').readFileSync(await (await pendingFile).path(), 'utf8'), 'Local agenda\r\nTomorrow');

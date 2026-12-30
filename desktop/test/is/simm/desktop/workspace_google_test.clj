@@ -1460,6 +1460,10 @@
       (let [head (:head (mirror/refresh! host :test scan live!))
             preview #(mirror/preview host :test scan live! head %)]
         (is (= "notes.md" (get-in (preview "notes.md") [:editable :id])))
+        (is (nil? (:truncated? (preview "notes.md"))))
+        (let [partial (preview "partial.txt")]
+          (is (:truncated? partial))
+          (is (= 8192 (count (:text partial)))))
         (doseq [name ["binary.txt" "mixed.txt" "partial.txt" "report.txt"]]
           (is (nil? (:editable (preview name))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

@@ -180,7 +180,8 @@ levels. Choose smaller trees if changes frequently interrupt a complete scan.
 When the host enables [Drive selection](external-accounts.md#let-a-person-choose-drive-accounts-and-folders),
 you can add mirrors without changing the host configuration.
 
-1. In **Personal settings → Connections**, enter the exact primary address
+1. Go to **Personal settings → Connections**. If you already connected an
+   account, open **Add account or permission**. Enter the exact primary address
    and confirm with your Simmis password or paired terminal. Choose
    the **Add** button for your provider and complete sign-in with the provider.
 2. Under that account, select **Choose a drive or folder**. Open **My Drive**,
@@ -191,8 +192,9 @@ you can add mirrors without changing the host configuration.
    you [approve a refresh](#refresh-a-private-mirror). Choose a small folder
    first to stay within the [refresh limits](#refresh-and-retention).
 4. Repeat for another location or account. Each permission can have up to
-   64 personal mirrors. **Remove mirror** closes one personal mirror.
-   **Disconnect here** closes all mirrors on that permission and forgets
+   64 personal mirrors. **Manage mirror → Remove mirror** closes one mirror.
+   Check the account and permission before confirming **Disconnect here**.
+   Disconnecting closes all mirrors on that permission and forgets
    personal selections. Both leave encrypted history on the host. Selecting
    the same location again starts a new history.
 
@@ -204,10 +206,13 @@ you can add mirrors without changing the host configuration.
    refresh. If paired, type `MIRROR` on your terminal instead. Each refresh
    keeps encrypted versions on the host, including files later deleted at
    the source.
-3. Select a file to preview up to 8,192 characters of plain text. Other
-   files show their size. The list shows skipped items. It clears after
-   one minute or when you leave Settings. Refresh again to reopen the
-   list or see source changes.
+3. Files with unresolved changes appear first. Filter the list by folder
+   or file name, for example `plans/meeting`. Skipped items include a reason.
+   Select a file to preview up to 8,192 characters of plain text. Longer
+   texts show a **Partial preview** warning. Other files
+   show their size. Filtering only searches this list and keeps its original
+   one-minute expiry. Leaving Settings clears the preview and filter. Refresh
+   again to reopen the list or see source changes.
 
 ### Schedule private refreshes
 
@@ -273,7 +278,9 @@ Open a file under **Personal settings → Private file mirrors**. For complete
 UTF-8 `.txt` and `.md` files up to 8,192 characters, open **Propose a text
 change**. Simmis preserves LF and Windows CRLF. Files with mixed or bare
 CR line endings are preview-only. Enter the replacement and select
-**Review text change** (or **Review for download** when sync is available). Check both versions, the path, file ID and account.
+**Review for download**. Check both versions, the path, file ID and account.
+**Back to file** discards the proposed edit and reopens the original
+without approving a download or upload.
 Confirm **Approve for download**
 with your password or type `EXPORT` at the paired terminal. The preview,
 review and download link each last one minute. Closing Settings clears the
@@ -285,6 +292,10 @@ Keep this copy private. It survives disconnect. The provider and mirror stay
 unchanged.
 
 ### Merge and sync
+
+The mirror shows **Merge and sync available** when the account has a matching
+publishing permission. Otherwise it shows **Manual upload**. Converted exports
+are read-only in either case.
 
 With [Dropbox publishing](external-accounts.md#optional-dropbox-publishing)
 connected, choose **Review for sync**. Compare the current and proposed text
