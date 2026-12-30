@@ -606,6 +606,26 @@
              (is (nil? (:models ((c/as host kim) :workspace {}))) "only the owner sees what was reported"))
            (is (= :too-long (failure call (ask (constantly (apply str (repeat 16001 "a")))))))))))))
 
+(deftest helper-failures-use-only-known-reasons
+  (let [root (random-uuid) child (random-uuid) nested (random-uuid)
+        row {:run/room :here :run/status :failed :run/error "private detail" :run/actor :worker}
+        inspect (fn [reason status]
+                  (with-redefs [native-run/runs
+                                (fn [_ _]
+                                  [{:run/id root :run/room :here}
+                                   (assoc row :run/id child :run/parent root :run/reason :resource-allocation-failed)
+                                   (assoc row :run/id nested :run/parent child :run/reason reason :run/status status)])]
+                    (let [tree (family/inspect {:id :here} (str root))]
+                      (is (not (str/includes? (pr-str tree) "private")))
+                      (first (:children tree)))))
+        first-child (inspect :runtime-initialization-failed :failed)]
+    (is (= :resource-allocation-failed (:failure first-child)))
+    (is (str/includes? (:failure-detail first-child) "grant"))
+    (is (= :runtime-initialization-failed (get-in first-child [:children 0 :failure])))
+    (is (str/includes? (get-in first-child [:children 0 :failure-detail]) "model session"))
+    (doseq [[reason status] [[:private :failed] [{:private true} :failed] [:program-error :completed]]]
+      (is (empty? (select-keys (first (:children (inspect reason status))) [:failure :failure-detail]))))))
+
 (deftest helper-events-invalidate-only-the-active-family
   (let [root (random-uuid) child (random-uuid) grandchild (random-uuid)
         listener (atom nil) seen (atom 0) done (promise)

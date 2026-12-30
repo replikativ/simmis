@@ -12,7 +12,7 @@
             [jsonista.core :as json])
   (:import [java.io BufferedInputStream ByteArrayOutputStream File IOException OutputStream]
            [java.util Base64]
-           [java.util.concurrent Semaphore TimeUnit]))
+           [java.util.concurrent Callable ExecutionException Executors Semaphore TimeUnit]))
 
 (def ^:private origin "Exists only between us and the browser." "https://scene.invalid")
 (def ^:private patience-ms 45000)
@@ -192,16 +192,18 @@ frame.src = '/scene.html';
                                            (problem! "Scene input omitted (16 inputs, 2048 characters each)")))
                           (problem! text)))
                       nil)))
+        phase (volatile! "starting the browser")
         until (+ (System/currentTimeMillis) (long patience-ms))
         wait! (fn [answer]
                 (let [v (deref answer (max 1 (- until (System/currentTimeMillis))) ::late)]
                   (cond (= v ::late) (throw (ex-info "late" {::late true}))
+                        (= v ::gone) (throw (ex-info (str "The browser connection closed while " @phase ".") {}))
                         (:error v) (throw (ex-info (str "The browser refused: " (:message (:error v))) {}))
                         :else (:result v v))))
         reader (Thread/startVirtualThread
                 #(try (read-messages! (.getInputStream process) handle!)
                       (catch IOException _ nil)
-                      (finally (deliver ready ::gone) (run! (fn [p] (deliver p {:error {:message "it ended"}})) (vals @waiting)))))]
+                      (finally (deliver ready ::gone) (run! (fn [p] (deliver p ::gone)) (vals @waiting)))))]
     (try
       (let [target (:targetId (wait! (send! nil "Target.createTarget" {:url "about:blank"})))
             session (:sessionId (wait! (send! nil "Target.attachToTarget" {:targetId target :flatten true})))]
@@ -211,9 +213,10 @@ frame.src = '/scene.html';
                                  ["Runtime.addBinding" {:name "report"}] ["Runtime.addBinding" {:name "sceneReady"}]
                                  ["Runtime.addBinding" {:name "sceneInput"}]]]
           (wait! (send! session method params)))
+        (vreset! phase "drawing the scene")
         (send! session "Page.navigate" {:url (str origin "/")})
         (let [text (wait! ready)]
-          (when (= ::gone text) (throw (ex-info "The browser ended. The scene may need too much memory." {})))
+          (vreset! phase "capturing the picture")
           (let [{:keys [data]} (wait! (send! session "Page.captureScreenshot" {:format "png"}))]
             (cond-> (assoc (diagnostics) :png (.decode (Base64/getDecoder) ^String data))
               (not (str/blank? text)) (assoc :html-text (sample text 1024))))))
@@ -226,6 +229,18 @@ frame.src = '/scene.html';
 
 (def ^:private one-at-a-time (Semaphore. 1 true))
 
+(defn- with-browser-owner [f]
+  ;; On Linux bubblewrap --die-with-parent follows the OS thread that
+  ;; spawned it. A virtual thread can outlive that carrier. Keep one platform
+  ;; thread from launch through destruction, including on caller cancellation.
+  (with-open [owner (Executors/newSingleThreadExecutor)]
+    (let [work (.submit owner ^Callable (bound-fn [] (f)))]
+      (try (.get work)
+           (catch ExecutionException e (throw (.getCause e)))
+           (catch InterruptedException e
+             (.cancel work true)
+             (throw e))))))
+
 (defn picture
   "Draw a scene and return `{:png bytes :problems [text]}`, without `:png` when
    it could not be drawn. Optional `:html-text` is a sample from the scene's DOM.
@@ -237,9 +252,12 @@ frame.src = '/scene.html';
   (when-not (.tryAcquire ^Semaphore one-at-a-time 60 TimeUnit/SECONDS)
     (throw (ex-info "The browser is busy. Try again later." {:reason :busy})))
   (try
-    (let [process (.start (doto (ProcessBuilder. ^java.util.List (vec (command @browser)))
-                            (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)))]
-      (try (drive! process load job)
-           (catch IOException _ {:problems ["The browser did not start."]})
-           (finally (.destroyForcibly process))))
+    (with-browser-owner
+      (fn []
+        (let [process (.start (doto (ProcessBuilder. ^java.util.List (vec (command @browser)))
+                                (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)))]
+          (try (drive! process load job)
+               (catch IOException _ {:problems ["The browser connection closed during capture."]})
+               (finally (.destroyForcibly process))))))
+    (catch IOException _ {:problems ["The browser did not start."]})
     (finally (.release ^Semaphore one-at-a-time))))

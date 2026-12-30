@@ -65,6 +65,8 @@
     (is (= '([raw]) (get-in (signatures 'simmis.office) ["workbook" :arglists])))
     (is (some #{'[w h columns tiles]} (get-in (signatures 'simmis.art) ["sheet" :arglists])))
     (is (= '([rules code options]) (get-in (signatures 'simmis.scene) ["render" :arglists])))
+    (is (= '([code source]) (get-in (signatures 'simmis.scene) ["assets" :arglists])))
+    (is (= '([code]) (get-in (signatures 'simmis.camera) ["asset-plan" :arglists])))
     (is (= '([code frames options]) (get-in (signatures 'simmis.camera) ["draw" :arglists])))
     (is (= '([]) (get-in (signatures 'simmis.machine) ["status" :arglists])))
     (is (re-find #"run" (sandbox/ns-doc-md ctx 'simmis.programs)))

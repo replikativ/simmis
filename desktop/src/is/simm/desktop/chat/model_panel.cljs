@@ -140,10 +140,11 @@
         (when elsewhere? (stream state trigger))))))
 
 (defn- owned-runs [rows]
-  (mapv (fn [{:keys [run actor status settlement children]}]
+  (mapv (fn [{:keys [run actor status settlement children failure-detail]}]
           (el/details {:key run :class "run-entry"}
             (el/summary {:class (when (= :failed status) "helper-failed")}
               (str (str/replace-first actor #"^:" "") " · " (name status) " · " (reviews/short-id run)))
+            (when failure-detail (el/p {} failure-detail))
             (el/element :small {} (str run (when settlement (str " · " (name settlement)))))
             (owned-runs children)))
         rows))

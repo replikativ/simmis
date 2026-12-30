@@ -199,6 +199,12 @@
 (defn- source-text? [text]
   (and (string? text) (<= 1 (count text) 1048576)))
 
+(defn asset-plan
+  "List validated // @asset :names (including subdirectories), :max-size per file and :max-total in bytes. No reads. Use simmis.scene/assets to load them."
+  [code]
+  (check (source-text? code) "Supply scene text of up to 1048576 characters")
+  (assets/plan code))
+
 (defn trial
   "Run model source with :seconds (1–600) and optional :inputs (JSON). Use {:seconds 0} alone to check the opening frame before any step. Check :failure first. When declared, [:interface :inputs] describes ordinary {:type id :value x} events. :frames contains the last one to three public frames as JSON strings for simmis.camera/draw. Read report on the frame for the checked :simmis-report from view. See simmis.ui/guide."
   [rules options]

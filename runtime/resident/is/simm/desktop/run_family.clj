@@ -3,6 +3,20 @@
    Notifications invalidate a view. The Run ledger owns the evidence."
   (:require [dvergr.agent.run :as run]))
 
+(def ^:private failures
+  ;; The ledger can also contain arbitrary program data and private error text.
+  {:resource-allocation-failed "The helper could not reserve resources. Check its grant and the coordinator’s available balance."
+   :runtime-initialization-failed "The helper could not prepare its model session."
+   :world-setup-failed "The helper’s workspace could not be prepared."
+   :world-setup-cancelled "Setup stopped before the helper began."
+   :trigger-emission-failed "The helper’s task could not be recorded."
+   :spawn-failed "The helper could not start."
+   :context-limit "The request exceeded the model’s context window."
+   :repeated-tool-call "The helper repeated a tool call without making progress."
+   :cleanup-error "The helper could not close its session."
+   :orphaned "The process stopped while the helper was running."
+   :program-error "The helper’s program failed."})
+
 (defn inspect [control id]
   ;; A control room can also see evidence belonging to forks. Descend
   ;; only through same-room structural edges, never through causal links.
@@ -12,10 +26,12 @@
         children (group-by :run/parent visible)]
     (letfn [(branch [parent seen]
               (into []
-                    (keep (fn [{:run/keys [id actor status settlement-status]}]
+                    (keep (fn [{:run/keys [id actor status settlement-status reason]}]
                             (when-not (seen id)
-                              {:run (str id) :actor (str actor) :status status
-                               :settlement settlement-status :children (branch id (conj seen id))})))
+                              (let [detail (when (and (= :failed status) (keyword? reason)) (failures reason))]
+                                (cond-> {:run (str id) :actor (str actor) :status status
+                                         :settlement settlement-status :children (branch id (conj seen id))}
+                                  detail (assoc :failure reason :failure-detail detail))))))
                     (get children parent)))]
       {:root id :limited? (= 32 (count visible))
        :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))

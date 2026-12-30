@@ -41,6 +41,15 @@ hold in microdollars, or nil for an unknown model. It spends nothing. Use it
 as an estimate, then check `:run/status` and any error before using `:run/value`.
 A coordinator may finish even if every helper failed to secure a reservation.
 
+Keep each handle as soon as a hire succeeds. A later hire can throw before
+returning a handle. At the top level in SCI, inspect the result with
+`(select-keys @(a/result h) [:run/status :run/reason :run/error :run/value])`
+where `a` names `dvergr.agent`. A UUID identifies the Run for later inspection.
+Only the handle works with `a/result`. Keep error details private. For a failed
+helper, the owner's Run tree shows a short explanation when the ledger provides
+a recognized reason. A resource refusal and a failure preparing a model session
+need different investigations.
+
 The hold is capped by available credit and the monthly room limit. A request
 can start with a smaller hold. Check individual Run outcomes before using the
 results. The hold does not increase the spending limit or guarantee a provider
