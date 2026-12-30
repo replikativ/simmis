@@ -12,7 +12,7 @@
 
 (def ^:private refused? #{400 401 403 404 409})
 
-(defn- replace! [rpc headers valid? selection {:keys [file version path after]}]
+(defn- replace! [rpc headers valid? selection {:keys [file version path after content]}]
   ;; Address the reviewed path, so a move between lookup and upload
   ;; fails the strict revision check instead of following the file.
   (let [lookup #(rpc "/2/files/get_metadata" {:path %})
@@ -36,7 +36,7 @@
       (let [{:keys [status body]}
             (http/request! "POST" "https://content.dropboxapi.com/2/files/upload"
                            (assoc headers "Content-Type" "application/octet-stream" "Dropbox-API-Arg" header)
-                           (.getBytes ^String after "UTF-8") 65536)]
+                           (or content (.getBytes ^String after "UTF-8")) 65536)]
         (if (refused? status)
           :conflict
           (let [result (http/json-map body)]
@@ -73,13 +73,32 @@
                               {:replace! (partial replace! rpc headers valid?)}
                               (mirror/transport rpc download))}))
 
+(defn- changed-accounts [secret signature ^bytes body]
+  (let [mac (javax.crypto.Mac/getInstance "HmacSHA256")]
+    (.init mac (javax.crypto.spec.SecretKeySpec. (.getBytes ^String secret "UTF-8") "HmacSHA256"))
+    (check (and (string? signature) (re-matches #"[0-9a-f]{64}" signature)
+                (java.security.MessageDigest/isEqual (.doFinal mac body)
+                  (.parseHex (java.util.HexFormat/of) ^String signature))))
+    (let [accounts (get-in (http/json-map body) [:list_folder :accounts])]
+      (check (and (vector? accounts) (every? string? accounts)))
+      (set accounts))))
+
+(defn- notification [secret {:keys [method query header body]}]
+  (case method
+    "GET" (let [challenge (get (http/parameters query) "challenge")]
+            (check (and (string? challenge) (re-matches #"[A-Za-z0-9_-]{1,256}" challenge)))
+            {:challenge challenge})
+    "POST" {:subjects (changed-accounts secret (header "X-Dropbox-Signature") body)}))
+
 (defn client [{:keys [permission] :as config}]
   (let [write? (= :drive-write permission)
         scopes (if write? write-scopes read-scopes)]
-    (oauth/client config {:provider :dropbox :label "Dropbox"
+    (cond-> (oauth/client config
+              {:provider :dropbox :label "Dropbox"
                           :permission (if write? :drive-write :drive-read)
                           :description (if write? "Publish reviewed file changes" "Read and download accessible files")
                           :authorize-url "https://www.dropbox.com/oauth2/authorize"
                           :token-url "https://api.dropboxapi.com/oauth2/token"
                           :authorization {:token_access_type "offline"}
-                          :scopes scopes :verify! (partial verify! scopes)})))
+                          :scopes scopes :verify! (partial verify! scopes)})
+      (not write?) (assoc :notification (partial notification (:client-secret config))))))

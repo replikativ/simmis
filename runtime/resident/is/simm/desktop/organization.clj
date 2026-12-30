@@ -93,6 +93,8 @@
          [:simmis.github/revision :db.type/uuid]
          [:simmis.github/sealed :db.type/string]
          [:simmis.memory/ownership :db.type/uuid]
+         ;; Private approvals must not survive even a temporary room grant.
+         [:simmis.memory/last-attachment :db.type/uuid]
          ;; Moves when this person loses rights in this one room, so that being
          ;; removed and added again does not revive work from before.
          [:simmis.membership/id :db.type/uuid :db.unique/identity]
@@ -461,7 +463,9 @@
   "A standalone file Memory owned by this person with no room grants."
   [db actor id]
   (when (and (can? db actor :manage [:memory id]) (empty? (memory-grants db id)))
-    {:title (:system/name (memory db id)) :ownership (ownership db id)}))
+    (let [m (memory db id)]
+      {:title (:system/name m) :ownership (ownership db id)
+       :last-attachment (:simmis.memory/last-attachment m)})))
 
 (defmethod change :change-credit [db actor {:keys [command microdollars]}]
   (check (can? db actor :manage-people :organization) :denied)
@@ -676,7 +680,8 @@
   (check (and (can? db actor :manage [:memory memory]) (can? db actor :contribute [:room id])) :denied)
   (check (not (home-memory? db memory)) :private)
   (check (levels level) :invalid)
-  (attach db id [:system/id memory] level (attachment db id memory)))
+  (update (attach db id [:system/id memory] level (attachment db id memory)) :tx conj
+          [:db/add [:system/id memory] :simmis.memory/last-attachment (random-uuid)]))
 
 (defn- attach-selection [db actor {:keys [command room] :as request} kind]
   ;; Host only. The command ID names a new selection. Never record source
