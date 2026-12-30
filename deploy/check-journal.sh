@@ -26,6 +26,10 @@ compose a exec -T simmis rm /data/journal/fill
 signal a written | tee "$lab/recovered"
 grep -qx 'simmis_diagnostics_written_total 1' "$lab/recovered"
 for project in a b; do
-  compose "$project" exec -T simmis bash -ec 'grep -q rehearsal /data/journal/events-*.edn && ! grep -q omitted /data/journal/events-*.edn'
+  if [[ -n ${SIMMIS_TEST_JOURNALS:-} ]]; then
+    mkdir -m700 "$SIMMIS_TEST_JOURNALS/$project"
+    compose "$project" exec -T simmis bash -ec 'cat /data/journal/private/events-*.edn' >"$SIMMIS_TEST_JOURNALS/$project/events-0000000000000000001.edn"
+  fi
+  compose "$project" exec -T simmis bash -ec 'grep -q rehearsal /data/journal/private/events-*.edn && ! grep -q omitted /data/journal/private/events-*.edn'
 done
 echo "Both journals passed"
