@@ -10,6 +10,7 @@
             [is.simm.desktop.writing-down :as writing-down]
             [replikativ.logging :as log]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.organization :as org]))
 
 (def ^:private waits-for-room 600000)
@@ -109,12 +110,23 @@
 (defn- mention "The name of the bot or of an assistant." [{:keys [handle]}]
   (re-pattern (str "(?i)" (java.util.regex.Pattern/quote handle) "(?![a-z0-9_-])")))
 
+(defn- plainly [s] (-> (java.text.Normalizer/normalize s java.text.Normalizer$Form/NFD) (str/replace #"\p{M}+" "") str/lower-case))
+
+(defn- by-name
+  "The assistant whose name a message begins with, as in “Hey Vár, …”, and the message with its handle instead."
+  [known text]
+  (when-let [[_ greeting word] (re-find #"(?iu)^((?:(?:hey|hi|hello|hallo|ok|okay)[\s,]+)?)([\p{L}\p{N}-]+)" (or text ""))]
+    (when-let [{:keys [handle] :as agent} (some #(when (= (plainly word) (plainly (subs (:handle %) 1))) %) known)]
+      [agent (str greeting handle (subs text (+ (count greeting) (count word))))])))
+
 (defn unknown-asker
   "Whoever speaks to the assistant and is not known gets told each time what is missing."
   [{:keys [chat title audience notices posts] :as s} {:keys [origin] :as host} {:keys [text message_id from reply_to_message]}]
   (if (and (or (some #(and (:agent %) (:remote %) (= (:remote %) (:message_id reply_to_message))) posts)
-               (and text (str/includes? text "@")
-                    (some #(re-find (mention %) text) (cons s (ops/assistants host (str (:owner audience)) (str (:room audience)))))))
+               (and text
+                    (let [known (ops/assistants host (str (:owner audience)) (str (:room audience)))]
+                      (or (by-name known text)
+                          (some #(re-find (mention %) text) (cons s known))))))
            ;; One answer is enough for somebody who writes faster than it is sent.
            (not-any? #(= (:id from) (:unknown %)) notices))
     (tell s chat (str "I do not know yet who you are in Simmis, so I cannot answer you. Open the room"
@@ -255,22 +267,21 @@
    :room-spent "The room has spent its limit for this month, so nobody could answer."
    :denied "You cannot ask this assistant. The owner of the room decides who may, in Room settings."})
 
-(defn- plainly [s] (-> (java.text.Normalizer/normalize s java.text.Normalizer$Form/NFD) (str/replace #"\p{M}+" "") str/lower-case))
-
 (defn- addressed
-  "The assistant that a message is for, and what it is asked."
-  [host {:keys [posts] :as s} {:keys [text to link spoken?]}]
+  "The assistant that a message is for, and what it is asked. One that names nobody goes to the
+   assistant that answers such messages, as in the message box. `:nobody?` is a request that none can take."
+  [host {:keys [posts] :as s} {:keys [text to link]}]
   (let [room (str (get-in s [:audience :room]))
         known (ops/assistants host (str (:person link)) room)
-        [_ greeting called] (when spoken? (re-find #"(?iu)^((?:(?:hey|hi|hello|hallo|ok|okay)[\s,]+)?)([\p{L}\p{N}-]+)" text))
-        heard (when called (some #(when (= (plainly called) (plainly (subs (:handle %) 1))) %) known))
-        text (if heard (str greeting (:handle heard) (subs text (+ (count greeting) (count called)))) text)
+        text (or (second (by-name known text)) text)
         answered (some #(when (and to (= to (:remote %))) (:agent %)) posts)
         named (some (fn [{:keys [handle] :as a}]
                       (when (re-find (re-pattern (str "(?i)(^|[\\s(])" (java.util.regex.Pattern/quote handle) "(?![a-z0-9-])")) text) a)) known)
         agent (or named (some #(when (= answered (:id %)) %) known)
-                  (when (re-find (mention s) text) (first known)))]
-    {:agent agent
+                  (when (re-find (mention s) text) (first known)))
+        taker (when-not (or agent to (str/includes? text "@") (str/blank? text)) (session/takes (filter :asks? known) text))]
+    {:agent (or agent taker) :unaddressed? (boolean taker)
+     :nobody? (boolean (and (not agent) (re-find (mention s) text)))
      :text (if-not agent text
              (let [said (str/trim (str/replace text (mention s) (java.util.regex.Matcher/quoteReplacement (:handle agent))))]
                (if named said (cond->> said (not (str/includes? said (:handle agent))) (str (:handle agent) " ")))))}))
@@ -297,19 +308,20 @@
           edit (do (ops/invoke! host person :change-message {:room room :command id :message edit :text text})
                    (act host (without-id :inbox id)))
           :else
-          (let [{:keys [agent text]} (addressed host s entry)
+          (let [{:keys [agent text unaddressed? nobody?]} (addressed host s entry)
                 post! (fn []
                         (let [{:keys [receipt]} (ops/invoke! host person :post {:room room :command (str (hasch/uuid [::post id])) :text text})]
                           (:message receipt)))
                 late? (> (- now at) waits-for-room)
                 {:keys [receipt error]} (when (and agent (not late?))
-                                          (ops/invoke! host person :ask-model {:room room :agent (:id agent) :command id :text text}))
+                                          (ops/invoke! host person :ask-model (cond-> {:room room :agent (:id agent) :command id :text text}
+                                                                                unaddressed? (assoc :unaddressed true))))
                 {:keys [run]} receipt]
             (cond
               run (act host #(-> (done % entry (:trigger (ops/run-of host person room run)))
-                                 (update :asked (fnil conj []) {:run run :person person :message message :thread thread})))
+                                 (update :asked (fnil conj []) {:run run :person person :message message :thread thread :unaddressed? unaddressed?})))
               ;; A room runs one assistant at a time.
-              (= :busy error) nil
+              (and (= :busy error) (not unaddressed?)) nil
               :else
               (let [post (post!)]
                 (act host (fn [s]
@@ -317,7 +329,10 @@
                               ;; Nothing is lost if the room refuses it.
                               (nil? post) (update :rows (fnil conj []) {:id id :remote message :sender (:sender entry) :author author
                                                                         :text (:text entry) :time at :received now})
-                              agent (tell (:chat s) (if late? "The room was busy for too long. Please ask again."
+                              nobody? (tell (:chat s) "No assistant of this room can answer. Its owner can add one, or turn on its model, in Room settings."
+                                            {:message message :thread thread})
+                              ;; Who asked nobody is owed no answer.
+                              (and agent (not unaddressed?)) (tell (:chat s) (if late? "The room was busy for too long. Please ask again."
                                                       (refusals error "That did not work. Please ask in Simmis."))
                                           {:message message :thread thread}))))))))))))
 
@@ -441,7 +456,7 @@
                  (change-state! host
                    (fn [s]
                      (if (some #(= id (:id %)) (:inbox s))
-                       (cond-> (entry! s id #(-> % (dissoc :file :saving) (assoc :rest rest :spoken? (boolean (:spoken? file)))))
+                       (cond-> (entry! s id #(-> % (dissoc :file :saving) (assoc :rest rest)))
                          kept (update :kept (fnil conj []) kept))
                        ;; Its author asked to be forgotten meanwhile.
                        (cond-> s kept (forget [kept])))))
@@ -573,13 +588,13 @@
 
 (defn- follow!
   "A request from the group: show that it is worked on, and say if nothing comes of it."
-  [{:keys [external] :as host} {:keys [run person message thread]}]
+  [{:keys [external] :as host} {:keys [run person message thread unaddressed?]}]
   (let [{:keys [audience chat token]} @(:state external)
         {:keys [status published? silent?]} (ops/run-of host person (str (:room audience)) run)
         over (fn [s] (update s :asked (partial filterv #(not= run (:run %)))))]
     (cond
       (#{:queued :running :stopping} status) (api! token "sendChatAction" {:chat_id chat :action "typing"})
-      (or published? silent? (nil? status)) (change-state! host over)
+      (or published? silent? (nil? status) (and unaddressed? (not (#{:queued :running :stopping} status)))) (change-state! host over)
       (not= :completed status) (change-state! host #(tell (over %) chat "That did not work. The room in Simmis shows what happened."
                                                           {:message message :thread thread})))))
 

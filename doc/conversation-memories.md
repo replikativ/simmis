@@ -660,6 +660,9 @@ Messages of people without a link are only shown. No assistant is given them.
 
 #### Leave or erase
 
+- Ask an assistant by its name, as in “Vár, what is due?”, or by answering it. It needs no `@`.
+  To have it answer what names nobody, too, set **Answers** in
+  [Room settings](room-agents.md#who-can-ask-an-agent).
 - Send `/forget@YourBot` in the group to remove your messages from Simmis and to be left
   out from then on. `/join@YourBot` ends that. It also deletes what you
   wrote from Telegram as a linked person, as far as the last thousand messages reach.
@@ -697,8 +700,7 @@ the room, in `Telegram/<date>`, and your message in Simmis names them. Everybody
 can read them like every file there. Of people without a link the room only shows that they sent a file.
 
 - **Voice messages** and round video messages are written down on the server, if it can turn [speech into text](desktop.md#speech-recognition).
-  The words stand above the recording. A voice message that begins with the name of an assistant, as in “Vár, …”, asks it, and so does
-  answering it by voice.
+  The words stand above the recording. A voice message asks an assistant like a written one does.
 - **Longer recordings and videos** get a page with what is said beside the file, named in the message when it is done.
 - **Files you attach in the main chat** go to the group after the message, and are deleted there when you take them out of it. What an assistant names does not.
 - **Limits:** a bot gets files of up to [20 MB](https://core.telegram.org/bots/api#getfile) and sends up to

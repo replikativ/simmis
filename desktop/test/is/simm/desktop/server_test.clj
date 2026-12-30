@@ -2958,8 +2958,8 @@
                 (member :add-member)
                 (is (:receipt (post "/command" ada {:op :add-agent :command agent :room room :basis 0 :handle "var" :name "Vár"
                                                       :persona "secretary" :policy "contextual"})))
-                (is (:receipt (command ada {:op :set-agent :room room :agent agent :basis (:agent-version (workspace ada))
-                                            :policy "contextual" :route "rehearsal"})))
+                ;; Like most assistants, this one uses the model of its room.
+                (is (:receipt (command ada {:op :set-room-model :room room :basis (get-in (workspace ada) [:models :version]) :route "rehearsal"})))
                 (is (string? (write! ada "Before it was connected")))
                 (testing "only the owner connects a room, and is told what is wrong"
                   (is (= :invalid (:error (post "/conversation-source" kim request))))
@@ -3114,6 +3114,36 @@
                         (say! (message "Ada" "And next week?" {:reply_to_message {:message_id (+ 1000 n) :from {:id 3377}}}))
                         (wait #(= (inc n) (count @sent)))
                         (is (str/includes? (last (texts)) "Local rehearsal"))))))
+                (testing "its name is enough, and the room decides who takes what names nobody"
+                  (let [asks (fn [said posted]
+                               (let [n (count (filter #(str/includes? % "Local rehearsal") (texts)))]
+                                 (say! (message "Ada" said))
+                                 (wait #(boolean (some #{posted} (map :text (chat ada)))))
+                                 (wait #(= (inc n) (count (filter (fn [text] (str/includes? text "Local rehearsal")) (texts)))))))
+                        setting #(is (:receipt (command ada {:op :set-agent :room room :agent agent :basis (:agent-version (workspace ada))
+                                                             :policy "contextual" :answers %})))
+                        quiet (fn [said]
+                                (let [n (count @sent)]
+                                  (say! (message "Ada" said))
+                                  (wait #(boolean (some #{said} (map :text (chat ada)))))
+                                  (wait #(empty? (:inbox (state))))
+                                  (is (empty? (:asked (state))))
+                                  (is (= n (count @sent)))))]
+                    (asks "Var do you see this" "@var do you see this")
+                    (quiet "Does anybody know?")
+                    (setting "questions")
+                    (asks "Who has the key?" "Who has the key?")
+                    (quiet "I have it")
+                    (setting "decides")
+                    (asks "Then we are done" "Then we are done")
+                    (quiet "@Kim are you there?")
+                    (setting "mentions")
+                    (testing "and somebody who names it is told when none can answer"
+                      (let [route #(is (:receipt (command ada {:op :set-room-model :room room :basis (get-in (workspace ada) [:models :version]) :route %})))]
+                        (route "off")
+                        (say! (message "Ada" "@FoundersBot hello?"))
+                        (wait #(str/starts-with? (last (texts)) "No assistant of this room"))
+                        (route "rehearsal")))))
                 (testing "and so is one from the room"
                   (is (:receipt (command ada {:op :ask-model :room room :agent agent :text "@var And here?"})))
                   (went "Ada: @var And here?")
