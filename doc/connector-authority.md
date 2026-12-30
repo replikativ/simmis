@@ -171,6 +171,13 @@ receipts. Resolve secrets only at the intended transport. A connection replaceme
 account or permissions, disconnect or suspension invalidates pending uses. Ordinary renewal
 within the same verified authorization can preserve its revision. Otherwise stop and ask.
 
+The [external account pilot](external-accounts.md) implements this separation
+for personal permissions (R16). The host owns review, storage, lifetime and
+revision checks. A provider adapter supplies the permission descriptions,
+account verification and transport. A consumer separately authorizes the
+work and pins the verified account and permission revision through its last
+publication or submission decision. No provider scope belongs in room policy.
+
 Personal access stays with that person (R10). Sharing a room, giving it to a new owner,
 or installing a skill cannot authorize another person's account. A company connection needs
 an explicit manager and use policy. A decision from a reviewer alone cannot supply missing

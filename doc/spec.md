@@ -206,6 +206,16 @@ added there.
   `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
   `server_test/account-mail-needs-an-encrypted-connection`
 
+* **R16** A paired person can connect one host-offered external account permission
+  in Personal settings. Confirm on the paired terminal and sign in with the provider.
+  Only the host keeps the credential, encrypted. It survives sign-out and restart.
+  A connection alone starts no work and shares nothing. Checking it verifies the
+  same account and permission. Removing access here, changing identity or permission,
+  or suspending the owner ends its use. Reconnecting cannot resume an old approval.
+  A private mail sync (R13) can use a matching read connection by separate approval.
+  Each real reply (E9) still needs its own review and separate sending permission.
+  `server_test/private-external-permissions`, `server_test/connected-mail-sync`
+
 ## Pages and blocks
 
 A file Memory is a folder of ordinary files. People can also edit them in Obsidian, in other editors and through Git.
@@ -929,7 +939,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

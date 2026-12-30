@@ -19,6 +19,7 @@
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
+            [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.model-turn :as turn]
@@ -96,6 +97,7 @@
                   (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
                 (doseq [exercise (remove nil? [f (:again extra)])]
                   (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                                      :private-root root :account-offers (when-let [setup (:account-setup extra)] (setup conn))
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
                                       :channels (if-let [setup (:channels-setup extra)]
                                                   (setup conn)
@@ -1305,6 +1307,200 @@
                        headers "\r\n\r\n" body)]
       (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
       (str/split (slurp (.getInputStream socket)) #"\r\n\r\n" 2))))
+
+(deftest private-external-permissions
+  (let [answer (atom (constantly "")) calls (atom []) saved (atom nil)
+        response (atom (assoc google-response :refresh_token "private-refresh"))
+        login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+        settings #(get-in (%1 "/observe" %2 {}) [:settings :personal :external-accounts])
+        change (fn [port token data]
+                 (proxy-request port "/connections"
+                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token) data))
+        action (fn [port token data] (edn/read-string (second (change port token data))))
+        offers (fn [conn]
+                 (mapv (fn [permission]
+                         (#'connection/account-offer
+                          {:person (str (:id (organization/account @conn "ada@example.invalid")))
+                           :permission permission :address (:address sample-mail)
+                           :client-id (name permission) :client-secret "test-secret"}))
+                       [:mail-read :mail-send :calendar-read :drive-read]))]
+    (with-redefs [connection/exchange! (fn [params] (swap! calls conj params) @response)
+                  google/gmail-token-reader (:reader (google-fixture response calls))]
+      (with-server
+        (fn [post port]
+          (let [owner (login post)
+                invite (post "/command" owner {:op :add-person :command (str (random-uuid))
+                                               :name "Eve" :email "other@example.invalid"})
+                other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+                items (settings post owner)
+                data {:action :connect :id (:id (first items))}
+                start (fn []
+                        (let [[headers body] (change port owner data)
+                              url (:url (edn/read-string body))]
+                          (is (str/includes? url "access_type=offline"))
+                          (is (str/includes? url "gmail.readonly"))
+                          (is (not (str/includes? url "gmail.send")))
+                          [(second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                           (second (re-find #"[?&]state=([^&]+)" url))]))
+                finish (fn [[cookie state]]
+                         (first (proxy-request port (str "/connections/callback?code=one&state=" state)
+                                               (str "Cookie: " cookie) nil)))]
+            (is (= 4 (count items)))
+            (is (some? other))
+            (is (nil? (settings post other)))
+            (is (= :denied (:error (action port other data))))
+            (is (= :declined (:error (action port owner data))))
+            (reset! answer (fn [{:keys [id review]}]
+                             (is (= "external-account-v1" (:action review)))
+                             (is (= (:address sample-mail) (:address review)))
+                             id))
+            (is (= :denied (:error (action port owner (assoc data :scope "extra")))))
+            (let [old (start) attempt (start)]
+              (is (str/includes? (finish old) "/connections/failed"))
+              (is (empty? @calls))
+              (is (str/includes? (finish attempt) "/connections/connected"))
+              (is (str/includes? (finish attempt) "/connections/failed"))
+              (is (= 3 (count @calls))))
+            (let [items (settings post owner)]
+              (is (= 1 (count (filter :revision items))))
+              (is (not (re-find #"private-refresh|synthetic-access|test-secret|:subject" (pr-str items))))
+              (reset! saved (select-keys (first items) [:id :revision])))
+            (post "/logout" owner {})))
+        {:account-setup offers :review-setup (paired answer)
+         :origin "https://desk.invalid" :authority "desk.invalid"
+         :organization-id (random-uuid) :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+         :again
+         (fn [post port]
+           (let [owner (login post)
+                 check! #(action port owner (assoc @saved :action :check))]
+             (is (= @saved (select-keys (first (settings post owner)) [:id :revision])))
+             (reset! response google-response)
+             (is (= (:revision @saved) (:checked (check!))))
+             (is (= "private-refresh" (:refresh_token (last (filter map? @calls)))))
+             (reset! response (update google-response :scope str " https://www.googleapis.com/auth/gmail.send"))
+             (is (:error (check!)))
+             (reset! response google-response)
+             (is (:error (check!)))
+             (is (not-any? :revision (settings post owner)))))}))))
+
+(deftest connector-permissions-are-independent
+  (let [owner (random-uuid) actor (str owner)
+        root (.toFile (Files/createTempDirectory "connections" (make-array FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        live (atom true)]
+    (try
+      (with-mail-organization config owner (random-uuid)
+        (fn [host _]
+          (let [host (assoc host :organization-id (random-uuid) :origin "https://desk.invalid" :wake! identity)
+                adapter {:person actor :provider :example :address "Team 73" :binding 1
+                         :begin (fn [_ state] {:url state})
+                         :complete! (fn [_ state _ query _]
+                                      (when (= state query) {:subject "73" :credential "example"}))
+                         :open! (fn [_ _] {:subject "73" :transport :local})}
+                offers [(assoc adapter :permission :read) (assoc adapter :permission :post)]
+                {:keys [change! finish! settings revision transport]} (external/service host root key offers)
+                start #(change! actor (fn [] @live) {:id (:id (nth (settings actor) %)) :action :connect})
+                finish #(finish! (:cookie %) (:url %))
+                target (assoc (first offers) :subject "73")]
+            (let [attempt (start 0)]
+              (reset! live false)
+              (is (false? (finish attempt)))
+              (reset! live true)
+              (is (false? (finish attempt))))
+            (is (finish (start 0)))
+            (is (finish (start 1)))
+            (let [[read post] (settings actor)
+                  remove! #(change! actor (constantly true) (assoc (select-keys read [:id :revision]) :action :remove))]
+              (is (= :local (transport target (:revision read) (constantly true))))
+              (is (nil? (revision (assoc target :subject "other"))))
+              (is (nil? (revision (assoc target :provider :other))))
+              (is (thrown? Exception (transport target (:revision post) (constantly true))))
+              (is (:changed (remove!)))
+              (is (= post (second (settings actor))))
+              (is (finish (start 0)))
+              (is (thrown? Exception (remove!)))
+              (is (not= (:revision read) (revision target)))
+              (let [changed (external/service host root key (assoc-in offers [0 :binding] 2))]
+                (is (nil? ((:revision changed) target)))
+                (is (nil? ((:revision (external/service host root key offers)) target))))))))
+      (finally
+        (d/delete-database config)
+        (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest workspace-permission-checks-only-request-metadata
+  (let [calls (atom [])]
+    (with-redefs [google/fixed-reader
+                  (fn [origin pattern token!]
+                    (fn [path params _]
+                      (is (= "https://www.googleapis.com" origin))
+                      (is (= "temporary" (token!)))
+                      (is (re-matches pattern path))
+                      (swap! calls conj [path params])
+                      (json/write-value-as-bytes {:kind "calendar#events" :id "root-id"})))]
+      (doseq [permission [:calendar-read :drive-read]] (google/workspace-check! "temporary" permission))
+      (is (= [["/calendar/v3/calendars/primary/events" {:fields "kind" :maxResults 1}]
+              ["/drive/v3/files/root" {:fields "id"}]] @calls)))))
+
+(deftest connected-mail-sync
+  (let [owner (random-uuid) actor (str owner)
+        root (.toFile (Files/createTempDirectory "connected" (make-array FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        opened (atom []) before (atom (fn []))]
+    (try
+      (with-mail-organization config owner (random-uuid)
+        (fn [host _]
+          (let [h (assoc host :origin "https://desk.invalid" :wake! identity
+                         :organization-id (random-uuid) :mail-root root :mail-key key)
+                adapter {:person actor :address (:address sample-mail) :provider :google :permission :mail-read
+                         :binding ["test"] :begin (fn [_ state] {:url state})
+                         :complete! (fn [_ expected _ query valid?]
+                                      (when (and (valid?) (= expected query))
+                                        {:subject google-account :credential "private-value"}))
+                         :open! (fn [secret valid?]
+                                  (is (= secret "private-value"))
+                                  (is (valid?))
+                                  {:subject google-account :transport :authorized})}
+                {:keys [settings change! finish!] :as accounts} (external/service h root key [adapter])
+                item #(first (settings actor))
+                connect! #(let [{:keys [url cookie]} (change! actor (constantly true) {:action :connect :id (:id (item))})]
+                            (is (finish! cookie url)))
+                remove! #(change! actor (constantly true) (assoc (select-keys (item) [:id :revision]) :action :remove))
+                offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
+                             :file (str (io/file root "copy")) :sync {:connection true})]
+            (with-open [m (mail/service h {actor [offer]} identity)]
+              (let [h (assoc h :mail m :external-accounts accounts
+                             :refresh-mail! (fn [offer _ allowed? _]
+                                              (is (= :authorized (:reader offer)))
+                                              (@before)
+                                              (when (allowed?) (swap! opened conj true))))
+                    host (assoc h :mail-sync (sync/service h (constantly 1)))
+                    id (str (get-in m [:sources actor 0 :id]))
+                    tick (get-in host [:mail-sync :tasks [actor id] :tick!])
+                    status #(first (mail/settings host actor))
+                    start #(sync/change! host actor (constantly true) (select-keys (status) [:selection :revision]))]
+                (is (:changed (mail/change! host actor {:selection id :connect true})))
+                (is (:error (start)))
+                (connect!)
+                (tick)
+                (is (empty? @opened))
+                (is (:changed (start)))
+                (reset! before remove!)
+                (tick)
+                (is (empty? @opened))
+                (connect!)
+                (is (nil? (get-in (status) [:sync :id])))
+                (tick)
+                (is (empty? @opened))
+                (reset! before (fn []))
+                (is (:changed (start)))
+                (tick)
+                (is (= [true] @opened))
+                (is (not-any? #(str/includes? (slurp %) "private-value") (filter #(.isFile %) (file-seq root)))))))))
+      (finally
+        (d/delete-database config)
+        (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (defn- exercise-shared-reply! [post port owner kim path answer sent]
   (let [target (dissoc path :conversations)

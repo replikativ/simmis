@@ -478,6 +478,36 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
+(defn- external-accounts [accounts reply dispatch!]
+  (el/section {}
+    (el/strong {} "External accounts")
+    (el/p {:class "team-note"}
+      "Confirm each permission on your paired terminal, then sign in. Access stays on this host after sign-out. Connecting alone starts no sync and shares nothing.")
+    (mapv (fn [{:keys [id label address description revision] :as account}]
+            (let [result (when (= id (:selection reply)) reply)
+                  change! #(dispatch! [:external-account (assoc (select-keys account [:id :revision]) :action %)])
+                  button (fn [action text]
+                           (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                                       :on-click #(change! action)} text))]
+              (el/div {:key id}
+                (el/p {} (str label " · " address " · " description))
+                (if revision
+                  (el/div {}
+                    (button :check "Check connection")
+                    (button :remove "Disconnect here")
+                    (when (= revision (:checked result)) (el/span {:role "status"} "Connection verified.")))
+                  (el/div {}
+                    (when (:url result)
+                      (el/a {:href (:url result) :target "_blank" :rel "noopener noreferrer"}
+                        (str "Continue to " label)))
+                    (button :connect (if (:url result) "Restart sign-in" "Connect"))))
+                (when (:pending result)
+                  (el/p {:role "status"} (if revision "Checking settings…" "Check your paired terminal.")))
+                (when (:error result)
+                  (el/p {:role "alert"} "Could not confirm this permission. Check the account or reconnect.")))))
+          accounts)
+    (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
+
 (defn- mail-sync [{:keys [sync] :as source} pending dispatch!]
   (let [{:keys [id until failed? last-success partial]} sync
         stamp #(.toLocaleString (js/Date. %))]
@@ -643,7 +673,9 @@
         (el/element :code {} (:id personal)))
       (when-let [credit (:credit personal)] (my-credit credit))
       (my-usage (:usage personal))
-      (when (seq (:mail personal)) (el/h3 {} "Connections"))
+      (when (or (seq (:mail personal)) (seq (:external-accounts personal))) (el/h3 {} "Connections"))
+      (when-let [accounts (seq (:external-accounts personal))]
+        (external-accounts accounts (:account-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
         (el/section {}
           (el/strong {} "Mail")
@@ -676,9 +708,12 @@
                                         :on-click #(dispatch! [:resolve-mail {:action :resolve :selection selection :attempt attempt}])}
                               "Acknowledge in terminal")))))
                     (when (:sync source)
-                      (if (get-in source [:sync :locked?])
+                      (cond
+                        (get-in source [:sync :locked?])
                         (el/p {:role "alert"} "Sync locked. Check the host key, reviewer and mail setup.")
-                        (mail-sync source (get-in state [:mail-reply :pending]) dispatch!)))
+                        (get-in source [:sync :needs-connection?])
+                        (el/p {:class "team-note"} "Connect the matching read permission above before starting sync.")
+                        :else (mail-sync source (get-in state [:mail-reply :pending]) dispatch!)))
                     (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
           (when (and (get-in state [:mail-reply :error]) (not (get-in state [:mail-reply :refresh?])))
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))

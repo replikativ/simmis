@@ -18,6 +18,7 @@
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
+            [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -353,6 +354,7 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
+        accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
@@ -401,6 +403,7 @@
       external (assoc :external (connections/response host external))
       connection (assoc-in [:settings :connections] connection)
       (:build host) (assoc :build (:build host))
+      accounts (assoc-in [:settings :personal :external-accounts] accounts)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -497,26 +500,26 @@
       (locking fence (if-let [plan (prepare)] (finish plan) {:error :denied}))
       (review/decide! host actor prepare finish))))
 
-(defn- google-change! [{:keys [origin gmail-connector] :as host} ^HttpExchange exchange token actor data]
+(defn- connect! [{:keys [origin] :as host} ^HttpExchange exchange token actor data connector prefix]
   (try
-    (if (and gmail-connector (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
+    (if (and connector origin (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
       (let [{:keys [cookie] :as result}
-            ((:change! gmail-connector) actor #(= actor (:actor (active host token))) data)]
+            ((:change! connector) actor #(= actor (:actor (active host token))) data)]
         (when cookie
           (.set (.getResponseHeaders exchange) "Set-Cookie"
-                (str "__Host-simmis-google=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
+                (str "__Host-simmis-" prefix "=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
         (dissoc result :cookie))
       {:error :denied})
     (catch Exception _ {:error :denied})))
 
-(defn- google-callback! [connector ^HttpExchange exchange]
+(defn- callback! [connector ^HttpExchange exchange prefix]
   (let [cookie (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
-                        (re-find #"(?:^|; *)__Host-simmis-google=([0-9a-f-]{36})(?:;|$)") second)
+                        (re-find (re-pattern (str "(?:^|; *)__Host-simmis-" prefix "=([0-9a-f-]{36})(?:;|$)"))) second)
         ok? ((:finish! connector) cookie (.getRawQuery (.getRequestURI exchange)))]
     (doto (.getResponseHeaders exchange)
       (.set "Referrer-Policy" "no-referrer")
       (.set "Content-Security-Policy" "default-src 'none'")
-      (.set "Location" (if ok? "/google/connected" "/google/failed")))
+      (.set "Location" (str "/" prefix (if ok? "/connected" "/failed"))))
     (respond! exchange 303 "text/plain" (byte-array 0))))
 
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
@@ -543,7 +546,7 @@
                 "/ticket" (ticket! host token data)
                 "/mcp-client" (client/change! host actor data)
                 "/reset-link" (offer-reset! host actor data)
-                "/google/connect" (google-change! host exchange token actor data)
+                "/google/connect" (connect! host exchange token actor data (:gmail-connector host) "google")
                 "/mail-connection" (mail/change! host actor data)
                 "/mail-reply" (if (#{:suggest :discard-suggestion} (:action data))
                                 (controlled-mail/suggest! host actor data)
@@ -597,6 +600,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (= uri "/connections")
+      (respond (connect! host exchange token signed-in data (:external-accounts host) "connections"))
       (= uri "/conversation-source")
       (respond (connections/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/mail-send")
@@ -777,7 +782,16 @@
         (nil? origin) (reply! exchange 403 {})
         (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
              (= uri "/google/callback"))
-        (google-callback! (:gmail-connector host) exchange)
+        (callback! (:gmail-connector host) exchange "google")
+        (and (= method "GET") (:external-accounts host) (= origin (:origin host))
+             (= uri "/connections/callback"))
+        (callback! (:external-accounts host) exchange "connections")
+        (and (= method "GET") (:external-accounts host) (#{"/connections/connected" "/connections/failed"} uri))
+        (respond! exchange 200 "text/plain; charset=utf-8"
+                  (.getBytes (if (= uri "/connections/connected")
+                               "Account connected. Close this tab and return to Personal settings."
+                               "Sign-in failed or expired. Return to Personal settings and try again.")
+                             StandardCharsets/UTF_8))
         (and (= method "GET") (:gmail-connector host) (#{"/google/connected" "/google/failed"} uri))
         (respond! exchange 200 "text/plain; charset=utf-8"
                   (.getBytes (if (= uri "/google/connected")
@@ -882,6 +896,9 @@
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
           host (connections/start! host executor)
+          host (assoc host :external-accounts
+                      (external/service (assoc host :wake! #(some-> (get @(:streams host) %) channel/invalidate!))
+                                        (:private-root host) (:credential-key host) (:account-offers host)))
           host (mail-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
           host (cond-> host
@@ -1034,6 +1051,8 @@
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
+                                  :private-root path :credential-key credential-key
+                                  :account-offers (google/account-offers (System/getenv "SIMMIS_GOOGLE_ACCOUNTS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
                                                                     "a public channel or vector of public channels")]
                                               (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))

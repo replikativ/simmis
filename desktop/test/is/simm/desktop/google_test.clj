@@ -1,6 +1,7 @@
 (ns is.simm.desktop.google-test
   "Run in a dedicated JVM with scripts/test-google.sh. All identities are synthetic."
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :as t :refer [deftest is]]
@@ -27,9 +28,13 @@
         fixed @#'google/fixed-reader]
     ;; Keep the production path checks, URL encoding, HTTP, MIME and response parsing.
     ;; The surrogate accepts the fake address as its token and has no OpenID endpoint.
-    (with-redefs [connection/standing-token (fn [file _ allowed?]
-                                             (assert (allowed?))
-                                             (case file ("/read" "/send") owner))
+    (with-redefs [connection/exchange!
+                  (fn [{:keys [client_id grant_type refresh_token]}]
+                    (let [suffix (case client_id "read" "gmail.readonly" "send" "gmail.send")]
+                      (when (= grant_type "refresh_token") (assert (= client_id refresh_token)))
+                      (cond-> {:access_token owner :expires_in 3600 :token_type "Bearer"
+                               :scope (str "openid email https://www.googleapis.com/auth/" suffix)}
+                        (= grant_type "authorization_code") (assoc :refresh_token client_id))))
                   google/fixed-reader
                   (fn [host pattern token!]
                     (case host
@@ -41,12 +46,24 @@
                   #(.openConnection (.toURL (URI. (str origin "/gmail/v1/users/me/messages/send"))))]
       (binding [*origin* origin] (run)))))
 
+(defn- connect! [port token id]
+  (let [[headers body] (#'server/proxy-request port "/connections"
+                         (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token)
+                         {:action :connect :id id})
+        cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+        state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
+    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=test&state=" state)
+                                 (str "Cookie: " cookie) nil)) "/connections/connected"))))
+
 (defn- through-desktop! [file source correct!]
   (let [reviews (atom [])]
     (#'server/with-server
       (fn [post port]
         (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
               item #(first (get-in (post "/observe" token {}) [:settings :personal :mail]))]
+          (let [permissions (get-in (post "/observe" token {}) [:settings :personal :external-accounts])]
+            (is (= 2 (count permissions)))
+            (doseq [{:keys [id]} permissions] (connect! port token id)))
           (is (:changed (post "/mail-connection" token (assoc (select-keys (item) [:selection :revision]) :connect true))))
           (let [exercise (fn [mode]
                            (let [{:keys [exit err]} (shell/sh "node" "test/mail-reply.cjs" (str port) mode)]
@@ -57,11 +74,19 @@
               (exercise "stale")
               (is (= accepted (:delivery (item)))))
             (is (= (repeat 2 ["mail-send-v1" owner customer "Final text"])
-                   (mapv (juxt :action :from :to :text) @reviews))))))
-      {:mail-sources (fn [conn]
+                   (mapv (juxt :action :from :to :text) (drop 2 @reviews)))))))
+      {:origin "https://desk.invalid" :authority "desk.invalid"
+       :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+       :account-setup (fn [conn]
+                        (mapv (fn [permission client]
+                                (#'connection/account-offer
+                                 {:person (str (:id (organization/account @conn "ada@example.invalid")))
+                                  :permission permission :address owner :client-id client :client-secret "test"}))
+                              [:mail-read :mail-send] ["read" "send"]))
+       :mail-sources (fn [conn]
                        {(str (:id (organization/account @conn "ada@example.invalid")))
-                        [(assoc source :file (str file) :sync {:credential-file "/read"}
-                                :delivery {:via :gmail :credential-file "/send"})]})
+                        [(assoc source :file (str file) :sync {:connection true}
+                                :delivery {:via :gmail :connection true})]})
        :mail-root (.getParentFile file) :organization-id (random-uuid)
        :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :review-setup (#'server/paired
