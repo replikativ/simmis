@@ -1,7 +1,6 @@
 {:paths ["src"]
  :deps {org.clojure/clojure {:mvn/version "1.12.5"}
-        org.replikativ/spindel {:git/url "https://github.com/replikativ/spindel.git"
-                                :git/sha "36c9855e822d96f77f0804aab84334711076e285"}
+        org.replikativ/spindel {:mvn/version "0.3.243"}
         is.simm/sheet {:local/root "../sheet"}}
  :aliases
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}

@@ -267,9 +267,14 @@
 (deftest the-limit-of-memory-is-found
   (when (.exists (io/file "/sys/fs/cgroup/cgroup.controllers"))
     (is (= (io/file "/sys/fs/cgroup") (last (#'health/groups))))
-    (let [[used limit] (#'health/memory)]
-      ;; Without a limit there is nothing to say
-      (is (or (nil? limit) (< 0 used (inc limit)))))))
+    (let [group (#'health/instance-group)
+          metrics (into {} (map (juxt :name :value)) (#'health/cgroup-samples :instance group))
+          used (:simmis_memory_used_bytes metrics)
+          limit (:simmis_memory_limit_bytes metrics)]
+      (is (= (#'health/amount group "memory.max") limit))
+      (if limit
+        (is (<= 0 used limit))
+        (is (nil? used))))))
 
 (deftest a-server-that-cannot-write-is-not-ready
   (let [config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :read}]

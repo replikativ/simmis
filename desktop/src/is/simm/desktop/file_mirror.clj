@@ -1,15 +1,18 @@
 (ns is.simm.desktop.file-mirror
   "Personally selected file mirrors. Only the connected person can
-   approve one refresh or open a current file. No scheduled access."
+   approve a refresh or schedule. Room readers have a separate checked path."
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
             [is.simm.desktop.mirror-store :as store]
+            [is.simm.desktop.mirror-proposal :as proposal]
+            [is.simm.desktop.mirror-sync :as sync]
+            [is.simm.desktop.room-mirrors :as rooms]
             [is.simm.desktop.trusted-review :as review]))
 
 (defn- check [ok]
   (when-not ok (throw (ex-info "File mirror unavailable" {}))))
 
-(defn- change! [{:keys [fence external-accounts] :as host} actor live?
+(defn- change! [{:keys [fence external-accounts] :as host} actor live? scheduled?
                 {:keys [target selection label]} {:keys [id revision head file confirm] :as data}]
   (let [data (if head data (dissoc data :confirm))
         current #((:current external-accounts) target)
@@ -29,7 +32,7 @@
                   (and (string? head) (string? file) (= #{:id :revision :head :file} (set (keys data))))
                   (= #{:id :revision} (set (keys data))))))
     (live!)
-    (let [decision (when-not head (review/personal! host actor confirm prepare identity))]
+    (let [decision (when-not (or head scheduled?) (review/personal! host actor confirm prepare identity))]
       (if (:error decision)
         decision
         (let [source ((:transport external-accounts) (assoc target :subject (:subject grant)) revision allowed?)
@@ -97,28 +100,67 @@
   (when (:picker external-accounts)
     (let [heads (atom {})
           pages (atom [])
-          action (fn [host actor live? item data]
-                   ;; Serialize changes to the observed head with the final
-                   ;; delivery check, even if another tab starts a refresh.
-                   (let [id (:id item)]
-                     (locking (:fence host) (swap! heads dissoc id))
-                     (let [reply (if (= :forget (:action data))
-                                   (forget! host actor live? item data)
-                                   (change! host actor live? item data))]
-                       (when-let [head (:head reply)]
-                         (locking (:fence host) (swap! heads assoc id head)))
-                       reply)))
+          shared (rooms/service host heads)
+          use! (fn [actor live? item data scheduled?]
+                 ;; Invalidate replies while replacing the observed head.
+                 (let [id (:id item)]
+                   (locking (:fence host)
+                     ((:invalidate! shared) id)
+                     (swap! heads dissoc id))
+                   (let [reply (if (= :forget (:action data))
+                                 (forget! host actor live? item data)
+                                 (change! host actor live? scheduled? item data))]
+                     (locking (:fence host)
+                       (when-let [head (:head reply)] (swap! heads assoc id head))
+                       (when (or (:changed reply) (:head reply))
+                         ((:changed! shared) item (:head reply))))
+                     reply)))
+          proposals (proposal/service host heads
+                      (fn [actor live? item data]
+                        (try
+                          (change! host actor live? false item data)
+                          (catch Exception e
+                            (locking (:fence host)
+                              ((:invalidate! shared) (:id item))
+                              (swap! heads dissoc (:id item)))
+                            (throw e)))))
+          action (fn [_ actor live? item data]
+                   (case (:action data)
+                     :propose ((:propose! proposals) actor live? item data)
+                     :export-proposal ((:export! proposals) actor live? item data)
+                     :review-share ((:prepare! shared) actor live? item data)
+                     :share ((:approve! shared) actor live? item data)
+                     (use! actor live? item data false)))
           describe (fn [_ actor _] (if (contains? (:reviewers host) actor) {} {:password? true}))
-          service (sources/service host (:selections external-accounts) describe action)]
+          service (sources/service host (:selections external-accounts) describe action)
+          schedule (sync/service host #(System/currentTimeMillis)
+                     (fn [item live?]
+                       ((:exclusive! service) (:id item)
+                        #(use! (get-in item [:target :person]) live? item (select-keys item [:id :revision]) true))))]
       (assoc service
+             :sync schedule
+             :settings (fn [actor]
+                         (not-empty (mapv (fn [item]
+                                            (if-let [status ((:status schedule) actor item)]
+                                              (assoc item :schedule status) item))
+                                          ((:settings service) actor))))
+             :rooms (:rooms shared)
+             :account-changed! (:account-changed! shared)
              :change! (fn [actor live? data]
-                        (if (#{:browse :save} (:action data))
-                          (try (choose! host pages actor live? data)
-                               (catch Exception _ {:error :unavailable}))
-                          ((:change! service) actor live? data)))
-             :current? (fn [actor {:keys [id revision]} {:keys [page head]}]
-                         (if page
-                           ((:picker external-accounts) actor id revision)
-                           (and (= head (get @heads id))
-                                (some #(and (= id (:id %)) (= revision (:revision %)))
-                                      ((:settings service) actor)))))))))
+                        (try
+                          (case (:action data)
+                            (:browse :save) (choose! host pages actor live? data)
+                            :room-read (if-let [id ((:selection-id shared) (:id data))]
+                                         ((:exclusive! service) id #((:read! shared) actor live? data))
+                                         {:error :unavailable})
+                            :schedule ((:change! schedule) actor live? data)
+                            :withdraw ((:remove! shared) actor live? data)
+                            ((:change! service) actor live? data))
+                          (catch Exception _ {:error :unavailable})))
+             :current? (fn [actor {:keys [id revision]} {:keys [page head shared-view] :as reply}]
+                         (cond
+                           shared-view ((:current? shared) actor reply)
+                           page ((:picker external-accounts) actor id revision)
+                           :else (and (= head (get @heads id))
+                                      (some #(and (= id (:id %)) (= revision (:revision %)))
+                                            ((:settings service) actor)))))))))

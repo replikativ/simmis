@@ -586,7 +586,99 @@
     (mapv #(add-account % accounts reply dispatch!) (filter :add? accounts))
     (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
-(defn- file-mirrors [offers reply dispatch!]
+(defn- share-version [rooms item {:keys [head review display files shared]} send!]
+  (cond
+    shared (el/p {:role "status"} "Shared. Open the room’s Settings to read or withdraw this version.")
+    review
+    (el/div {}
+      (el/strong {} (str "Share “" (:label display) "” with " (:room display) "?"))
+      (el/p {} (str "Readers can copy the previews. This approval covers only these files and readers. "
+                    "It ends on a change of version or membership, withdrawal or host restart."))
+      (el/p {} (str/join ", " (map #(str (:name %) " · @" (:handle %)) (:readers display))))
+      (mapv (fn [idx {:keys [folders name]}]
+              (el/div {:key idx} (str/join " / " (conj folders name))))
+            (range) (:files display))
+      (el/form {:class "settings-rename"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! (confirmation event {:action :share :review review})))}
+        (when (:password? item) (confirm-password))
+        (el/button {:type "submit"} "Share this version")))
+    (and head (seq rooms) (some (complement :skipped) files))
+    (el/form {:class "settings-rename"
+              :on-submit (fn [event]
+                           (.preventDefault event)
+                           (send! {:action :review-share :head head
+                                   :room (.get (js/FormData. (.-currentTarget event)) "room")}))}
+      (el/element :select {:name "room" :aria-label "Room for this version"}
+        (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) rooms))
+      (el/button {:type "submit"} "Review room access"))))
+
+(defn- mirror-schedule [{:keys [schedule password?]} send!]
+  (cond
+    (:unavailable? schedule)
+    (el/p {:role "status"} "Schedule storage unavailable. Refreshes paused until the host can read approvals.")
+    schedule
+    (let [{:keys [until approval failed? last-success next storage-error?]} schedule]
+      (el/div {}
+        (el/p {} (str "Every 15 minutes until " (.toLocaleString (js/Date. until))
+                      (if (< next until)
+                        (str ". Next check due " (.toLocaleString (js/Date. next)))
+                        ". No further checks due")
+                      (when storage-error? ". Could not save schedule progress. Will retry.")
+                      (when last-success (str ". Last refreshed " (.toLocaleString (js/Date. last-success))))
+                      (when failed? ". Last attempt failed. Will retry.")))
+        (el/button {:on-click #(send! {:action :schedule :stop approval})} "Stop scheduled refresh")))
+    :else
+    (el/element :details {}
+      (el/element :summary {} "Schedule private refreshes")
+      (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. New versions stay private and end any room access to earlier versions.")
+      (el/form {:class "settings-rename"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! (confirmation event {:action :schedule})))}
+        (when password? (confirm-password))
+        (el/button {:type "submit"} "Start scheduled refresh")))))
+
+(defn- mirror-proposal [{:keys [password?]} {:keys [head editable text proposal change-id exported]} send!]
+  (cond
+    exported
+    (el/div {}
+      (el/p {:role "status"} "Proposal approved for download. The cloud file is unchanged.")
+      (el/a {:download "file-proposal.json"
+             :href (str "data:application/json;charset=utf-8," (js/encodeURIComponent exported))}
+        "Download reviewed proposal"))
+    proposal
+    (el/div {}
+      (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
+      (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
+      (when-let [drive (get-in proposal [:location :drive])]
+        (el/p {} (str "Drive ID " drive)))
+      (el/p {} "Current text")
+      (el/pre {} (:before proposal))
+      (el/p {} "Proposed text")
+      (el/pre {} (:after proposal))
+      (el/p {} "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider.")
+      (el/form {:on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! (confirmation event {:action :export-proposal :change-id change-id})))}
+        (when password? (confirm-password))
+        (el/button {:type "submit"} "Approve for download")))
+    editable
+    (el/element :details {}
+      (el/element :summary {} "Propose a text change")
+      (el/p {} "Private draft. Review within one minute. Leaving this view clears unsaved text.")
+      (el/form {:autocomplete "off"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! {:action :propose :head head :file (:id editable)
+                                     :text (.get (js/FormData. (.-currentTarget event)) "replacement")}))}
+        (el/label {} "Proposed text"
+          (el/textarea {:name "replacement" :required true :rows 6 :maxlength 8192 :spellcheck "false"
+                        :ref (fn [^js node] (when node (set! (.-defaultValue node) text)))}))
+        (el/button {:type "submit"} "Review text change")))))
+
+(defn- file-mirrors [offers rooms reply dispatch!]
   (el/section {}
     (el/strong {} "Private file mirrors")
     (el/p {:class "team-note"}
@@ -604,6 +696,7 @@
               (when (:password? item) (confirm-password))
               (el/button {:type "submit" :class "thread-action" :disabled (boolean (:pending reply))}
                 "Refresh private mirror"))
+            (mirror-schedule item send!)
             (el/button {:disabled (boolean (:pending reply))
                         :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
                                      (send! {:action :forget}))}
@@ -613,9 +706,11 @@
               (el/p {:role "alert"}
                 (case error
                   :login "Check your Simmis password."
-                  :declined "Refresh declined."
+                  :declined "Approval declined."
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))
+            (share-version rooms item result send!)
+            (mirror-proposal item result send!)
             (when-let [rows (:files result)]
               (el/div {}
                 (el/p {:role "status"} (str (if (:updated? result) "New version" "Up to date")
@@ -730,7 +825,7 @@
         (el/p {:role "status" :class "team-note"}
           (cond
             (:pending refresh) "Check your paired terminal. Refreshing can take up to two minutes after approval."
-            (= :declined (:error refresh)) "Refresh declined."
+            (= :declined (:error refresh)) "Approval declined."
             (:error refresh) "Refresh could not be confirmed. Check Google access and the last copy time."
             :else (str "Messages copied: " (:count refresh) (when (:partial refresh) " (partial copy)")))))
       (when (or (:pending google) (:until google))
@@ -848,7 +943,7 @@
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-mirrors personal))]
-        (file-mirrors offers (:mirror-reply state) dispatch!))
+        (file-mirrors offers (:mirror-rooms state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-imports personal))]
         (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
