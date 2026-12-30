@@ -1305,6 +1305,25 @@
   (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
     (open! (-> room (update :id str) (update :memory str) (update :owner str)))))
 
+(def ^:private ^:dynamic *openings* nil)
+
+(defn with-room-openings!
+  "Run f with its normal session and authorization fence. Once it leaves
+   that fence, let the committed room's owner take it for admission. No
+   authorization or organization writes move to that second step."
+  [f]
+  (let [openings (volatile! [])
+        result (binding [*openings* {:calls openings :owner (Thread/currentThread)}] (f))]
+    (doseq [open! @openings] (open!))
+    result))
+
+(defn- finish-opening! [host id]
+  (let [finish #(try (open-room! host id) (finally ((:notify! host))))]
+    ;; A future inherits dynamic bindings, but owns a different command.
+    (if (identical? (:owner *openings*) (Thread/currentThread))
+      (vswap! (:calls *openings*) conj finish)
+      (finish))))
+
 (defn- narrows?
   "Whether a change to an attachment only takes rights away. That never waits
    for an agent: each of its operations checks the attachment again."
@@ -1380,9 +1399,9 @@
                 {:id id :token token :had had})))]
       (try
         (case op
-          :create-room (open-room! host id)
+          :create-room (finish-opening! host id)
           :decide-erasure (in-background! #(finish-erasures! host id))
-          :add-person (open-room! host (organization/home @organization id))
+          :add-person (finish-opening! host (organization/home @organization id))
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
                                                  (vals ((:desks host)))))
@@ -1393,7 +1412,7 @@
               (programs/end! desk))
             (limit-memory! desk))
           nil)
-        (finally (notify!)))
+        (finally (when-not (#{:create-room :add-person} op) (notify!))))
       (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
         token (assoc (if (= :create-token op) :token :invitation) token)))
     (catch Exception e {:error (or (organization/reason e) :unavailable)})))
@@ -1408,8 +1427,7 @@
             (let [{:keys [by] :as row} (organization/receipt? @organization (access/id command))]
               (assoc row :mine? (and (some? by) (= actor (str by))))))]
       (when (and mine? (= op :recover) (= op-name :create-room) (not ((:lookup host) (str result))))
-        (open-room! host result)
-        (notify!))
+        (finish-opening! host result))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
 

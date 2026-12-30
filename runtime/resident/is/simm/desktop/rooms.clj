@@ -28,6 +28,10 @@
   [path host with-desk serve]
   (let [owners (atom {}) closed? (atom false)
         open-room! (fn [{:keys [id] :as room}]
+                     ;; Admission on the owner thread takes the host fence.
+                     ;; Waiting here while holding it would deadlock both.
+                     (when (and (:fence host) (Thread/holdsLock (:fence host)))
+                       (throw (ex-info "Room admission needs the host fence" {:reason :unavailable})))
                      (locking owners
                        (when @closed? (throw (ex-info "The instance is closing" {:reason :unavailable})))
                        (when-not (get @owners id)
