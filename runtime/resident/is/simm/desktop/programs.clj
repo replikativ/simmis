@@ -196,10 +196,11 @@
   (when-let [names (seq (available host))]
     (str "In the shell you also have " (str/join ", and " (map (comp :note kits) names)) ". "
          "In clojure_eval (require '[simmis.machine :as m] '[simmis.programs :as p]) then (m/status). "
-         "For one command pass :dir, :argv and optional :inputs and :outputs to p/run. Check :exit and :outputs even when the Run finishes. "
-         "Change into the directory of the project first, under /memories/<id>: a program sees only that Memory. "
+         "Use (p/run {:dir \"/memories/<id>\" :argv [\"cat\" \"/tmp/result\"]}) with optional :inputs and :outputs. "
+         "Start :argv with the executable. p/run already adds machine. Check :exit and :outputs even when the Run finishes. "
+         "In the shell change into the project directory first, under /memories/<id>. A program sees only that Memory. "
          "They run in a machine of this workspace. What you start with & keeps running there, for your next commands and after this answer. "
-         "machine <command> runs any other program there, such as machine ps, machine kill or machine cat for files outside of the project: your other shell commands do not see the machine. "
+         "In the shell use machine <command> for other programs there, such as machine ps, machine kill or machine cat /tmp/result. "
          (when-let [commands (seq (:commands (image host)))]
            (str "The room image lists these commands for machine: " (str/join ", " commands) ". "))
          "All programs of the room share its memory. End what you no longer need. "

@@ -27,7 +27,8 @@
    'simmis.art art/functions
    'simmis.simulation {'trial #'world-tools/trial}
    'simmis.camera {'draw #'world-tools/draw-frames}
-   'simmis.machine {'status #'machine/status 'fingerprint #'machine/fingerprint}
+   'simmis.machine {'status #'machine/status 'fingerprint #'machine/fingerprint
+                    'monotonic-ms #'machine/monotonic-ms}
    'simmis.library {'source #'source}})
 
 (defn exposed [v]

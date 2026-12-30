@@ -26,6 +26,18 @@ Inquiry status. The note must link to the drill and mention “next week” and
 phrases. Kim proposes the unchanged draft and Sam accepts it. After reopening,
 both must find one matching customer in the table and through search.
 
+**Lending and returns** (`lending`). Start with Elena already registered.
+One attempt uses up to four agent Runs and stops at the first failed step.
+Sam allows lending for the room only after the drill request matches the
+tool, customer and due date and the loan book is still empty. The ladder
+loan must then go through under that permission. After moving the company
+to another folder, Kim asks to lend the drill again. Mira must end the
+answer with `ALREADY OUT` and leave both loans alone. Returning the drill
+requires a fresh request, which Sam approves once. After reopening, the
+drill must be back and only the ladder out. The score checks the action
+cards and loan records. Read the answers to judge how clearly Mira
+distinguishes a request from a completed action.
+
 **Stock planning** (`stock`). Kim asks Mira to compare two packs of drill bits over one simulated week.
 Mira must leave both orders selectable in the room and put the recommended
 quantity alone on the last line. The evaluator reads the recorded trials,
@@ -34,10 +46,10 @@ company test, and checks for changes before review. It then plays Kim and
 Sam through the usual draft, proposal and acceptance commands. Nothing is
 sent to a supplier.
 
-The final EDN map includes the story, answer, Run receipt, problems and
-either trial cards or the draft ID and path. A score of 1 means the checks
-passed, including the customer search or exactly one reviewed order for
-40 after reopening. A score of 0 records a failed attempt. A setup
+The final EDN map includes the story, problems and score. Lending lists
+each task, answer, request cards and Run receipt under `:turns`. The other
+stories give one answer and receipt with trial cards or a draft ID and path.
+A score of 1 means all checks passed, including those after reopening. A score of 0 records a failed attempt. A setup
 error without a report is not a score. The receipt includes elapsed
 milliseconds for the agent and credit charged in microdollars at list prices.
 Keep each report, including failures. Report passes over attempts per model.

@@ -29,7 +29,7 @@
 
 (defn run
   "Run {:dir \"/memories/<id>\" :argv [\"blender\" \"--version\"] :inputs [] :outputs []}. Check :status, :exit and :unchanged. Inspect with (simmis.library/source 'simmis.programs).
-   :argv names one executable in the room machine. Optional :in supplies text.
+   Start :argv with the executable. For shell command machine cat /tmp/result use [\"cat\" \"/tmp/result\"]. Optional :in supplies text.
    The files are observations, not a limit on access. Room capacity is shared.
    A failed command can leave files. A zero exit does not validate their contents."
   [{:keys [dir argv in inputs outputs] :or {inputs [] outputs []} :as job}]
@@ -45,15 +45,16 @@
       (if (seq absent)
         (assoc request :status :missing-input :missing absent)
         (let [shell (capability 'babashka.process/shell)
-              t (inst-ms (java.util.Date.))
+              start-ms (machine/monotonic-ms)
               result (shell (cond-> {:dir dir} in (assoc :in in)) (into ["machine"] argv))
-              ms (- (inst-ms (java.util.Date.)) t)
+              end-ms (machine/monotonic-ms)
               after (manifest dir outputs)
               absent (missing after)]
           (merge request result
                  {:status (cond (not= 0 (:exit result)) :failed
                                 (seq absent) :missing-output
                                 :else :completed)
-                  :elapsed-ms ms :end (machine/status) :outputs after :missing absent
+                  :elapsed-ms (when (and start-ms end-ms) (- end-ms start-ms))
+                  :end (machine/status) :outputs after :missing absent
                   :unchanged (into [] (filter #(and (after %) (= (before %) (after %)))) (keys after))}))))
     {:status :unavailable}))
