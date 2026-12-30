@@ -331,6 +331,11 @@ added there.
   Expiry, disconnection, suspension or removal ends the schedule. Never
   reuse it after reconnection. A new version remains private and ends
   approval for the previous one under R18. No scheduled write back.
+  A verified provider notification may bring a check forward for matching
+  approved accounts. Coalesce duplicates, limit starts to once every 30
+  seconds per selection, and recheck authority at execution. A notification
+  supplies no files, cursor or authority. Polling covers missed events.
+  `workspace_google_test/notifications-only-accelerate-approved-mirrors`,
   `workspace_google_test/schedule-storage-recovery-and-independent-workers`,
   `workspace_google_test/approved-mirror-refresh-resumes-and-cancels`,
   `workspace_google_test/instance-connectors-isolate-people`

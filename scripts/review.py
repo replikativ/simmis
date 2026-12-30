@@ -90,7 +90,7 @@ def show(tty, review):
     if review["action"] == "mirror-sync-v1":
         for name in ("provider", "address", "label", "selection", "minutes", "days"):
             field(name, review[name])
-        print("Refresh this private mirror after sign-out and restart. New versions end prior room access.", file=tty)
+        print("Refresh this private mirror on schedule and on provider notifications, including after sign-out and restart. New versions end prior room access.", file=tty)
         return "Type SCHEDULE to enable automatic refresh", "SCHEDULE"
     if review["action"] == "file-mirror-v1":
         for name in ("provider", "address", "label", "selection"):

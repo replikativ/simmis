@@ -104,6 +104,16 @@ before displaying a cached preview because a cursor can miss sharing
 changes. Disconnect the account to stop every mirror under it.
 
 
+### Faster Dropbox refresh
+
+Register `<SIMMIS_URL>/connections/events/dropbox` as the read app’s
+[webhook](https://docs.dropboxapi.com/dropbox-api/docs/webhooks). Forward
+GET and POST, the original body and the `X-Dropbox-Signature` header.
+Simmis verifies the signature with the configured read app secret.
+Notifications prompt an earlier read for accounts with approved schedules.
+They do not start a schedule. Repeated events are grouped and missed events
+are covered by the regular 15-minute checks.
+
 ### Optional Dropbox publishing
 
 To offer **Merge and sync**, add a second entry to the same vector.

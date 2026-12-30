@@ -15,6 +15,9 @@
         tasks (atom nil)
         retry-at (atom 0)
         failures (atom {})
+        ;; Hints only bring forward an existing approval. Keep a separate
+        ;; queue so an event during a scan cannot invalidate its lease.
+        hints (atom {})
         running (atom #{})
         stopped (atom false)]
     (letfn [(recover! []
@@ -47,6 +50,17 @@
             (valid? [id {:keys [owner revision until] :as task}]
               (and task (not @stopped) (= task (get @tasks id)) (< (now) until)
                    (selection owner id revision)))
+            (notify! [provider subjects]
+              (locking fence
+                (when-not @stopped
+                  (doseq [[id {:keys [approval] :as task}] @tasks
+                          :let [{:keys [target]} (valid? id task)]
+                          :when (and (= provider (:provider target))
+                                     (contains? subjects (:subject ((:current external-accounts) target))))]
+                    (swap! hints assoc id approval)))))
+            (due [id {:keys [approval next earliest]}]
+              (max (get @failures id 0)
+                   (if (= approval (get @hints id)) (or earliest 0) next)))
             (change! [actor live? {:keys [id revision stop confirm] :as data}]
               (cond
                 (and (string? stop) (= #{:id :revision :action :stop} (set (keys data))))
@@ -75,9 +89,10 @@
                          (locking fence
                            (when-let [task (and (not @stopped) (get @tasks id))]
                              (if-let [item (valid? id task)]
-                               (when (<= (max (:next task) (get @failures id 0)) (now))
-                                 (let [claimed (assoc task :next (+ (now) interval))]
+                               (when (<= (due id task) (now))
+                                 (let [claimed (assoc task :next (+ (now) interval) :earliest (+ (now) 30000))]
                                    (save! id claimed)
+                                   (swap! hints dissoc id)
                                    [claimed item]))
                                (do (save! id nil) nil))))]
                 (let [allowed? #(locking fence (boolean (valid? id task)))
@@ -93,10 +108,10 @@
               (locking fence (recover!))
               ;; Reserve at most two background slots. The oldest due
               ;; selection gets the next free slot, including after restart.
-              (doseq [[id task] (sort-by (comp :next val) @tasks)
+              (doseq [[id task] (sort-by (fn [[id task]] (due id task)) @tasks)
                       :while (and (not @stopped) (< (count @running) 2))
                       :when (and (<= (get @failures id 0) (now))
-                                 (<= (min (:next task) (:until task)) (now))
+                                 (<= (min (due id task) (:until task)) (now))
                                  (not (contains? @running id)))]
                 (swap! running conj id)
                 (submit! (fn []
@@ -104,7 +119,7 @@
                                 (catch Exception _ nil)
                                 (finally (swap! running disj id)))))))]
       (locking fence (recover!))
-      {:change! change!
+      {:change! change! :notify! notify!
        :status (fn [actor {:keys [id revision]}]
                  (locking fence
                    (if-let [roster @tasks]

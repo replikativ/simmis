@@ -1623,6 +1623,7 @@
           (fn [post port]
             (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
                   settings #(get-in (post "/observe" token {}) [:settings :personal :external-accounts])]
+              (is (= "verify" (second (#'server/proxy-request port "/connections/events/dropbox?challenge=verify" "" nil))))
               (doseq [{:keys [id]} (settings)]
                 (let [[headers body] (#'server/proxy-request port "/connections"
                                        (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token)
@@ -1641,3 +1642,47 @@
            :account-setup (fn [_]
                             (mapv #(dropbox-connection/client {:permission %1 :client-id %2 :client-secret "fixture-secret"})
                                   [:drive-read :drive-write] ["test" "writer"]))})))))
+
+(deftest notifications-only-accelerate-approved-mirrors
+  (let [root (.toFile (Files/createTempDirectory "events" (make-array FileAttribute 0)))
+        clock (atom 0)
+        calls (atom 0)
+        item {:id "plans" :revision "grant" :target {:provider :dropbox :person "ada"}}
+        host (assoc (mirror-host root) :wake! identity :reviewers {"ada" :id}
+                    :reviewing (atom #{})
+                    :external-accounts {:selections (constantly [item]) :current (constantly {:subject "dbid:ada"})})
+        {:keys [notify! tick! change! status]} (mirror-sync/service host #(deref clock)
+                                               (fn [_ _] (swap! calls inc) {:head "observed"}))
+        request {:id "plans" :revision "grant" :action :schedule}
+        handle (:notification (dropbox-connection/client {:permission :drive-read :client-id "test"
+                                                         :client-secret "fixture-secret"}))
+        payload (json/write-value-as-bytes {:list_folder {:accounts ["dbid:ada"]}})
+        mac (doto (javax.crypto.Mac/getInstance "HmacSHA256")
+              (.init (javax.crypto.spec.SecretKeySpec. (.getBytes "fixture-secret" "UTF-8") "HmacSHA256")))
+        signature (.formatHex (java.util.HexFormat/of) (.doFinal mac payload))
+        event {:method "POST" :body payload :header {"X-Dropbox-Signature" signature}}
+        signal #(notify! :dropbox (:subjects (handle event)))]
+    (try
+      (is (= "xyz" (:challenge (handle {:method "GET" :query "challenge=xyz"}))))
+      (is (thrown? Exception (handle (assoc event :body (byte-array 0)))))
+      (is (thrown? Exception (handle (assoc event :header {}))))
+      (signal) (tick!)
+      (is (zero? @calls))
+      (is (:changed (change! "ada" (constantly true) request)))
+      (tick!)
+      (reset! clock 31000)
+      (notify! :dropbox #{"dbid:other"})
+      (notify! :other #{"dbid:ada"})
+      (tick!)
+      (is (= 1 @calls))
+      (signal) (signal) (tick!) (tick!)
+      (is (= 2 @calls))
+      (signal) (tick!)
+      (is (= 2 @calls))
+      (reset! clock 62000)
+      (tick!)
+      (is (= 3 @calls))
+      (is (:changed (change! "ada" (constantly true) (assoc request :stop (:approval (status "ada" item))))))
+      (signal) (swap! clock + mirror-sync/interval) (tick!)
+      (is (= 3 @calls))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
