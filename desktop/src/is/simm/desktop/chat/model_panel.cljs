@@ -145,7 +145,7 @@
             (el/summary {:class (when (= :failed status) "helper-failed")}
               (str (str/replace-first actor #"^:" "") " · " (name status) " · " (reviews/short-id run)))
             (when failure-detail (el/p {} failure-detail))
-            (el/element :small {} (str run (when settlement (str " · " (name settlement)))))
+            (el/element :small {} (str run (when settlement (str " · Workspace " (name settlement)))))
             (owned-runs children)))
         rows))
 

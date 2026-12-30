@@ -48,7 +48,9 @@ where `a` names `dvergr.agent`. A UUID identifies the Run for later inspection.
 Only the handle works with `a/result`. Keep error details private. For a failed
 helper, the owner's Run tree shows a short explanation when the ledger provides
 a recognized reason. A resource refusal and a failure preparing a model session
-need different investigations.
+need different investigations. “Workspace discarded” describes what happened
+to the helper’s working copy. A completed read-only review can return an
+answer and discard its workspace.
 
 The hold is capped by available credit and the monthly room limit. A request
 can start with a smaller hold. Check individual Run outcomes before using the
