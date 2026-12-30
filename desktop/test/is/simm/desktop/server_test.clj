@@ -98,6 +98,7 @@
                   (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
                 (doseq [exercise (remove nil? [f (:again extra)])]
                   (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                                      :file-imports (when-let [setup (:import-setup extra)] (setup conn))
                                       :room-calendars (when-let [setup (:calendar-setup extra)] (setup conn))
                                       :private-root root :account-offers (when-let [setup (:account-setup extra)] (setup conn))
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))

@@ -528,3 +528,12 @@
       (refused :changed (selection/reviewed-messages single (source @*conn*) messages))
       (run! :owner :select-mail :source folder :connect true :revision disconnect)
       (refused :changed (selection/reviewed-messages single (source @*conn*) messages)))))
+
+(deftest private-import-destinations
+  (let [destination #(org/private-file-destination @*conn* (ids %1) %2)]
+    (is (= {:title "Private" :ownership private} (destination :owner private)))
+    (is (nil? (destination :admin private)))
+    (is (nil? (destination :owner native)))
+    (is (nil? (destination :owner shared)))
+    (run! :owner :attach :room room :memory private :level :read)
+    (is (nil? (destination :owner private)))))

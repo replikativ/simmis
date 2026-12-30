@@ -318,6 +318,13 @@ These copies stay private and cannot be attached to rooms. On a configured
 Gmail copy you can [refresh from Settings](mail.md#refresh-from-gmail) with
 a paired terminal.
 
+## File imports
+
+For a [mapped source](workspace-import.md#copy-through-a-connected-account),
+open **Personal settings → Connections → File imports**. Preview the selection
+and confirm a batch on your paired terminal. Open the draft to check its files
+before proposing them. Copies remain independent after disconnecting.
+
 ## Calendar
 
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.

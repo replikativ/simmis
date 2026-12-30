@@ -70,6 +70,46 @@ A copy can persist in Memory history after Google access is lost. Use it only
 with approval for independent retention and sharing. For material governed by
 ongoing provider permissions, wait for the planned controlled mirror.
 
+### Copy through a connected account
+
+Create a standalone file Memory in Simmis. Use one you own with no room
+attachments or hidden files. Find its ID in Memory settings. Have the host
+offer [Drive read access](external-accounts.md) with `:permission :drive-read`.
+Set `SIMMIS_FILE_IMPORTS` to an EDN vector like the one below and restart the
+host. Replace the person ID, account address, folder ID and Memory ID.
+
+```clojure
+[{:label "Operations"
+  :connection {:person "00000000-0000-0000-0000-000000000001"
+               :provider :google :address "ada@example.invalid"}
+  :selection {:folders ["FOLDER_ID"]}
+  :memory "00000000-0000-0000-0000-000000000002"}]
+```
+
+1. In **Personal settings → Connections**, connect the account for reading
+   Drive. Under **File imports**, check the source and destination.
+2. Choose **Preview import**. This scans metadata and shows how many files
+   can be copied, how many were skipped and the maximum total size.
+3. Pick a batch starting at 1. Choose **Review and copy to draft**. On the
+   paired terminal, check the account, selection, destination, file names,
+   versions and paths. Type `COPY` only if Simmis may retain them independently.
+4. **Open import draft** to inspect the changes. Propose and accept through
+   ordinary Memory review or discard the draft. Preview again for another batch.
+
+A batch fits in memory during draft creation. It holds at most 25 files and
+16 MiB in total, counting exports at their maximum size. One import runs at
+a time per host. Each request has a five-minute budget including review.
+Use smaller selections for slow or frequently changing trees. If a request
+is interrupted, check your drafts before trying again.
+
+No metadata manifest is added to the Memory. Files use the stable paths
+described below. Repeating a copy can propose replacements. Renames and
+deletions never remove an earlier file. Attaching the destination to a room
+stops further imports. Later readers may see copies you publish. Nothing
+is sent back to Drive.
+
+### Stage through an operator token file
+
 Run from `desktop`. Preview names and identifiers privately before fetching bytes.
 
 ```sh
@@ -77,6 +117,8 @@ umask 077
 clojure -M:server -m is.simm.desktop.drive-import /private/drive.access \
   '{:folders ["FOLDER_ID"]}' > /private/preview.edn
 ```
+
+Both methods use the same selection formats.
 
 | Selection | Scope |
 |---|---|
@@ -89,7 +131,7 @@ Choose exactly one mode. My Drive excludes unrelated shared drives and loose
 files shared with you. Shortcuts are never followed. Only objects visible to
 the credential can appear. A narrow [drive.file grant](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 cannot establish full folder coverage. Whole-tree imports need appropriate
-access such as `drive.readonly`, a restricted scope. The pilot does not verify
+access such as `drive.readonly`, a restricted scope. The operator token file workflow does not verify
 account identity or OAuth coverage. Keep the same identity throughout.
 
 Inspect `:skipped`, `:max-bytes` and each proposed batch. Supply the preview's

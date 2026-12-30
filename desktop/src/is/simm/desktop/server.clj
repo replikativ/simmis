@@ -20,6 +20,7 @@
             [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.external-accounts :as external]
+            [is.simm.desktop.file-import :as file-import]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -357,6 +358,7 @@
         mailbox (mail/settings host actor)
         calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
         accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
+        imports (when-let [settings (get-in host [:imports :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
@@ -407,6 +409,7 @@
       (:build host) (assoc :build (:build host))
       calendars (assoc-in [:settings :calendars] calendars)
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
+      imports (assoc-in [:settings :personal :file-imports] imports)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -607,6 +610,10 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (= uri "/file-import")
+      (respond (if-let [change! (get-in host [:imports :change!])]
+                 (change! signed-in #(= signed-in (:actor (active host token))) data)
+                 {:error :denied}))
       (= uri "/room-calendar")
       (respond (if-let [change! (get-in host [:calendars :change!])]
                  (change! signed-in #(= signed-in (:actor (active host token))) data)
@@ -941,7 +948,8 @@
         host (assoc host :reviewing (atom #{}))
         host (assoc host :external-accounts
                     (external/service (assoc host :wake! changed!)
-                                      (:private-root host) (:credential-key host) (:account-offers host)))]
+                                      (:private-root host) (:credential-key host) (:account-offers host)))
+        host (assoc host :imports (file-import/service host))]
     (if (seq room-calendars)
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]
@@ -1076,6 +1084,7 @@
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
                                   :private-root path :credential-key credential-key
+                                  :file-imports (setting "SIMMIS_FILE_IMPORTS" vector? "a vector of source mappings")
                                   :account-offers (google/account-offers (System/getenv "SIMMIS_GOOGLE_ACCOUNTS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
                                                                     "a public channel or vector of public channels")]
