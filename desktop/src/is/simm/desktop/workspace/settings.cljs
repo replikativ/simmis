@@ -296,7 +296,7 @@
       (when own-limit?
         (act dispatch! waiting "Same as everyone" name nil {:op :set-allowance :person id})))))
 
-(defn- account [me waiting dispatch! {:keys [id name handle email role status joined?] :as person}]
+(defn- account [me reset-reply waiting dispatch! {:keys [id name handle email role status joined?] :as person}]
   (let [admin? (= :admin role) active? (= :active status)
         button (partial act dispatch! waiting)]
     (el/div {:key id :class "settings-row"}
@@ -304,11 +304,22 @@
         (el/strong {} (str name (when (= id me) " (you)")))
         (el/p {} (str/join " · " (remove nil? [(str "@" handle) email (when admin? "Admin")
                                                (cond (not active?) "Suspended" (not joined?) "Not joined yet")])))
-        (allowance person waiting dispatch!))
+        (allowance person waiting dispatch!)
+        (when (= id (:person reset-reply))
+          (el/p {:role "status"}
+            (cond (= :mail (:to reset-reply)) (str "A link to choose a new password is on its way to " email ". It works for one hour.")
+                  (= :server (:to reset-reply)) "This server cannot send mail. Whoever runs it now has a link for them, which works for one hour."
+                  (= :limit (:error reset-reply)) "They were sent several links in the last hour. Try again later."
+                  :else "The link was not sent. Try again."))))
       (when-not (= id me)
         (el/div {}
           (when (and active? (not joined?))
             (button "New invitation link" name "The previous link stops working." {:op :invite :person id}))
+          (when (and active? joined?)
+            (el/button {:key "reset" :class "thread-action" :aria-label (str "Send password link · " name)
+                        :on-click #(when (js/confirm (str "Send " name " a link to choose a new password?\n\nIt goes to " email ". You will not see it. Their password stays as it is until they use it."))
+                                     (dispatch! [:reset-link id]))}
+              "Send password link"))
           (when active?
             (if admin?
               (button "Remove admin role" name nil {:op :set-role :person id :role "user"})
@@ -361,11 +372,11 @@
                                   :on-click #(decide! row "refused")} "Keep")))))
               open)))))
 
-(defn- organization [{:keys [people me invitation waiting credit] :as state} dispatch!]
+(defn- organization [{:keys [people me invitation reset-reply waiting credit] :as state} dispatch!]
   (el/div {:class "access-list"}
     (when invitation (invitation-link people invitation dispatch!))
     (erasures state dispatch!)
-    (mapv (partial account me waiting dispatch!) people)
+    (mapv (partial account me reset-reply waiting dispatch!) people)
     (el/h3 {} "Add a person")
     (el/form {:class "file-toolbar" :key (str "add-" (count people))
               :on-submit (fn [e]
@@ -466,6 +477,36 @@
           (mapv (fn [[days label]] (el/element :option {:key (str days) :value (str days) :selected (= 90 days)} label))
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
+
+(defn- external-accounts [accounts reply dispatch!]
+  (el/section {}
+    (el/strong {} "External accounts")
+    (el/p {:class "team-note"}
+      "Confirm each permission on your paired terminal, then sign in. Access stays on this host after sign-out. Connecting alone starts no sync and shares nothing.")
+    (mapv (fn [{:keys [id label address description revision] :as account}]
+            (let [result (when (= id (:selection reply)) reply)
+                  change! #(dispatch! [:external-account (assoc (select-keys account [:id :revision]) :action %)])
+                  button (fn [action text]
+                           (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                                       :on-click #(change! action)} text))]
+              (el/div {:key id}
+                (el/p {} (str label " · " address " · " description))
+                (if revision
+                  (el/div {}
+                    (button :check "Check connection")
+                    (button :remove "Disconnect here")
+                    (when (= revision (:checked result)) (el/span {:role "status"} "Connection verified.")))
+                  (el/div {}
+                    (when (:url result)
+                      (el/a {:href (:url result) :target "_blank" :rel "noopener noreferrer"}
+                        (str "Continue to " label)))
+                    (button :connect (if (:url result) "Restart sign-in" "Connect"))))
+                (when (:pending result)
+                  (el/p {:role "status"} (if revision "Checking settings…" "Check your paired terminal.")))
+                (when (:error result)
+                  (el/p {:role "alert"} "Could not confirm this permission. Check the account or reconnect.")))))
+          accounts)
+    (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
 (defn- mail-sync [{:keys [sync] :as source} pending dispatch!]
   (let [{:keys [id until failed? last-success partial]} sync
@@ -632,7 +673,9 @@
         (el/element :code {} (:id personal)))
       (when-let [credit (:credit personal)] (my-credit credit))
       (my-usage (:usage personal))
-      (when (seq (:mail personal)) (el/h3 {} "Connections"))
+      (when (or (seq (:mail personal)) (seq (:external-accounts personal))) (el/h3 {} "Connections"))
+      (when-let [accounts (seq (:external-accounts personal))]
+        (external-accounts accounts (:account-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
         (el/section {}
           (el/strong {} "Mail")
@@ -665,9 +708,12 @@
                                         :on-click #(dispatch! [:resolve-mail {:action :resolve :selection selection :attempt attempt}])}
                               "Acknowledge in terminal")))))
                     (when (:sync source)
-                      (if (get-in source [:sync :locked?])
+                      (cond
+                        (get-in source [:sync :locked?])
                         (el/p {:role "alert"} "Sync locked. Check the host key, reviewer and mail setup.")
-                        (mail-sync source (get-in state [:mail-reply :pending]) dispatch!)))
+                        (get-in source [:sync :needs-connection?])
+                        (el/p {:class "team-note"} "Connect the matching read permission above before starting sync.")
+                        :else (mail-sync source (get-in state [:mail-reply :pending]) dispatch!)))
                     (when (:google source) (google-access source (:mail-reply state) dispatch!)))) offers)
           (when (and (get-in state [:mail-reply :error]) (not (get-in state [:mail-reply :refresh?])))
             (el/p {:role "alert"} "Mail settings changed or are unavailable. Check the connection and try again."))))

@@ -4,7 +4,9 @@
         is.simm/sheet {:local/root "../sheet"}}
  :aliases
  {:server {:extra-deps {is.simm/runtime {:local/root "../runtime"}
-                        org.replikativ/kabel {:mvn/version "0.3.150"}}
+                        org.replikativ/kabel {:mvn/version "0.3.150"}
+                        ;; Links to choose a new password
+                        com.sun.mail/javax.mail {:mvn/version "1.6.2"}}
            :jvm-opts ["-Djdk.virtualThreadScheduler.parallelism=32"]}
   ;; Lets rooms keep programs running, with SIMMIS_MACHINES.
   :machines {:extra-deps {org.replikativ/ableger-dvergr {:mvn/version "0.1.43"}}}

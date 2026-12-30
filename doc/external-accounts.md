@@ -1,0 +1,64 @@
+# External accounts
+
+Open **Personal settings → Connections → External accounts**. Each row names a
+provider, account and permission configured by this host. Choose **Connect**,
+check all three on the [paired terminal](mcp.md#pair-a-local-reviewer) and type
+`CONNECT`. Continue to the provider from the same browser within five minutes.
+Starting another sign-in replaces the previous attempt. Use the exact primary
+address shown. Close the provider tab after confirmation.
+
+**Check connection** asks the provider again. It sends no messages and copies
+no conversations, events or files into Simmis. **Disconnect here** removes
+the local permission. It stops dependent schedules, including across restarts.
+It cannot recall an already submitted reply or remove a mail copy. To revoke
+access at the provider too, use its own connected-app controls.
+
+A permission belongs to a person. It does not create a Memory, attach one to
+a room or grant a room or agent use of the account. The [mail guide](mail.md)
+describes separate decisions for the copy, scheduled sync and each real reply.
+The short-lived Google checks for sharing a selection stay separate.
+
+## Configure a Google account for testing
+
+Use synthetic accounts. Configure the public HTTPS `SIMMIS_URL`, the paired
+reviewer and the [host key](mail.md#scheduled-private-sync). Register
+`<SIMMIS_URL>/connections/callback` as the exact web redirect for each
+[OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server).
+Keep queries, cookies and request bodies out of proxy logs. This pilot supports
+one paired person per host and multiple accounts for that person.
+
+Set `SIMMIS_GOOGLE_ACCOUNTS_FILE` to the absolute path of a private EDN file
+owned by the host user, mode 0400 or 0600, outside Memories, repositories
+and the web root. Give each permission a dedicated client. Use the person
+ID from Personal settings. For example, to offer two independent permissions
+on one account, start with the following file and replace the example values.
+
+```clojure
+[{:person "00000000-0000-0000-0000-000000000001"
+  :address "ada@example.invalid" :permission :mail-read
+  :client-id "read-client" :client-secret "read-secret"}
+ {:person "00000000-0000-0000-0000-000000000001"
+  :address "ada@example.invalid" :permission :mail-send
+  :client-id "send-client" :client-secret "send-secret"}]
+```
+
+Restart the desktop. The Google adapter requests offline access with `openid`,
+`email` and exactly one service scope under `https://www.googleapis.com/auth/`.
+It requires the verified email and checks the provider account ID again on renewal.
+
+| Permission | Scope | What uses it today |
+| --- | --- | --- |
+| `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
+| `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
+| `:calendar-read` | `calendar.events.readonly` | Check the type of the primary calendar's events response |
+| `:drive-read` | `drive.readonly` | Check the root folder ID |
+
+Calendar and Drive permissions can cover more than one calendar or folder.
+[Room timelines and staged imports](workspace-import.md) still use their own
+operator configuration. Connecting these permissions only tests access.
+
+The host encrypts each refresh credential separately. Keep the host key
+across restarts. Disconnect before removing an offer or rotating the client.
+If the provider stops accepting a permission, disconnect and connect again.
+Suspending the person invalidates existing
+permissions. Approve a new schedule after reconnecting.

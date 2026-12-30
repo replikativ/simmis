@@ -3,6 +3,7 @@
    survives losing the provider acknowledgement or the entire process."
   (:require [hasch.core :as hasch]
             [is.simm.desktop.controlled-mail :as controlled]
+            [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.mail :as mail]
             [is.simm.desktop.mail-format :refer [check]]
             [is.simm.desktop.private-store :as private]
@@ -23,11 +24,11 @@
                 :when (and delivery (contains? reviewers actor) sync
                            (get-in host [:mail-sync :tasks [actor (str id)] :prepare])
                            (mail/reply-fields? address "ok")
-                           (string? credential-file)
                            (or (and (= via :gmail) (= provider "gmail")
-                                    (not= credential-file (:credential-file sync))
-                                    (= #{:via :credential-file} (set (keys delivery))))
-                               (and (= via :smtp) (= #{:via :credential-file :host :port} (set (keys delivery))))))]
+                                    (or (= delivery {:via :gmail :connection true})
+                                        (and (string? credential-file) (not= credential-file (:credential-file sync))
+                                             (= #{:via :credential-file} (set (keys delivery))))))
+                               (and (= via :smtp) (string? credential-file) (= #{:via :credential-file :host :port} (set (keys delivery))))))]
             [[actor (str id)] (assoc (open actor address) :via via :offer offer)]))))
 
 (defn- save! [host actor {:keys [state write!]} result]
@@ -47,15 +48,25 @@
       {:target (some #(when (= message (:id %)) %) messages)
        :reply (get replies message) :origin {:observed observed}})))
 
+(defn- grants [host actor {:keys [sync delivery] :as offer}]
+  (into {}
+        (for [[key permission] (cond-> {}
+                                (= sync {:connection true}) (assoc :reader :mail-read)
+                                (= delivery {:via :gmail :connection true}) (assoc :send-gmail! :mail-send))
+              :let [target (google/mail-target actor offer permission)]]
+          [key [target (when-let [revision (get-in host [:external-accounts :revision])]
+                         (revision target))]])))
+
 (defn- plan [host actor active? {:keys [action basis] :as data}
              {:keys [state busy via offer]}]
   (when (and busy (not @busy) (active?) (not (#{:unknown :locked} (:outcome @state)))
              (not= basis (:attempt @state)))
-    (let [{:keys [target reply origin]} (if (= action :send-shared)
+    (let [connections (grants host actor offer)
+          {:keys [target reply origin]} (if (= action :send-shared)
                                           (controlled/sender-plan host actor data)
                                           (private-plan host actor data))]
-      (when (and target (= :review (:state reply)) (= basis (:version reply)))
-        {:version basis :target target :prior @state
+      (when (and (every? second (vals connections)) target (= :review (:state reply)) (= basis (:version reply)))
+        {:version basis :target target :prior @state :connections connections
          :display (merge origin (select-keys reply [:to :text])
                          {:action (if (= action :send-shared) "mail-send-shared-v1" "mail-send-v1")
                           :via via :from (:address offer) :subject (:subject target)
@@ -70,6 +81,9 @@
       (let [until (+ (System/nanoTime) 120000000000)
             allowed? #(locking fence (and (< (System/nanoTime) until) (= reviewed (prepare))))
             adapter (or (:prepare-send! host) (requiring-resolve 'is.simm.desktop.mail-send/prepare!))
+            offer (reduce-kv (fn [offer key [target rev]]
+                               (assoc offer key ((get-in host [:external-accounts :transport]) target rev allowed?)))
+                             offer (:connections reviewed))
             dispatch! (adapter offer (:target reviewed) (:display reviewed) allowed?)
             claim {:outcome :unknown :attempt (:version reviewed) :at (System/currentTimeMillis)
                    :transport (get-in reviewed [:display :via])}]

@@ -66,17 +66,28 @@
     (is (some #{'[w h columns tiles]} (get-in (signatures 'simmis.art) ["sheet" :arglists])))
     (is (= '([rules code options]) (get-in (signatures 'simmis.scene) ["render" :arglists])))
     (is (= '([code frames options]) (get-in (signatures 'simmis.camera) ["draw" :arglists])))
+    (is (= '([]) (get-in (signatures 'simmis.machine) ["status" :arglists])))
+    (is (re-find #"run" (sandbox/ns-doc-md ctx 'simmis.programs)))
+    (is (= {:status :unavailable}
+           (:value (sandbox/eval-code ctx "(require '[simmis.programs :as p])
+                                           (p/run {:dir \"/memories/id\" :argv [\"echo\"]})"))))
     (is (re-find #"with-sources ids f" (sandbox/ns-doc-md ctx 'simmis.memory)))))
 
 (deftest lint-the-same-library-that-runs-in-sci
   (let [source "(ns coast.review (:require [simmis.library :as lib] [simmis.scene :as scene]
-                                          [simmis.simulation :as sim] [simmis.camera :as camera]))
+                                          [simmis.simulation :as sim] [simmis.camera :as camera] [simmis.programs] [simmis.machine]))
                 (lib/source) (lib/source 'simmis.scene)
                 (camera/draw \"code\" (:frames (sim/trial \"rules\" {})) {})
                 (scene/render \"rules\" \"code\" {})
                 (scene/render \"rules\" {})
                 (camera/draw [])
                 (sim/trial \"rules\")
-                (lib/source 'a 'b)"]
-    (is (= [[6 :invalid-arity] [7 :invalid-arity] [8 :invalid-arity] [9 :invalid-arity]]
+                (lib/source 'a 'b)
+                (simmis.programs/run {})
+                (simmis.programs/manifest \"dir\" [])
+                (simmis.machine/status)
+                (simmis.programs/run)
+                (simmis.machine/fingerprint)"]
+    (is (= [[6 :invalid-arity] [7 :invalid-arity] [8 :invalid-arity] [9 :invalid-arity]
+            [13 :invalid-arity] [14 :invalid-arity]]
            (mapv (juxt :line :type) (:rows (kondo/lint {"coast/review.clj" source})))))))

@@ -605,6 +605,15 @@ input::placeholder {
   cursor: not-allowed;
 }
 
+.login-other {
+  align-self: center;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
 .login-error {
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--status-error-bg);

@@ -70,6 +70,13 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "external-account-v1":
+        field("Provider", review["label"])
+        field("Account", review["address"])
+        field("Permission", review["description"])
+        print("Keep this permission encrypted on this host, including after sign-out and restart.", file=tty)
+        print("Verify the account now. Sync, sharing and sending require separate approval.", file=tty)
+        return "Type CONNECT to continue to the provider", "CONNECT"
     if review["action"] == "mail-sync-v1":
         if (review["storage"] != "private-plaintext-file" or not valid_window(review)
                 or review["minutes"] != 15 or review["days"] != 7):

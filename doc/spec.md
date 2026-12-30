@@ -199,6 +199,22 @@ added there.
   address alone. Signing out ends it in all tabs of the browser. A new password or a suspension
   ends it everywhere, and being active again does not bring it back.
   `server_test/a-browser-stays-signed-in-over-a-restart`
+* **R15** Whoever reads the mail of an account can choose a new password for it, with a link that works once,
+  for an hour. An admin can have one sent to that address, but never sees it, since it opens private rooms. Asking for one
+  does not tell whether there is such an account, and changes nothing. The new password signs out every other browser.
+  A restart ends all links. Whoever runs a server without a mail account finds them there.
+  `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
+  `server_test/account-mail-needs-an-encrypted-connection`
+
+* **R16** A paired person can connect one host-offered external account permission
+  in Personal settings. Confirm on the paired terminal and sign in with the provider.
+  Only the host keeps the credential, encrypted. It survives sign-out and restart.
+  A connection alone starts no work and shares nothing. Checking it verifies the
+  same account and permission. Removing access here, changing identity or permission,
+  or suspending the owner ends its use. Reconnecting cannot resume an old approval.
+  A private mail sync (R13) can use a matching read connection by separate approval.
+  Each real reply (E9) still needs its own review and separate sending permission.
+  `server_test/private-external-permissions`, `server_test/connected-mail-sync`
 
 ## Pages and blocks
 
@@ -486,12 +502,12 @@ file would be exported from, so every part of the tree has a place in the text:
   who cannot ask the bot. No assistant, search of Simmis or export reads what came from people
   who have not linked an account.
   `server_test/a-kept-telegram-history`
-* **E16** A person of the room can link their Telegram account by opening a link that only they
-  see in Simmis, in a private chat with the bot. From then on what they write in the group is said by them in the
+* **E16** A person of the room can link their Telegram account by saying which author in the group they are. It counts
+  once the group was told, the author can end it there, and a linked account cannot be taken over. From then on what they write in the group is said by them in the
   main chat, with their rights and like every post there read by assistants. That is their
   consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
-  pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
+  pays. A message that waited ten minutes for a busy room starts nothing. Who asks without a linked account is told each time how to link it. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
 * **E17** A file that a linked person sends to the group is saved as theirs in the Memory
   that attachments of the room come from, and named in their message, which waits for it. Whoever connected the group lets
@@ -716,6 +732,11 @@ the others follow. An organization is such a room together with the rooms that f
   another image ends what runs. The selected image can name extra commands to tell agents about
   when programs are enabled. These names give no additional rights. `room_memory_test/the-owner-chooses-an-image`,
   `room_memory_test/the-owner-chooses-what-programs-reach`, and with gVisor `machines_test`
+  A Run can inspect its current program settings and shared capacity through the same
+  authorization as the shell. A [foreground command](room-agents.md#check-one-command)
+  can report its exit and the observed contents of named files separately. These
+  observations grant no rights and certify no proposal. The Run can complete even
+  if a command failed. `run_tools_test/a-run-checks-the-command-and-its-files-separately`
 
 ## Money
 
@@ -920,7 +941,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
+| Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
@@ -974,11 +995,14 @@ behind it can be replaced.
   `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent the stock
-  comparison from T7 in a fresh company. Its score requires two selectable trials, the right recommendation,
-  no premature change and a reviewed order that survives reopening. The evaluator plays Kim and Sam.
-  It costs credit, varies, and never decides about a pull request. **Gap:** the other four company stories.
-  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`
+* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
+  T7 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
+  inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
+  Both leave the Memory unchanged until review. The evaluator plays Kim and Sam and checks the result after
+  reopening. It costs credit, varies, and never decides about a pull request.
+  **Gap:** lending, invoices and handover.
+  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
+  `work_test/from-an-inquiry-to-a-tool-that-came-back`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|

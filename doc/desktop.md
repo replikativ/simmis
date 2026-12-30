@@ -20,7 +20,9 @@ whoever runs the server: they can read its disk.
   own stays. **Restore** lets them sign in again.
 - **Password** in your personal settings changes your own password and signs out
   your other sessions. An admin cannot set the password of someone who joined.
-  There is no recovery for a forgotten password yet.
+- **Forgot password?** where you sign in sends a link to your own address. It works once, for an
+  hour. Choosing a new password with it signs you out everywhere else. An admin can have such a link sent with **Send
+  password link** under **People**, but does not see it. It needs [a mail account for Simmis](#mail-about-accounts).
 
 Everyone has **My assistants**, a room with an agent that nobody else can open.
 Neither it nor its Memory can be shared or handed over. Everyone can add rooms
@@ -422,6 +424,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
+| `SIMMIS_SMTP_FILE` | Private file with the [mail account](#mail-about-accounts) that Simmis writes to people from. |
 | `SIMMIS_SPEECH_URL` | Address of the [speech program of the calls](#speech-recognition), which then also writes down files, such as `ws://127.0.0.1:8011`. |
 | `SIMMIS_CALL_SPEECH_SECRET` | Lets the transcriber of calls that has it send [what is said](deploy.md#transcripts) during a call, 32 letters or digits or more. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
@@ -432,6 +435,26 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_GIT_REMOTES` | File with [Git remotes](memory.md#git-synchronization) by Memory id. |
 | `SIMMIS_MACHINES` | Runs the programs of rooms [in machines](#run-programs-in-machines). |
 | `SIMMIS_HEAP`, `SIMMIS_PROCESSORS` | The Java heap and the processors of the server itself, `3g` and `4`. |
+
+### Mail about accounts
+
+Simmis writes to people about nothing but their password. Give it a mail account in a file that only the user of the
+server can read (`chmod 600`), and its absolute path as `SIMMIS_SMTP_FILE`:
+
+```clojure
+{:host "smtp.gmail.com" :port 587
+ :username "hello@example.com" :password "an app password"
+ :from "Simmis <hello@example.com>"}
+```
+
+The connection has to be encrypted: from the start on port 465, and before the password is sent on any
+other. With Google, turn on 2-step verification for the account and make an
+[app password](https://support.google.com/accounts/answer/185833). The domain should name the mail service
+in its SPF record, or the messages may count as spam. A message that could not be sent is an error in
+the log, without its address.
+
+Without such an account Simmis puts each message into the folder `account-mail` of the profile, one file per person.
+Whoever runs the server can pass on the link in it.
 
 ### Run programs in machines
 

@@ -13,10 +13,12 @@
             [geschichte.lfs.http :as lfs-http]
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
+            [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -219,13 +221,61 @@
       (vec (take 8 (.getAddress (java.net.InetAddress/getByName ip))))
       :else ip)))
 
-(defn- login! [{:keys [organization limiter dev-login fence] :as host} address uri data]
+(defn- signed-out-elsewhere!
+  "Under the fence. Whoever else is signed in with the old password is signed out."
+  [{:keys [sessions]} actor token]
+  (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %)))
+
+(defn- tell-of-change! [{:keys [organization account-mail]} id]
+  ;; Nobody reads the folder of the server for a mere notice.
+  (when (= :mail (:to account-mail))
+    (when-let [email (organization/address @organization id)]
+      (account-mail/send! account-mail
+        {:to email :subject "Your Simmis password was changed"
+         :text (str "The password of your account at " (:origin account-mail) " was just changed, and every other browser was signed out.\n\n"
+                    "If that was not you, choose “Forgot password?” where you sign in, and tell an admin.\n")}))))
+
+(defn- send-link! [{:keys [account-mail]} by {:keys [name email]} secret]
+  (account-mail/send! account-mail
+    {:to email :subject "Choose a new password for Simmis"
+     :text (str "Hello " name ",\n\n"
+                (if by (str by " asked Simmis to send you this link.") "Somebody asked for a new password for your account.")
+                " Open it to choose one:\n\n" (:origin account-mail) "/#reset=" secret
+                "\n\nIt works once, for one hour. If you do not need it, ignore this message. Your password stays as it is.\n")}))
+
+(defn- forgotten! [{:keys [organization limiter links account-mail] :as host} address data]
+  (if-not account-mail
+    {:error :unavailable}
+    (let [reply (accounts/forgotten! organization limiter links address data (partial send-link! host nil))]
+      (cond-> reply (not (:error reply)) (assoc :to (:to account-mail))))))
+
+(defn- offer-reset!
+  "An admin has a link sent to somebody. They never see it, since it lets its holder read private rooms."
+  [{:keys [organization links account-mail] :as host} actor {:keys [person]}]
+  (let [db @organization by (access/id actor) id (access/id person)]
+    (cond
+      (not (organization/can? db by :manage-people :organization)) {:error :denied}
+      (nil? account-mail) {:error :unavailable}
+      :else (if-let [secret (accounts/reset-link! organization links id)]
+              (let [names (organization/names db)]
+                (send-link! host (get names by) {:name (get names id) :email (organization/address db id)} secret)
+                {:person person :to (:to account-mail)})
+              {:error :limit}))))
+
+(defn- login! [{:keys [organization limiter dev-login fence links] :as host} address uri data]
   ;; Hash before taking the fence.
   (let [person (cond (= uri "/join") (accounts/join! organization data)
+                     (= uri "/reset") (accounts/reset-password! organization links data)
                      (and dev-login (= data {:dev-login (:token dev-login)}))
                      (organization/account @organization (:email dev-login))
                      :else (accounts/sign-in organization limiter address data))]
-    (if (:id person) (locking fence (open-session! host person)) person)))
+    (if-let [id (:id person)]
+      (locking fence
+        (when (= uri "/reset")
+          (signed-out-elsewhere! host (str id) nil)
+          (tell-of-change! host id))
+        (open-session! host person))
+      person)))
 
 (defn- remember?
   "Whether this browser can stay signed in. The cookie needs the public https address."
@@ -287,12 +337,11 @@
       (swap! sessions #(into {} (remove (fn [[_ s]] (= browser (:browser s)))) %)))
     (swap! sessions dissoc token)))
 
-(defn- change-password! [{:keys [organization limiter sessions fence]} address token actor data]
+(defn- change-password! [{:keys [organization limiter fence] :as host} address token actor data]
   (let [reply (accounts/change-password! organization limiter address (parse-uuid actor) data)]
-    ;; Whoever else is signed in with the old password is signed out.
     (when (:changed reply)
-      (locking fence
-        (swap! sessions #(into {} (remove (fn [[t s]] (and (= actor (:actor s)) (not= t token)))) %))))
+      (locking fence (signed-out-elsewhere! host actor token))
+      (tell-of-change! host (parse-uuid actor)))
     reply))
 
 (defn- snapshot [host actor data cursor {:keys [controlled room-pages external]}]
@@ -305,6 +354,7 @@
                                             (:hear! host) (assoc :live-speech? true)
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
+        accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
         requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
         documents (into {} (for [{room :id :keys [memories]} (:directory roster)
@@ -353,6 +403,7 @@
       external (assoc :external (connections/response host external))
       connection (assoc-in [:settings :connections] connection)
       (:build host) (assoc :build (:build host))
+      accounts (assoc-in [:settings :personal :external-accounts] accounts)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
       mailbox (update :owned into (mail/memories mailbox))
       (map? (:accounting data))
@@ -449,26 +500,26 @@
       (locking fence (if-let [plan (prepare)] (finish plan) {:error :denied}))
       (review/decide! host actor prepare finish))))
 
-(defn- google-change! [{:keys [origin gmail-connector] :as host} ^HttpExchange exchange token actor data]
+(defn- connect! [{:keys [origin] :as host} ^HttpExchange exchange token actor data connector prefix]
   (try
-    (if (and gmail-connector (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
+    (if (and connector origin (= origin (.getFirst (.getRequestHeaders exchange) "Origin")))
       (let [{:keys [cookie] :as result}
-            ((:change! gmail-connector) actor #(= actor (:actor (active host token))) data)]
+            ((:change! connector) actor #(= actor (:actor (active host token))) data)]
         (when cookie
           (.set (.getResponseHeaders exchange) "Set-Cookie"
-                (str "__Host-simmis-google=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
+                (str "__Host-simmis-" prefix "=" cookie "; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=300")))
         (dissoc result :cookie))
       {:error :denied})
     (catch Exception _ {:error :denied})))
 
-(defn- google-callback! [connector ^HttpExchange exchange]
+(defn- callback! [connector ^HttpExchange exchange prefix]
   (let [cookie (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
-                        (re-find #"(?:^|; *)__Host-simmis-google=([0-9a-f-]{36})(?:;|$)") second)
+                        (re-find (re-pattern (str "(?:^|; *)__Host-simmis-" prefix "=([0-9a-f-]{36})(?:;|$)"))) second)
         ok? ((:finish! connector) cookie (.getRawQuery (.getRequestURI exchange)))]
     (doto (.getResponseHeaders exchange)
       (.set "Referrer-Policy" "no-referrer")
       (.set "Content-Security-Policy" "default-src 'none'")
-      (.set "Location" (if ok? "/google/connected" "/google/failed")))
+      (.set "Location" (str "/" prefix (if ok? "/connected" "/failed"))))
     (respond! exchange 303 "text/plain" (byte-array 0))))
 
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
@@ -494,7 +545,8 @@
                 "/preview" (excerpt/read-target (partial ops/invoke! host actor) data)
                 "/ticket" (ticket! host token data)
                 "/mcp-client" (client/change! host actor data)
-                "/google/connect" (google-change! host exchange token actor data)
+                "/reset-link" (offer-reset! host actor data)
+                "/google/connect" (connect! host exchange token actor data (:gmail-connector host) "google")
                 "/mail-connection" (mail/change! host actor data)
                 "/mail-reply" (if (#{:suggest :discard-suggestion} (:action data))
                                 (controlled-mail/suggest! host actor data)
@@ -527,11 +579,14 @@
                       :expired (reply! exchange 401 {:error :signed-out}))))]
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
-      (#{"/login" "/join"} uri)
+      (#{"/login" "/join" "/reset"} uri)
       (let [{:keys [error] :as result} (if (and (= uri "/login") (not (json? exchange)) (remember? host exchange))
                                          (browser-login! host exchange data)
                                          (login! host (client-address host exchange) uri data))]
         (reply! exchange (case error nil 200 :limit 429 :busy 503 :password 400 401) result))
+      (= uri "/forgot")
+      (let [{:keys [error] :as result} (forgotten! host (client-address host exchange) data)]
+        (reply! exchange (case error nil 200 :limit 429 :unavailable 503 400) result))
       limited?
       (respond
         (locking fence
@@ -545,6 +600,8 @@
                 (vreset! cut (files/state ((:file-conn host) (:memory path)))))
               (mcp/handle! session data)))))
       (not (active host token)) (reply! exchange 401 {:error :signed-out})
+      (= uri "/connections")
+      (respond (connect! host exchange token signed-in data (:external-accounts host) "connections"))
       (= uri "/conversation-source")
       (respond (connections/change! host signed-in data #(= signed-in (:actor (active host token)))))
       (= uri "/mail-send")
@@ -725,7 +782,16 @@
         (nil? origin) (reply! exchange 403 {})
         (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
              (= uri "/google/callback"))
-        (google-callback! (:gmail-connector host) exchange)
+        (callback! (:gmail-connector host) exchange "google")
+        (and (= method "GET") (:external-accounts host) (= origin (:origin host))
+             (= uri "/connections/callback"))
+        (callback! (:external-accounts host) exchange "connections")
+        (and (= method "GET") (:external-accounts host) (#{"/connections/connected" "/connections/failed"} uri))
+        (respond! exchange 200 "text/plain; charset=utf-8"
+                  (.getBytes (if (= uri "/connections/connected")
+                               "Account connected. Close this tab and return to Personal settings."
+                               "Sign-in failed or expired. Return to Personal settings and try again.")
+                             StandardCharsets/UTF_8))
         (and (= method "GET") (:gmail-connector host) (#{"/google/connected" "/google/failed"} uri))
         (respond! exchange 200 "text/plain; charset=utf-8"
                   (.getBytes (if (= uri "/google/connected")
@@ -819,7 +885,7 @@
 
 (defn serve! [host port ready!]
   (with-open [executor (Executors/newVirtualThreadPerTaskExecutor)]
-    (let [host (assoc host :build (build) :reviewing (atom #{}) :clients (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
+    (let [host (assoc host :build (build) :reviewing (atom #{}) :clients (atom {}) :links (atom {}) :tickets (atom {}) :uploads (java.util.concurrent.Semaphore. 4) :git-handler (git-server/handler host))
           ;; A container has a network of its own, where only its proxy reaches this.
           listen (or (System/getenv "SIMMIS_LISTEN") "127.0.0.1")
           server (HttpServer/create (InetSocketAddress. ^String listen (int port)) 32)
@@ -830,8 +896,14 @@
                                   (or (:live-url host) (System/getenv "SIMMIS_LIVE_URL"))
                                   (:worlds host)))
           host (connections/start! host executor)
+          host (assoc host :external-accounts
+                      (external/service (assoc host :wake! #(some-> (get @(:streams host) %) channel/invalidate!))
+                                        (:private-root host) (:credential-key host) (:account-offers host)))
           host (mail-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
+          host (cond-> host
+                 (:account-mail host)
+                 (assoc-in [:account-mail :origin] (or (:origin host) (str "http://127.0.0.1:" (.getPort (.getAddress server))))))
           host (cond-> (assoc host :live live)
                  (:google host) (assoc :gmail-connector (google/service host (:google host)))
                  (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
@@ -979,6 +1051,8 @@
                   (serve! (merge instance address sharing
                                  {:reviewers reviewers :mail mailbox
                                   :mail-root path :mail-key credential-key :organization-id id
+                                  :private-root path :credential-key credential-key
+                                  :account-offers (google/account-offers (System/getenv "SIMMIS_GOOGLE_ACCOUNTS_FILE"))
                                   :channels (let [cfg (setting "SIMMIS_SLACK" #(or (map? %) (and (vector? %) (every? map? %)))
                                                                     "a public channel or vector of public channels")]
                                               (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))
@@ -988,6 +1062,7 @@
                                   :telegram-files {:fetch media/fetch :send! media/send!}
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
+                                  :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:sessions sessions :streams streams :desks (:desks instance)} metrics-token)})

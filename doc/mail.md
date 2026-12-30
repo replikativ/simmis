@@ -52,7 +52,10 @@ including the private host key and paired reviewer. Starting the schedule
 is optional. Sending uses that reader to recheck one message. Add exactly
 one delivery route to the offer and reconnect it.
 
-* Gmail requires a Gmail source and a separate OAuth credential file
+* For a Gmail source, use `:delivery {:via :gmail :connection true}` with the
+  matching [external account](external-accounts.md) sending permission.
+  The read permission alone cannot send.
+* For an operator-provisioned Gmail source use a separate OAuth credential file
   with the same fields as the read file and exactly `openid`, `email`
   and `https://www.googleapis.com/auth/gmail.send`. Use
   `:delivery {:via :gmail :credential-file "/run/simmis/mail-send.edn"}`.
@@ -139,7 +142,10 @@ mirror. See the key setup in the
 Add one of these fields to an offer in `SIMMIS_MAIL_SOURCES`, then restart
 and reconnect. Use one dedicated output per selection.
 
-* For Gmail add `:sync {:credential-file "/run/simmis/mail-read.edn"}`.
+* For Gmail with a matching [external account](external-accounts.md), add
+  `:sync {:connection true}`. Connect the read permission before starting
+  sync. The address and verified account ID must match this copy.
+* For operator-provisioned Gmail add `:sync {:credential-file "/run/simmis/mail-read.edn"}`.
   Use a host-owned private file (0600 or 0400) outside the repository,
   web root and Memories with `{:client-id "…" :client-secret "…" :refresh-token "…"}`.
   Provision a dedicated [offline grant](https://developers.google.com/identity/protocols/oauth2/web-server#offline)

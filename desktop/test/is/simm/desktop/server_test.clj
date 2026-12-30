@@ -14,10 +14,12 @@
             [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram-connection]
             [is.simm.desktop.telegram-store :as telegram-store]
+            [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
+            [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.model-turn :as turn]
@@ -95,6 +97,7 @@
                   (reset! running (assoc host :mail mailbox :controlled-mail (:controlled-mail extra))))
                 (doseq [exercise (remove nil? [f (:again extra)])]
                   (server/serve! (assoc (merge host extra) :mail mailbox :sessions (atom {}) :streams streams
+                                      :private-root root :account-offers (when-let [setup (:account-setup extra)] (setup conn))
                                       :reviewers (when-let [setup (:review-setup extra)] (setup conn))
                                       :channels (if-let [setup (:channels-setup extra)]
                                                   (setup conn)
@@ -366,6 +369,102 @@
               (testing "signing out"
                 (is (= 200 (:status (post "/logout" (:token ada) {}))))
                 (is (= 401 (:status (post "/observe" (:token ada) {}))))))))))))
+
+(deftest a-forgotten-password
+  (let [sent (java.util.concurrent.LinkedBlockingQueue.) running (atom nil)
+        arrives #(.poll sent 10 java.util.concurrent.TimeUnit/SECONDS)
+        link #(second (re-find #"/#reset=([A-Za-z0-9_-]+)\n" (:text %)))]
+    (with-server
+      (fn [post port]
+        (let [login #(post "/login" nil {:email %1 :password %2})
+              forgot #(post "/forgot" nil {:email %})
+              reset #(post "/reset" nil {:reset %1 :password %2})
+              command (fn [token op args] (post "/command" token (merge {:op op :command (str (random-uuid))} args)))
+              ada (login "ada@example.invalid" "correct horse")
+              {:keys [invitation receipt]} (command (:token ada) :add-person {:name "Kim" :email "kim@example.invalid"})]
+          (testing "the reply is the same whether or not somebody has such an account"
+            (is (= (forgot "nobody@example.invalid") (forgot "kim@example.invalid") (forgot " Ada@example.invalid ")))
+            (is (= {:to :mail :status 200} (forgot "ada@example.invalid")))
+            (is (= 400 (:status (forgot nil)))))
+          (let [[one two] [(arrives) (arrives)]]
+            (testing "only who has a password gets a link, at their own address"
+              (is (= ["ada@example.invalid" "ada@example.invalid"] (map :to [one two])))
+              (is (str/includes? (:text one) (str "http://127.0.0.1:" port "/#reset=")))
+              (is (not= (link one) (link two)))
+              (is (not (str/includes? (pr-str (d/datoms @(:organization @running) :eavt)) (link one)))))
+            (testing "nothing changes until a link is used"
+              (is (= 200 (:status (post "/observe" (:token ada) {}))))
+              (is (= [:password 400] ((juxt :error :status) (reset (link one) "short"))))
+              (is (= [:link 401] ((juxt :error :status) (reset "guess" "a brand new password")))))
+            (testing "a link sets the password once, signs in, and ends every other session and link"
+              (let [again (reset (link one) "a brand new password")]
+                (is (= ["Ada" 200] ((juxt :name :status) again)))
+                (is (= 200 (:status (post "/observe" (:token again) {}))))
+                (is (= 401 (:status (post "/observe" (:token ada) {}))))
+                (is (= 401 (:status (login "ada@example.invalid" "correct horse"))))
+                (is (= :link (:error (reset (link one) "one more password"))))
+                (is (= :link (:error (reset (link two) "one more password"))))
+                (is (str/includes? (:subject (arrives)) "was changed"))
+                (testing "an admin can have a link sent, but does not see it"
+                  (let [send! (fn [token] (post "/reset-link" token {:person (:id receipt)}))
+                        kim (:token (post "/join" nil {:invitation invitation :password "long enough password"}))
+                        reply (send! (:token again)) mail (arrives)]
+                    (is (= {:person (:id receipt) :to :mail :status 200} reply))
+                    (is (= "kim@example.invalid" (:to mail)))
+                    (is (str/includes? (:text mail) "Ada asked Simmis"))
+                    (is (= :denied (:error (send! kim))))
+                    (is (= 401 (:status (send! nil))))
+                    (testing "and a suspended person cannot use one"
+                      (is (:receipt (command (:token again) :set-status {:person (:id receipt) :status "suspended"})))
+                      (is (= :link (:error (reset (link mail) "a brand new password"))))
+                      (is (= :limit (:error (send! (:token again)))))))))))
+          (testing "one address can ask for it only so often"
+            (is (= 429 (:status (last (repeatedly 11 #(forgot "ada@example.invalid"))))))
+            (is (= 5 (count (take-while some? (repeatedly #(.poll sent 1 java.util.concurrent.TimeUnit/SECONDS)))))
+                "nor do more than a few links work at a time"))
+          (testing "but links for an earlier password do not count"
+            (let [conn (:organization @running) links (atom {}) id (:id (organization/account @conn "ada@example.invalid"))]
+              (is (= 5 (count (keep identity (repeatedly 7 #(accounts/reset-link! conn links id))))))
+              (organization/set-password! conn id (organization/password-hash @conn id) (accounts/hash-password "yet another password"))
+              (is (some? (accounts/reset-link! conn links id)))
+              (is (= 1 (count @links)))))))
+      {:account-mail {:to :mail :send! #(.put sent %)} :test-host running})))
+
+(deftest account-mail-without-a-mail-account
+  (let [folder (io/file (.toFile (Files/createTempDirectory "account-mail-" (make-array FileAttribute 0))) "mail")
+        {:keys [to send!]} (account-mail/service folder nil)
+        mail {:to "Ada/../x@example.invalid" :subject "Hello" :text "First"}
+        permissions #(PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath ^java.io.File %) (make-array java.nio.file.LinkOption 0)))]
+    (is (= :server to))
+    (send! mail)
+    (send! (assoc mail :text "Second"))
+    (let [[file & more] (.listFiles folder)]
+      (is (nil? more))
+      (is (re-matches #"Ada_\.\._x@example\.invalid-[a-f0-9]{8}\.txt" (.getName ^java.io.File file)))
+      (is (str/ends-with? (slurp file) "Second"))
+      (is (= ["rwx------" "rw-------"] (map permissions [folder file]))))
+    (testing "messages at the same time do not get into each other's way"
+      (run! deref (mapv #(future (send! (assoc mail :to (str (rem % 2) "'\"" "a@example.invalid")))) (range 40)))
+      (send! (assoc mail :to "a'b@example.invalid"))
+      (send! (assoc mail :to "a_b@example.invalid"))
+      (is (= 5 (count (.listFiles folder)))))
+    (is (nil? (account-mail/configuration nil)))))
+
+(deftest account-mail-needs-an-encrypted-connection
+  ;; A server that offers no encryption must not be told the password.
+  (with-open [server (java.net.ServerSocket. 0 1 (java.net.InetAddress/getByName "127.0.0.1"))]
+    (let [heard (future (with-open [socket (.accept server)]
+                          (let [in (io/reader (.getInputStream socket)) out (io/writer (.getOutputStream socket))
+                                say! (fn [s] (.write out (str s "\r\n")) (.flush out))]
+                            (say! "220 mail")
+                            (loop [lines []]
+                              (if-let [line (.readLine ^java.io.BufferedReader in)]
+                                (do (say! (if (str/starts-with? line "EHLO") "250-mail\r\n250 AUTH PLAIN LOGIN" "250 ok"))
+                                    (recur (conj lines line)))
+                                lines)))))
+          {:keys [send!]} (account-mail/service nil {:host "127.0.0.1" :port (.getLocalPort server) :username "simmis" :password "secret" :from "simmis@example.invalid"})]
+      (is (thrown? javax.mail.MessagingException (send! {:to "ada@example.invalid" :subject "Hello" :text "Link"})))
+      (is (not-any? #(re-find #"AUTH|MAIL" %) (deref heard 10000 [])) "neither the password nor the message"))))
 
 (deftest git-over-http
   (with-server
@@ -1208,6 +1307,200 @@
                        headers "\r\n\r\n" body)]
       (.write (.getOutputStream socket) (.getBytes request "UTF-8"))
       (str/split (slurp (.getInputStream socket)) #"\r\n\r\n" 2))))
+
+(deftest private-external-permissions
+  (let [answer (atom (constantly "")) calls (atom []) saved (atom nil)
+        response (atom (assoc google-response :refresh_token "private-refresh"))
+        login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+        settings #(get-in (%1 "/observe" %2 {}) [:settings :personal :external-accounts])
+        change (fn [port token data]
+                 (proxy-request port "/connections"
+                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token) data))
+        action (fn [port token data] (edn/read-string (second (change port token data))))
+        offers (fn [conn]
+                 (mapv (fn [permission]
+                         (#'connection/account-offer
+                          {:person (str (:id (organization/account @conn "ada@example.invalid")))
+                           :permission permission :address (:address sample-mail)
+                           :client-id (name permission) :client-secret "test-secret"}))
+                       [:mail-read :mail-send :calendar-read :drive-read]))]
+    (with-redefs [connection/exchange! (fn [params] (swap! calls conj params) @response)
+                  google/gmail-token-reader (:reader (google-fixture response calls))]
+      (with-server
+        (fn [post port]
+          (let [owner (login post)
+                invite (post "/command" owner {:op :add-person :command (str (random-uuid))
+                                               :name "Eve" :email "other@example.invalid"})
+                other (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
+                items (settings post owner)
+                data {:action :connect :id (:id (first items))}
+                start (fn []
+                        (let [[headers body] (change port owner data)
+                              url (:url (edn/read-string body))]
+                          (is (str/includes? url "access_type=offline"))
+                          (is (str/includes? url "gmail.readonly"))
+                          (is (not (str/includes? url "gmail.send")))
+                          [(second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                           (second (re-find #"[?&]state=([^&]+)" url))]))
+                finish (fn [[cookie state]]
+                         (first (proxy-request port (str "/connections/callback?code=one&state=" state)
+                                               (str "Cookie: " cookie) nil)))]
+            (is (= 4 (count items)))
+            (is (some? other))
+            (is (nil? (settings post other)))
+            (is (= :denied (:error (action port other data))))
+            (is (= :declined (:error (action port owner data))))
+            (reset! answer (fn [{:keys [id review]}]
+                             (is (= "external-account-v1" (:action review)))
+                             (is (= (:address sample-mail) (:address review)))
+                             id))
+            (is (= :denied (:error (action port owner (assoc data :scope "extra")))))
+            (let [old (start) attempt (start)]
+              (is (str/includes? (finish old) "/connections/failed"))
+              (is (empty? @calls))
+              (is (str/includes? (finish attempt) "/connections/connected"))
+              (is (str/includes? (finish attempt) "/connections/failed"))
+              (is (= 3 (count @calls))))
+            (let [items (settings post owner)]
+              (is (= 1 (count (filter :revision items))))
+              (is (not (re-find #"private-refresh|synthetic-access|test-secret|:subject" (pr-str items))))
+              (reset! saved (select-keys (first items) [:id :revision])))
+            (post "/logout" owner {})))
+        {:account-setup offers :review-setup (paired answer)
+         :origin "https://desk.invalid" :authority "desk.invalid"
+         :organization-id (random-uuid) :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+         :again
+         (fn [post port]
+           (let [owner (login post)
+                 check! #(action port owner (assoc @saved :action :check))]
+             (is (= @saved (select-keys (first (settings post owner)) [:id :revision])))
+             (reset! response google-response)
+             (is (= (:revision @saved) (:checked (check!))))
+             (is (= "private-refresh" (:refresh_token (last (filter map? @calls)))))
+             (reset! response (update google-response :scope str " https://www.googleapis.com/auth/gmail.send"))
+             (is (:error (check!)))
+             (reset! response google-response)
+             (is (:error (check!)))
+             (is (not-any? :revision (settings post owner)))))}))))
+
+(deftest connector-permissions-are-independent
+  (let [owner (random-uuid) actor (str owner)
+        root (.toFile (Files/createTempDirectory "connections" (make-array FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        live (atom true)]
+    (try
+      (with-mail-organization config owner (random-uuid)
+        (fn [host _]
+          (let [host (assoc host :organization-id (random-uuid) :origin "https://desk.invalid" :wake! identity)
+                adapter {:person actor :provider :example :address "Team 73" :binding 1
+                         :begin (fn [_ state] {:url state})
+                         :complete! (fn [_ state _ query _]
+                                      (when (= state query) {:subject "73" :credential "example"}))
+                         :open! (fn [_ _] {:subject "73" :transport :local})}
+                offers [(assoc adapter :permission :read) (assoc adapter :permission :post)]
+                {:keys [change! finish! settings revision transport]} (external/service host root key offers)
+                start #(change! actor (fn [] @live) {:id (:id (nth (settings actor) %)) :action :connect})
+                finish #(finish! (:cookie %) (:url %))
+                target (assoc (first offers) :subject "73")]
+            (let [attempt (start 0)]
+              (reset! live false)
+              (is (false? (finish attempt)))
+              (reset! live true)
+              (is (false? (finish attempt))))
+            (is (finish (start 0)))
+            (is (finish (start 1)))
+            (let [[read post] (settings actor)
+                  remove! #(change! actor (constantly true) (assoc (select-keys read [:id :revision]) :action :remove))]
+              (is (= :local (transport target (:revision read) (constantly true))))
+              (is (nil? (revision (assoc target :subject "other"))))
+              (is (nil? (revision (assoc target :provider :other))))
+              (is (thrown? Exception (transport target (:revision post) (constantly true))))
+              (is (:changed (remove!)))
+              (is (= post (second (settings actor))))
+              (is (finish (start 0)))
+              (is (thrown? Exception (remove!)))
+              (is (not= (:revision read) (revision target)))
+              (let [changed (external/service host root key (assoc-in offers [0 :binding] 2))]
+                (is (nil? ((:revision changed) target)))
+                (is (nil? ((:revision (external/service host root key offers)) target))))))))
+      (finally
+        (d/delete-database config)
+        (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest workspace-permission-checks-only-request-metadata
+  (let [calls (atom [])]
+    (with-redefs [google/fixed-reader
+                  (fn [origin pattern token!]
+                    (fn [path params _]
+                      (is (= "https://www.googleapis.com" origin))
+                      (is (= "temporary" (token!)))
+                      (is (re-matches pattern path))
+                      (swap! calls conj [path params])
+                      (json/write-value-as-bytes {:kind "calendar#events" :id "root-id"})))]
+      (doseq [permission [:calendar-read :drive-read]] (google/workspace-check! "temporary" permission))
+      (is (= [["/calendar/v3/calendars/primary/events" {:fields "kind" :maxResults 1}]
+              ["/drive/v3/files/root" {:fields "id"}]] @calls)))))
+
+(deftest connected-mail-sync
+  (let [owner (random-uuid) actor (str owner)
+        root (.toFile (Files/createTempDirectory "connected" (make-array FileAttribute 0)))
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+        opened (atom []) before (atom (fn []))]
+    (try
+      (with-mail-organization config owner (random-uuid)
+        (fn [host _]
+          (let [h (assoc host :origin "https://desk.invalid" :wake! identity
+                         :organization-id (random-uuid) :mail-root root :mail-key key)
+                adapter {:person actor :address (:address sample-mail) :provider :google :permission :mail-read
+                         :binding ["test"] :begin (fn [_ state] {:url state})
+                         :complete! (fn [_ expected _ query valid?]
+                                      (when (and (valid?) (= expected query))
+                                        {:subject google-account :credential "private-value"}))
+                         :open! (fn [secret valid?]
+                                  (is (= secret "private-value"))
+                                  (is (valid?))
+                                  {:subject google-account :transport :authorized})}
+                {:keys [settings change! finish!] :as accounts} (external/service h root key [adapter])
+                item #(first (settings actor))
+                connect! #(let [{:keys [url cookie]} (change! actor (constantly true) {:action :connect :id (:id (item))})]
+                            (is (finish! cookie url)))
+                remove! #(change! actor (constantly true) (assoc (select-keys (item) [:id :revision]) :action :remove))
+                offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
+                             :file (str (io/file root "copy")) :sync {:connection true})]
+            (with-open [m (mail/service h {actor [offer]} identity)]
+              (let [h (assoc h :mail m :external-accounts accounts
+                             :refresh-mail! (fn [offer _ allowed? _]
+                                              (is (= :authorized (:reader offer)))
+                                              (@before)
+                                              (when (allowed?) (swap! opened conj true))))
+                    host (assoc h :mail-sync (sync/service h (constantly 1)))
+                    id (str (get-in m [:sources actor 0 :id]))
+                    tick (get-in host [:mail-sync :tasks [actor id] :tick!])
+                    status #(first (mail/settings host actor))
+                    start #(sync/change! host actor (constantly true) (select-keys (status) [:selection :revision]))]
+                (is (:changed (mail/change! host actor {:selection id :connect true})))
+                (is (:error (start)))
+                (connect!)
+                (tick)
+                (is (empty? @opened))
+                (is (:changed (start)))
+                (reset! before remove!)
+                (tick)
+                (is (empty? @opened))
+                (connect!)
+                (is (nil? (get-in (status) [:sync :id])))
+                (tick)
+                (is (empty? @opened))
+                (reset! before (fn []))
+                (is (:changed (start)))
+                (tick)
+                (is (= [true] @opened))
+                (is (not-any? #(str/includes? (slurp %) "private-value") (filter #(.isFile %) (file-seq root)))))))))
+      (finally
+        (d/delete-database config)
+        (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (defn- exercise-shared-reply! [post port owner kim path answer sent]
   (let [target (dissoc path :conversations)
@@ -2645,13 +2938,17 @@
                   write! (fn [person text & [more]] (get-in (command person (merge {:op :post :room room :text text} more)) [:receipt :message]))
                   wait #(await-group % true? 1000)
                   went (fn [text] (wait #(boolean (some #{text} (texts)))) (last (filter #(= text (:text %)) @sent)))
+                  told (fn [name] (count (filter #(str/includes? % (str "“" name "” is now " name " in Simmis")) (texts))))
                   link! (fn [person name]
-                          (is (:changed (act person {:action :link})))
-                          (let [url (get-in (look person) [:link :url]) code (subs url (inc (str/index-of url "=")))]
-                            (is (str/starts-with? url "https://t.me/FoundersBot?start="))
-                            (say! (message name (str "/start " code) {:chat {:id (people name) :type "private"}}))
-                            (wait #(true? (get-in (look person) [:link :linked?])))
-                            code))]
+                          (say! (message name "It is me"))
+                          (wait #(= "It is me" (last (shown))))
+                          (let [id (:id (last (:messages (look person)))) n (told name)]
+                            (is (some #{id} (:unknown (look person))))
+                            (is (:changed (act person {:action :link :message id})))
+                            (is (= [] (:unknown (look person))))
+                            (wait #(true? (:linked? (look person))))
+                            (is (= (inc n) (told name)))
+                            id))]
               (is (:receipt (post "/command" ada {:op :create-room :command room :title "Founders"})))
               (let [invite (command ada {:op :add-person :name "Kim" :email "kim@example.invalid"})
                     kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
@@ -2701,28 +2998,48 @@
                   (wait #(= ["Hi from outside" "[Picture in Telegram] The door" "[Voice message in Telegram]"] (shown)))
                   (is (= 3 (count (:messages (look kim)))))
                   (is (not (str/includes? (pr-str (workspace ada)) "from outside"))))
-                (testing "who has not linked an account is told once how to ask"
-                  (say! (message "Lee" "@FoundersBot Who are you?") (message "Lee" "@FoundersBot Hello?"))
-                  (wait #(= 5 (count (shown))))
+                (testing "who has not linked an account is told each time how to ask"
+                  (say! (message "Lee" "@FoundersBot Who are you?"))
                   (wait #(= 4 (count @sent)))
-                  (is (str/includes? (last (texts)) "Link my Telegram")))
+                  (say! (message "Lee" "@var Hello?"))
+                  (wait #(= 5 (count @sent)))
+                  (wait #(= 5 (count (shown))))
+                  (is (str/includes? (last (texts)) "This is me")))
                 (testing "a message is corrected where it was, also when its author has linked an account since"
                   (let [before (message "Ada" "Written before linking")]
                     (say! before)
                     (wait #(= "Written before linking" (last (shown))))
                     (link! ada "Ada")
                     (say! {:update_id (swap! ids inc) :edited_message (assoc (:message before) :text "Corrected")})
-                    (wait #(= "Corrected" (last (shown))))
+                    (wait #(boolean (some #{"Corrected"} (shown))))
                     (is (:changed (act ada {:action :unlink})))
                     (is (empty? (:links (state))))))
-                (testing "a link is shown to its person only and works once"
-                  (let [code (link! ada "Ada")]
-                    (is (nil? (:link (look kim))))
-                    (wait #(= 47 (:chat_id (last @sent))))
-                    (say! (message "Lee" (str "/start " code) {:chat {:id 99 :type "private"}}))
-                    (wait #(= 99 (:chat_id (last @sent))))
-                    (is (str/includes? (last (texts)) "expired"))
-                    (is (= #{47} (set (keys (:links (state))))))))
+                (when (Boolean/getBoolean "simmis.test.room-mail")
+                  (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "me")]
+                    (is (zero? exit) err)
+                    (wait #(= 2 (told "Ada")))
+                    (is (true? (:linked? (look ada))))
+                    (is (:changed (act ada {:action :unlink})))))
+                (testing "nobody takes over an account that is linked, and its author can end the link"
+                  (let [id (link! ada "Ada")]
+                    (is (= :changed (:error (act kim {:action :link :message id}))))
+                    (is (= :changed (:error (act kim {:action :link :message "guess"}))))
+                    (is (not-any? #{id} (:unknown (look kim))))
+                    (say! (message "Ada" "/unlink@FoundersBot"))
+                    (wait #(empty? (:links (state))))
+                    (is (some #{id} (:unknown (look kim))))
+                    (let [n (told "Ada")]
+                      (is (:changed (act ada {:action :link :message id})))
+                      (wait #(= #{47} (set (keys (:links (state))))))
+                      (is (= (inc n) (told "Ada")))
+                      (testing "and has one account only"
+                        (is (= :changed (:error (act ada {:action :link :message (:id (first (:messages (look ada))))})))))
+                      (testing "a link counts only once the group was told"
+                        (reset! trouble :refused)
+                        (is (:changed (act kim {:action :link :message (:id (first (:messages (look kim))))})))
+                        (wait #(and (nil? @trouble) (empty? (:notices (state))) (empty? (:claims (state)))))
+                        (is (false? (:linked? (look kim))))
+                        (is (seq (:unknown (look kim))))))))
                 (testing "a linked person says it in the room, and it does not go back"
                   (let [n (count @sent) said (message "Ada" "Just talking") id (get-in said [:message :message_id])]
                     (say! said said)
@@ -2733,7 +3050,7 @@
                     (wait #(boolean (some (fn [row] (= "Just talking, really" (:text row))) (chat ada))))
                     (is (= 1 (count (filter #(str/starts-with? (:text %) "Just talking") (chat ada)))))
                     (is (= n (count @sent)) (str id))
-                    (is (= 6 (count (shown))))))
+                    (is (= 8 (count (shown))))))
                 (testing "the files of a linked person are kept in the Memory of the room, in their order"
                   (let [file (fn [k id & [more]] (message "Ada" nil (merge {k (if (= :photo k) [{:file_id "small" :file_size 1} {:file_id id :file_size 60}] {:file_id id :file_size 60})} more)))
                         posted (fn [text] (some #(when (str/includes? (:text %) text) %) (chat ada)))
@@ -2845,7 +3162,7 @@
                   (is (:changed (act ada {:action :unlink})) "also what they said before they unlinked themselves")
                   (say! (message "Ada" "/forget@FoundersBot") (message "Lee" "/forget@FoundersBot")
                         (message "Lee" "Not shown") (message "Ada" "Not shown") (message "Lee" "/join@FoundersBot") (message "Lee" "Back again"))
-                  (wait #(= ["Back again"] (shown)))
+                  (wait #(= ["It is me" "Back again"] (shown)))
                   (wait #(not-any? (fn [row] (str/starts-with? (:text row) "Just talking")) (chat ada)))
                   (wait #(empty? (:forget (state))))
                   (is (= [] (:kept (state))))

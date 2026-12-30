@@ -399,6 +399,46 @@ Keep the script next to the project. Put only the files a [scene](worlds.md) use
 `NAME.assets/` directory and declare each with `// @asset`. Test small exports first. Two Blender
 threads still share the room's memory with every other program.
 
+### Check one command
+
+In the agent REPL, inspect the selected image and the programs this room allows.
+Use the project's Memory ID in place of `<id>`.
+
+```clojure
+(require '[simmis.machine :as machine] '[simmis.programs :as programs])
+(machine/status)
+(def result
+  (programs/run {:dir "/memories/<id>"
+                 :argv ["blender" "-b" "-t" "2" "--factory-startup"
+                        "--python-exit-code" "1" "--python" "make-parcel.py"]
+                 :inputs ["make-parcel.py"]
+                 :outputs ["Delivery.assets/parcel.glb"]}))
+(select-keys result [:status :exit :elapsed-ms :missing :unchanged :outputs])
+```
+
+`machine/status` returns nil when programs are unavailable. Its `:commands` are the
+room's extra shell commands. Under `:image`, the operator can suggest executables
+such as Blender. This list can be incomplete. The standard image has an empty ID
+and no digest. The room's current memory and disk figures are in bytes when known.
+Other agents share them. They do not measure one command's peak or cost.
+An empty `:network` means offline. Check `:packages?` and `:hosts` in that map
+before planning a download.
+
+`programs/run` passes the vector as individual arguments to `machine` in the
+existing workspace. Use the ordinary shell for pipelines and package installation.
+The optional `:in` supplies text on standard input. Keep it with your recipe if
+needed for replay. The result omits that text. An unavailable machine returns
+`:unavailable`. Missing inputs return `:missing-input` before execution. Check `:exit`, `:out` and `:err`
+even when files appeared. A nonzero exit gives `:failed`. A zero exit with absent
+outputs gives `:missing-output`. A file in `:unchanged` might be from earlier work.
+Even `:completed` needs a content check. An agent can change the files again.
+
+The file lists select what to measure. The process still sees the project under
+the usual permissions. For your own workflow use `programs/manifest` with a
+directory and vector of relative paths, or `machine/fingerprint` on bytes you
+already have. To read the composition use
+`(require '[simmis.library :as lib]) (lib/source 'simmis.programs)`.
+
 ### Choose what programs reach
 
 The owner of a room chooses this under **What programs reach** in **Room settings**. It

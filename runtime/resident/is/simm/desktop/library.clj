@@ -4,6 +4,7 @@
   (:require [clojure.java.io :as io]
             [dvergr.sandbox :as sandbox]
             [is.simm.desktop.art :as art]
+            [is.simm.desktop.machine :as machine]
             [is.simm.desktop.office-api :as office]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.world-tools :as world-tools]))
@@ -13,7 +14,8 @@
     {:namespace lib :filename path :source text :sha256 (assets/sha256 (.getBytes text "UTF-8"))}))
 
 ;; Installation order is dependency order. The linter sees these same files.
-(def sources [(bundled 'simmis.scene "simmis/scene.clj")])
+(def sources [(bundled 'simmis.scene "simmis/scene.clj")
+              (bundled 'simmis.programs "simmis/programs.clj")])
 
 (defn source
   "Return shipped SCI source by namespace symbol, or nil. With no argument list shipped namespaces and their source SHA-256."
@@ -25,6 +27,7 @@
    'simmis.art art/functions
    'simmis.simulation {'trial #'world-tools/trial}
    'simmis.camera {'draw #'world-tools/draw-frames}
+   'simmis.machine {'status #'machine/status 'fingerprint #'machine/fingerprint}
    'simmis.library {'source #'source}})
 
 (defn exposed [v]

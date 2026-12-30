@@ -27,7 +27,7 @@
 (defn- gmail-connection []
   (.openConnection (.toURL (URI. "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"))))
 
-(defn- gmail! [token thread ^MimeMessage msg]
+(defn gmail! [token thread ^MimeMessage msg]
   (let [out (ByteArrayOutputStream.)
         _ (.writeTo msg out)
         data (json/write-value-as-bytes
@@ -73,13 +73,13 @@
           (submit! transport msg)
           (finally (try (.close transport) (catch Exception _ nil))))))))
 
-(defn prepare! [{:keys [sync delivery provider google-account] :as offer} expected envelope allowed?]
+(defn prepare! [{:keys [sync delivery provider google-account reader send-gmail!] :as offer} expected envelope allowed?]
   (let [fetch (when (= "gmail" provider)
-                ((requiring-resolve 'is.simm.desktop.google-connection/standing-reader) (:credential-file sync) allowed?))
-        token (when (= :gmail (:via delivery))
+                (or reader ((requiring-resolve 'is.simm.desktop.google-connection/standing-reader) (:credential-file sync) allowed?)))
+        token (when (and (= :gmail (:via delivery)) (not send-gmail!))
                 ((requiring-resolve 'is.simm.desktop.google-connection/standing-token) (:credential-file delivery)
                  ["openid" "email" "https://www.googleapis.com/auth/gmail.send"] allowed?))]
-    (when (= :gmail (:via delivery))
+    (when (and (= :gmail (:via delivery)) (not send-gmail!))
       (check (and (seq token) (allowed?) (= google-account (google/identity-key (google/gmail-token-reader token) (:from envelope))))))
     ;; Last provider read before the host rechecks the review and claims the send.
     (let [headers (importer/reply-headers offer fetch expected)]
@@ -87,4 +87,4 @@
       (case (:via delivery)
         :smtp (smtp delivery envelope headers)
         :gmail (let [msg (message (Session/getInstance (Properties.)) envelope headers)]
-                 #(gmail! token (:thread expected) msg))))))
+                 #((or send-gmail! (partial gmail! token)) (:thread expected) msg))))))
