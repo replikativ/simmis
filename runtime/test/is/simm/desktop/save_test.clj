@@ -5,17 +5,18 @@
             [datahike.api :as d]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.search-index :as search]))
 
 (defn- during-save [save! meanwhile!]
-  (let [original files/save! prepared (promise) resume (promise)]
-    (with-redefs [files/save! (fn [& args]
-                                (let [result (apply original args)]
-                                  (when-not (realized? prepared)
-                                    (deliver prepared true)
-                                    (assert (deref resume 30000 false)))
-                                  result))]
+  (let [original files/plan-text prepared (promise) resume (promise)]
+    (with-redefs [files/plan-text (fn [& args]
+                                    (let [result (apply original args)]
+                                      (when-not (realized? prepared)
+                                        (deliver prepared true)
+                                        (assert (deref resume 30000 false)))
+                                      result))]
       (let [job (future (save!))]
         (try
           (assert (deref prepared 15000 false) "Save did not prepare")
@@ -42,8 +43,8 @@
                (let [pool (java.util.concurrent.Semaphore. 1)
                      submit #(ops/invoke! (assoc host :uploads pool) owner :save-file first-edit)]
                  (is (= {:error :busy} (ops/with-file-slot {:uploads pool} submit)))
-                 (with-redefs [d/compare-and-fast-forward!
-                               (fn [& _] (throw (ex-info "Fail before moving the head" {:reason :unavailable})))]
+                 (with-redefs [files/plan-text
+                               (fn [& _] (throw (ex-info "Fail before staging" {:reason :unavailable})))]
                    (is (= :unavailable (:error (submit)))))
                  (is (= 1 (.availablePermits pool)))
                  (is (= before (d/commit-id @live)))
@@ -68,6 +69,7 @@
                  (is (:receipt b))
                  (is (= a b))
                  (is (= :conflict (:error (save! (assoc edit :text "different")))))
+                 (is (= :conflict (:error (save! (assoc edit :inline true)))))
                  (is (= (files/head live) (get-in b [:receipt :revision])))))
              (testing "the same Memory can change through another path"
                (let [edit (assoc first-edit :command (c/id) :basis (files/head live))
@@ -86,6 +88,25 @@
                  (is (= :stale (:error a)))
                  (is (files/receipt live owner (:command same)))
                  (is (not (files/receipt live owner (:command edit))))))
+             (testing "hiding a folder cannot record an unpublished name"
+               (let [seed (assoc first-edit :text "folder only" :path "Folder/Seed.md" :basis (files/head live) :command (c/id))
+                     _ (is (:receipt (save! seed)))
+                     edit (assoc seed :basis (files/head live) :command (c/id) :path "Folder/Pending.md")
+                     [result hide] (during-save #(save! edit)
+                                                #(invoke :arrange-files (assoc path :command (c/id) :basis (:basis edit)
+                                                                               :kind "hide" :files [{:path "Folder"}])))]
+                 (is (:receipt hide))
+                 (is (= :stale (:error result)))
+                 (is (= ["Folder/Seed.md"] (mapv :path (hidden/listing live))))))
+             (testing "a later publication cannot change the result for an earlier time"
+               (let [edit (assoc first-edit :basis (files/head live) :command (c/id) :path "Later.md")
+                     [result at] (during-save #(save! edit)
+                                               (fn []
+                                                 (let [t (System/currentTimeMillis)]
+                                                   (Thread/sleep 2)
+                                                   t)))]
+                 (is (:receipt result))
+                 (is (= (:basis edit) (:revision (files/publication live {:as-of at}))))))
              (testing "a replaced attachment does not revive the waiting save"
                (let [attach {:destination c/other-room :memory c/memory :permission "write" :mode "attach"}
                      _ (c/do! host owner :link-memory attach)

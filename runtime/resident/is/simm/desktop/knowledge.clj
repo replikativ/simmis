@@ -61,9 +61,11 @@
                    :target (subs (str (.normalize relative)) 1)))
           (catch IllegalArgumentException _ nil)))))
 
-(defn- edge [page revision path source {:keys [kind from to target fragment label href]}]
+;; Unmarked spans have local projection keys. Reuse a row when the same
+;; span survives an edit elsewhere. Only explicit IDs are addresses (B4).
+(defn- edge [page path source {:keys [kind from to target fragment label href]}]
   (let [id (destination fragment)]
-    (cond-> {:kg/id (hasch/uuid [:link page revision from to])
+    (cond-> {:kg/id (hasch/uuid [:link page kind from to target fragment label href])
              :kg/file path :kg/kind kind :kg/from from :kg/to to
              :kg/source source :kg/target (str/trim target)}
       fragment (assoc :kg/fragment fragment)
@@ -71,7 +73,7 @@
       label (assoc :kg/label label)
       id (assoc :kg/destination id))))
 
-(defn- outline [page revision path groups source]
+(defn- outline [page path groups source]
   ;; Thread the heading stack through siblings in one scope. Lists supply
   ;; their own nesting. A group boundary resets the local heading stack.
   (let [ordinals (volatile! {})
@@ -97,7 +99,7 @@
                                       (-> (subs source from to) str/trim
                                           (str/replace #"^#{1,6}\s+" "")
                                           (str/replace #"\s+#+$" ""))))
-                         key (or id (hasch/uuid [:outline page revision kind from to]))]
+                         key (or id (hasch/uuid [:outline page kind from to (subs source from to)]))]
                      (vswap! ordinals assoc owner (inc n))
                      (vswap! rows conj
                              (cond-> {:kg/id key :kg/file path :kg/kind (or kind :group)
@@ -113,7 +115,7 @@
       (visit page (mapcat #(if (= :explicit (:identity-status %)) [%] (:syntax %)) groups))
       @rows)))
 
-(defn- occurrences [page revision path rows refs]
+(defn- occurrences [page path rows refs]
   ;; Both streams are in source order. The last open range is the
   ;; innermost containing outline node, including nested list items.
   (loop [remaining rows, refs refs, stack [], result []]
@@ -126,7 +128,7 @@
         (recur after (next refs) stack
                (conj result
                      (let [owner (some #(when (:kg/explicit %) (:kg/id %)) stack)]
-                       (cond-> (edge page revision path (or (:kg/id (first stack)) page) r)
+                       (cond-> (edge page path (or (:kg/id (first stack)) page) r)
                          owner (assoc :kg/group owner))))))
       result)))
 
@@ -141,9 +143,9 @@
         page (declared {:kg/id id :kg/page path :kg/file path :kg/kind :page
                         :kg/name (vec (names-for path doc)) :kg/content content :kg/explicit (= :explicit identity-status)}
                        (:page scopes))
-        rows (outline id (:revision doc) path blocks text)
+        rows (outline id path blocks text)
         refs (keep #(local-link path %) (md/link-references doc))]
-    (into (into [page] rows) (occurrences id (:revision doc) path rows refs))))
+    (into (into [page] rows) (occurrences id path rows refs))))
 
 (defn- by [db attr value]
   (map #(d/entity db (:e %)) (d/datoms db :avet attr value)))

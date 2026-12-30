@@ -1631,22 +1631,28 @@
     (not (.tryAcquire uploads)) {:error :busy}
     :else (try (f) (finally (.release uploads)))))
 
+(def ^:dynamic *published!*
+  "The request's response check may take its cut here, under the same fence
+   as the last authorization. Never carry this hook into background work."
+  nil)
+
 (defn- save-text! [{:keys [fence file-conn current-session? notify!] :as host} actor args]
-  (let [admit! (fn []
-                 (require! (and (or (nil? current-session?) (current-session?))
-                                (can? host actor :signed-in)) :denied)
-                 (file-basis! host actor args :decide))
-        [grant live db] (locking fence
-                          (let [grant (admit!) live (file-conn (:memory args))]
-                            [grant live @live]))
-        publish (fn [publish!]
-                  (locking fence
-                    (require! (= grant (admit!)) :stale)
-                    (require! (not (large/full? (:organization host))) :space)
-                    (let [result (publish!)]
-                      (notify!)
-                      result)))]
-    (with-file-slot host #(files/save-isolated! live db actor args publish))))
+  (with-file-slot host
+    (fn []
+      (let [admit! (fn []
+                     (require! (and (or (nil? current-session?) (current-session?))
+                                    (can? host actor :signed-in)) :denied)
+                     (file-basis! host actor args :decide))
+            grant (locking fence (admit!))
+            live (file-conn (:memory args))
+            publish! (files/plan-text @live actor args)]
+        (locking fence
+          (require! (= grant (admit!)) :stale)
+          (require! (not (large/full? (:organization host))) :space)
+          (let [result (locking live (publish! live))]
+            (notify!)
+            (when *published!* (*published!*))
+            result))))))
 
 (defn- slow-operation! [host actor op args]
   (try

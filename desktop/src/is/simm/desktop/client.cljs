@@ -251,8 +251,8 @@
                                                  (get-in @state [:enquiries :editors pane])) :issue nil :problem nil :recovered nil)
                       (send-command! token cmd
                        (fn [{:keys [error] :as reply}]
-                         ;; Any other error names why the server refused, so nothing was done.
-                         (let [unknown? (contains? #{:unavailable :signed-out} error)]
+                         ;; A response withheld after publication can also hide a durable receipt.
+                         (let [unknown? (contains? #{:unavailable :signed-out :changed} error)]
                            (when-not unknown? (save! js/sessionStorage k nil))
                            (let [attached (get-in @state [:enquiries :origin])]
                              (swap! state update :enquiries session/finish-command cmd reply unknown?)

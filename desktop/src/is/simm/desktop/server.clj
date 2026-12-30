@@ -698,7 +698,8 @@
         (when-let [{:keys [actor mcp]} (locking fence
                                          (vreset! cut (version))
                                          (active host token))]
-          (run actor mcp)))
+          (binding [ops/*published!* #(vreset! cut (version))]
+            (run actor mcp))))
       :else
       (respond
         (ops/with-room-openings!

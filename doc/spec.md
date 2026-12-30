@@ -448,8 +448,10 @@ file would be exported from, so every part of the tree has a place in the text:
 * **B3** Changing a block changes its part of the text, and the links that need it. All other text stays
   exactly as it was. `files_test/structural-edits`
 * **B4** A block gets an identity in the text when somebody asks for one, to link to it or to move it. Every other
-  block is known only by its place in one version of the page. After a save, block selection waits
-  for the page with the saved text and its positions. `files_test/items-and-sections-are-blocks`
+  block is known only by its place in one version of the page. The index can reuse a row for
+  unchanged text or a link at the same position on the same page. Its key cannot be used to
+  address a block. After a save, block selection waits for the saved text and its positions.
+  `files_test/items-and-sections-are-blocks`, `files_test/local-keys-for-unchanged-spans`
 * **B5** A link to an identity finds the block wherever it is now, also if another editor moved it, and in an
   earlier version where it was then. `files_test/indexed-outline-and-durable-addresses`
 * **B6** An identity is there once in a Memory. Text that repeats it is refused.
@@ -1204,23 +1206,28 @@ What makes a simulation something that others can build on:
 * **O9** Work in one room can use a Memory also attached to another. The Memory orders
   changes to its contents. The room orders its own journal and messages. Neither alone
   can order a change with the loss of a right in the organization (R3, R4).
-  The host checks authority and captures the basis together. For a direct text save
-  it prepares the file, its indexes and its receipt on a private Geschichte workspace.
-  Chat in another room can proceed during this work. The host checks the session, account
-  and exact route to the Memory again before moving its Datahike head. A different head,
-  even at the same file revision, invalidates the preparation. A completed retry returns
-  the original receipt only for the same request. A failed preparation changes nothing
-  visible on the live branch. `save_test/publishing-a-save`,
-  `server_test/signing-out-while-a-save-is-prepared`.
+  For a direct text save the host takes a file slot before opening the Memory. It checks
+  the session, actor and route under the host fence. Outside that fence it plans the
+  files, Markdown and search changes from one database value. Other rooms can post.
+  Planning creates no branch, writes no payload and publishes no facts.
+  Before staging, the host checks the same authority again under the fence. A retry of
+  the same request returns its receipt first. Otherwise a different Datahike checkpoint,
+  even at the same file revision, makes the plan stale. Keep the fence and the Memory
+  monitor through staging and publication. A failed publication can leave staged files
+  for the next writer to discard. Only publication advances the file revision and records
+  its indexes and receipt together.
+  `save_test/publishing-a-save`, `server_test/signing-out-while-a-save-is-prepared`.
+  The response uses the authority check at publication. A later change before sending
+  can withhold a receipt, so the client keeps the command id for a retry.
+  `server_test/unrelated-directory-change-cannot-mask-a-save`.
   The server shares four slots between these preparations and large uploads. When all
-  are in use it answers busy. **Gap:** other operations, including file arrangements,
-  Office edits and room posts, can still hold the instance lock during storage work.
+  are in use it answers busy. **Gap:** storage writes, file arrangements, Office edits
+  and room posts can still hold the instance lock.
 
-The host fence orders permission changes with admission and publication. When both
-are needed, enter the fence before the live Memory's monitor. Never wait for the fence
-while holding that monitor. A private workspace uses its own connection. Finish its
-writes before entering the fence. The writer checks the expected Datahike commit at
-publication. A Spindel scheduling turn is neither a permission nor a transaction.
+Enter the host fence before the live Memory monitor when both are needed. Never wait
+for the fence while holding that monitor. A private workspace uses its own connection.
+Finish its writes before entering the fence. A Spindel scheduling turn is neither a
+permission nor a transaction.
 
 ## Operating an instance
 
@@ -1312,7 +1319,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Operation feedback | `command_status/view` shows the current command. `ui.feedback/attention` derives links to unresolved work from authorized views and `command_status/indicator` opens them (V5). `mirror_store/attention` reads only receipt counts for the owner's view. | |
 | Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
-| Changing files in a Memory | `files/publish-batch!` writes the changes. `files/save-isolated!` prepares a direct text save privately (O9). `branches/accept!` publishes an accepted proposal. | |
+| Changing files in a Memory | `files/publish-batch!` and `files/plan-text` share one publication path (O9). `branches/accept!` publishes an accepted proposal. | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |

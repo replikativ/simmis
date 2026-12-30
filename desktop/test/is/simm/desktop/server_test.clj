@@ -640,6 +640,17 @@
            (reset! answer (get (review/reviewers conn {actor file}) actor))
            ((paired answer) conn)))})))
 
+(defn- rpc! [port token method params]
+  (let [origin (str "http://127.0.0.1:" port)
+        body (json/write-value-as-string {:jsonrpc "2.0" :id 1 :method method :params params})
+        request (-> (HttpRequest/newBuilder (URI. (str origin "/mcp")))
+                    (.header "Origin" origin)
+                    (.header "Content-Type" "application/json")
+                    (.header "Authorization" (str "Bearer " token))
+                    (.POST (HttpRequest$BodyPublishers/ofString body)) .build)
+        response (.send ^HttpClient @client request (HttpResponse$BodyHandlers/ofString))]
+    (assoc (json/read-value (.body response) server/mapper) :status (.statusCode response))))
+
 (deftest an-assistant-reads-one-memory-until-disconnected
   (with-server
     (fn [post port]
@@ -649,16 +660,7 @@
             path {:room (:id home) :memory id :generation generation}
             grant (assoc path :label "Hermes" :action "grant" :minutes 15)
             {token :token client-id :id} (post "/mcp-client" owner grant)
-            rpc (fn [method params]
-                  (let [origin (str "http://127.0.0.1:" port)
-                        body (json/write-value-as-string {:jsonrpc "2.0" :id 1 :method method :params params})
-                        request (-> (HttpRequest/newBuilder (URI. (str origin "/mcp")))
-                                    (.header "Origin" origin)
-                                    (.header "Content-Type" "application/json")
-                                    (.header "Authorization" (str "Bearer " token))
-                                    (.POST (HttpRequest$BodyPublishers/ofString body)) .build)
-                        response (.send ^HttpClient @client request (HttpResponse$BodyHandlers/ofString))]
-                    (assoc (json/read-value (.body response) server/mapper) :status (.statusCode response))))
+            rpc (partial rpc! port token)
             call #(rpc "tools/call" {:name %1 :arguments %2})
             result #(json/read-value (get-in % [:result :content 0 :text]) server/mapper)]
         (is (string? token))
@@ -705,6 +707,39 @@
         (is (= client-id (:revoked (post "/mcp-client" owner {:action "revoke" :id client-id}))))
         (is (= 401 (:status (rpc "tools/list" {}))))))))
 
+(deftest unrelated-directory-change-cannot-mask-a-save
+  (with-server
+    (fn [post port]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            other (str (random-uuid))
+            _ (is (:receipt (post "/command" token {:op :create-room :command other :title "Other"})))
+            home (some #(when (:personal? %) %) (:directory (post "/observe" token {})))
+            {:keys [id generation]} (first (:memories home))
+            scope {:room (:id home) :memory id :generation generation}
+            rpc (partial rpc! port token)
+            plan files/plan-text]
+        (is (:result (rpc "initialize" {:protocolVersion "2025-03-26" :clientInfo {:name "Test" :version "1"} :capabilities {}})))
+        (rpc "notifications/initialized" {})
+        (doseq [via ["command" "mcp"]]
+          (let [basis (:revision (post "/command" token (assoc scope :op :files :folder "/")))
+                args (assoc scope :command (str (random-uuid)) :basis basis :path "Pending.md" :text via)
+                changed (promise)
+                reply (with-redefs [files/plan-text
+                                    (fn [db actor cmd]
+                                      (let [result (plan db actor cmd)]
+                                        (when (= (:command args) (:command cmd))
+                                          (deliver changed
+                                                   (deref (future (post "/command" token
+                                                                        {:op :rename-room :command (str (random-uuid))
+                                                                         :room other :title via})) 10000 :blocked)))
+                                        result))]
+                        (if (= via "command")
+                          (post "/command" token (assoc args :op :save-file))
+                          (let [r (rpc "tools/call" {:name "simmis_save-file" :arguments args})]
+                            (some-> (get-in r [:result :content 0 :text]) (json/read-value server/mapper)))))]
+            (is (:receipt (deref changed 1000 nil)) via)
+            (is (= (:command args) (get-in reply [:receipt :command])) via)))))))
+
 (deftest signing-out-while-a-save-is-prepared
   (with-server
     (fn [post _]
@@ -717,12 +752,13 @@
             before (head token)
             save (assoc scope :op :save-file :command (str (random-uuid)) :basis before
                         :path "Pending.md" :text "unpublished")
-            prepare files/save!]
-        (with-redefs [files/save! (fn [conn actor cmd]
-                                    (let [result (prepare conn actor cmd)]
-                                      (when (= (:command save) (:command cmd))
-                                        (is (= 200 (deref (future (:status (post "/logout" token {}))) 10000 :blocked))))
-                                      result))]
+            prepare files/plan-text]
+        (with-redefs [files/plan-text
+                      (fn [db actor cmd]
+                        (let [result (prepare db actor cmd)]
+                          (when (= (:command save) (:command cmd))
+                            (is (= 200 (deref (future (:status (post "/logout" token {}))) 10000 :blocked))))
+                          result))]
           (is (= 401 (:status (post "/command" token save)))))
         (let [again (login)]
           (is (= before (head again)))

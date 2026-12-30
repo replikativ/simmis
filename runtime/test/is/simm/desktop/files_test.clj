@@ -117,6 +117,13 @@
            (is (= :invalid (result #(files/document c {:path path})))))
          (is (= :limit (result #(files/save! c "owner" (edit "empty" "large.md" (apply str (repeat 88000 "日")))))))
          (is (= :invalid (result #(files/save! c "owner" (edit "empty" "odd.md" (str (char 55296)))))))
+         (testing "batch planners must also validate binary paths before staging"
+           (let [before (d/commit-id @c)]
+             (doseq [path ["../file.pdf" "Schema/file.pdf"]]
+               (is (= :invalid (result #(files/publish-batch!
+                                         c "owner" {:command (id) :basis "empty"}
+                                         (fn [_] [{path (byte-array 1)}]))))))
+             (is (= before (d/commit-id @c)))))
          (files/save! c "owner" (edit "empty" "A.md/B.md" "content"))
          (doseq [path ["A.md" "A.md/B.md/C.md"]]
            (is (= :conflict (result #(files/save! c "owner" (edit (:revision (files/tree c)) path ""))))))
@@ -264,6 +271,21 @@
            (is (= ["Pointer.md"] (files/backlinks c (files/head c) "Moved.md")))
            (is (= path (-> (files/knowledge c {:identity nested :revision original}) :root :file)))
            (is (= [path] (files/backlinks c original "Home.md")))))))))
+
+(deftest local-keys-for-unchanged-spans
+  (let [repository (random-uuid)
+        rows (fn [last-word]
+               (kg/project repository "Order.md"
+                           (str "# Ship\n\nSee [[Stock]]\n\nSee [[Stock]]\n\n" last-word "\n")
+                           (random-uuid)))
+        before (rows "East")
+        after (rows "West")
+        links (filter :kg/target before)
+        ids #(set (map :kg/id %))]
+    (is (= 2 (count links) (count (ids links)) (count (set (map :kg/source links)))))
+    (is (every? (ids after) (mapcat (juxt :kg/id :kg/source) links)))
+    (is (= 1 (count (remove (ids before) (ids after)))))
+    (is (not-any? :kg/explicit after))))
 
 (deftest a-page-is-a-tree-of-blocks
   (let [marked (random-uuid) listed (random-uuid) item (random-uuid)
