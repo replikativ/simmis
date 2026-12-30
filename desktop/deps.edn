@@ -17,7 +17,7 @@
          :extra-deps {org.replikativ/briefkasten {:git/url "https://github.com/replikativ/briefkasten.git"
                                                    :git/sha "717bbffeba9d46f721bb411d02e5a6420b4b178b"}
                       ;; Match the runtime, including support for compressed mirrors.
-                      org.replikativ/datahike {:mvn/version "0.8.2080"}
+                      org.replikativ/datahike {:mvn/version "0.8.2083"}
                       org.replikativ/konserve {:mvn/version "0.9.427"}
                       org.jsoup/jsoup {:mvn/version "1.24.1"}
                       metosin/jsonista {:mvn/version "1.1.1"}
