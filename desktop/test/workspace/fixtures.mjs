@@ -49,7 +49,7 @@ async function drive() {
   const root = folder('team', 'Operations');
   const sub = {...folder('plans', 'Plans'), parents:['team']};
   const file = id => ({id, name:'meeting.txt', parents:['plans'], mimeType:'text/plain',
-    size:'3', version, trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
+    size:'3', version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
   const server = createServer((req, res) => {
     const {pathname, searchParams: q} = new URL(req.url, 'http://127.0.0.1');
     if (req.method !== 'GET' || req.headers.authorization !== 'Bearer fixture' ||

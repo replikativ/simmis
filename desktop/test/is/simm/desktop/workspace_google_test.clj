@@ -47,6 +47,7 @@
   (with-provider "calendar"
     (fn [fetch advance! id _]
       (let [selection {:calendar id :titles? true :room-calls? true}
+            room (str (random-uuid))
             day "2026-04-02"
             now (:from (period/coordinates {:date day}))
             refresh #(calendar/observe fetch selection now)
@@ -54,14 +55,19 @@
         (#'server/with-server
           (fn [post port]
             (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
-                  room (:id (first (:directory (post "/observe" token {}))))
+                  home (:id (first (:directory (post "/observe" token {}))))
+                  created (post "/command" token {:op :create-room :title "Operations" :command room})
                   view #(:schedule (post "/command" token {:op :calendar :room room :date day}))
                   first-view (view)
                   [busy meeting] (:events first-view)]
+              (is (= room (get-in created [:receipt :id])))
+              (let [other (post "/command" token {:op :calendar :room home :date day})]
+                (is (= day (:date other)))
+                (is (not (contains? other :schedule))))
               (is (= ["Busy" false true] ((juxt :title :room-call? :all-day?) busy)))
               (is (= ["Planning" true] ((juxt :title :room-call?) meeting)))
               (is (not (re-find #"Private appointment|@group.calendar" (pr-str first-view))))
-              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) day)]
+              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) day room)]
                 (is (zero? exit) err))
               (advance!)
               (reset! snapshot (refresh))
@@ -70,7 +76,8 @@
                 (is (= (:id meeting) (:id (first events))))
                 (is (< (:from meeting) (:from (first events))))
                 (is (false? (:room-call? (first events)))))))
-          {:room-events (fn [_ interval] (calendar/project @snapshot interval now))})))))
+          {:room-events (fn [requested interval]
+                          (when (= room requested) (calendar/project @snapshot interval now)))})))))
 
 (deftest nested-drive-folder-import
   (with-provider "drive"

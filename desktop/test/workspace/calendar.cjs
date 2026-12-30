@@ -8,12 +8,13 @@ async function run() {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(15000);
-    const [port, day] = process.argv.slice(2);
+    const [port, day, room] = process.argv.slice(2);
     await page.goto('http://127.0.0.1:' + Number(port));
     await page.locator('#login-email').fill('ada@example.invalid');
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     await page.getByRole('link', {name:'Timelines', exact:true}).click();
+    await page.getByLabel('History room', {exact:true}).selectOption(room);
     await page.getByLabel('Calendar date (UTC)', {exact:true}).fill(day);
     const calendar = page.locator('.room-calendar');
     await calendar.getByText('Planning', {exact:true}).waitFor();
