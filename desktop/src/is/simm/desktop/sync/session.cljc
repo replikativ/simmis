@@ -9,7 +9,7 @@
   (if (:page reply) 300000 60000))
 
 (defn forget-sources [state]
-  (cond-> (update state :enquiries dissoc :room-mail :external :mirror-reply)
+  (cond-> (update state :enquiries dissoc :room-mail :external :mirror-reply :room-mirror-reply)
     (get-in state [:enquiries :activity :data :schedule])
     (update-in [:enquiries :activity :data] dissoc :schedule)))
 
@@ -41,6 +41,11 @@
               (and (get-in state [:enquiries :mirror-reply])
                    (not (some #{:settings} (panes/showing next-layout))))
               (update :enquiries dissoc :mirror-reply)
+              (and (get-in state [:enquiries :room-mirror-reply])
+                   (not (some #(and (= :room (panes/kind %)) (:settings (panes/resource %))
+                                    (= (panes/room %) (get-in state [:enquiries :room-mirror-reply :room])))
+                              (panes/showing next-layout))))
+              (update :enquiries dissoc :room-mirror-reply)
               (get-in state [:enquiries :external])
               (update-in [:enquiries :external]
                          #(not-empty (select-keys % (for [tab (panes/showing next-layout)
@@ -514,7 +519,9 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply :account-reply :import-reply :mirror-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :account-reply :import-reply :mirror-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered])
+                       :personal (get-in q [:settings :personal])
+                       :mirror-rooms (filterv #(and (:manage-room? %) (not (:personal? %))) (:directory q)))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation :reset-reply])
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])
@@ -548,6 +555,8 @@
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization]))
+               :room-mirrors (get-in q [:settings :room-mirrors room])
+               :room-mirror-reply (when (= room (get-in q [:room-mirror-reply :room])) (:room-mirror-reply q))
                :calendar (get-in q [:settings :calendars room]) :calendar-reply (get-in q [:calendar-replies room])
                :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])

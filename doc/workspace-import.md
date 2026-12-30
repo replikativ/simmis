@@ -209,6 +209,22 @@ you can add mirrors without changing the host configuration.
    one minute or when you leave Settings. Refresh again to reopen the
    list or see source changes.
 
+### Schedule private refreshes
+
+Under a saved mirror, open **Schedule private refreshes**. Confirm with
+your password or paired terminal. The first check is due immediately.
+The host then checks every 15 minutes for seven days, including after
+you sign out or restart the host. Settings shows the next check, expiry
+and last successful refresh. A failed attempt leaves the published
+version unchanged. Two different mirrors can refresh in the background
+at once. Additional checks wait for capacity. If the host loses access to
+stored approvals, it pauses scheduling and retries the read after 30 seconds.
+Check Settings again to confirm a start or stop after a storage error.
+
+Choose **Stop scheduled refresh** to cancel, including during a download.
+Disconnecting the account or removing the mirror ends the schedule.
+A new version stays private until you review it for a room.
+
 ### Multiple drives and accounts
 
 For example, add your work and consulting accounts in Settings. Choose
@@ -227,17 +243,64 @@ A failed refresh leaves the previous revision in storage. Every preview needs
 a matching current revision and a fresh provider check. A provider scan is
 not a transaction. Changes can take time to appear in the provider's API.
 
-The pilot allows 500 entries, a 2 MiB inventory, 256 MiB of selected content
-and five minutes per request including review. Individual download limits
-are the same as for imports. The host stages one file at a time. Those limits
+After an interruption, choose **Refresh private mirror** again or let the
+next scheduled check run. Simmis asks the provider for the current selection
+again. It can reuse complete encrypted files from the same mirror and grant
+when their revisions and formats still match. Partial files start over.
+No one can preview an unfinished version. The first refresh of a mirror
+from the earlier alpha re-downloads its files to bind each to its revision.
+
+The pilot allows 2,500 entries, a 2 MiB inventory, 1 GiB of selected content
+and five minutes per attempt including review. Provider listing limits
+still apply. The complete listing and final check must fit in each attempt.
+For Microsoft drives, direct metadata checks run up to eight at a time.
+Room reviews have one minute for source checks. Choose a smaller folder
+if repeated attempts time out. Individual download limits match imports. The host stages
+one file at a time. Those limits
 do not bound total disk usage. The host retains encrypted Geschichte history
 and can retain interrupted staging data. Protect the host key and profile.
 Use test data for which this retention is acceptable. Disconnecting ends
 access. Reconnecting starts a new store. There is no automatic purge.
 
-A mirror stays private. It cannot be attached, edited, cloned or read by
-agents. To keep and share independent copies use a separate
-[reviewed import](#copy-through-a-connected-account). Nothing writes back.
+The private repository stays with its owner. To keep and share independent
+copies use a separate [reviewed import](#copy-through-a-connected-account).
+Nothing writes back.
+
+### Review a proposed file change
+
+Open a file under **Personal settings → Private file mirrors**. For complete
+UTF-8 `.txt` and `.md` files up to 8,192 characters, open **Propose a text
+change**. Simmis preserves LF and Windows CRLF. Files with mixed or bare
+CR line endings are preview-only. Enter the replacement and select
+**Review text change**. Check both versions, the path, file ID and account.
+Confirm **Approve for download**
+with your password or type `EXPORT` at the paired terminal. The preview,
+review and download link each last one minute. Closing Settings clears the
+view. If the source changes, refresh and review again.
+
+**Download reviewed proposal** saves `file-proposal.json` with the account
+address, selected location, file and mirror IDs, revision, path and proposed text.
+Keep this copy private. It survives disconnect. The provider and mirror stay
+unchanged. Applying a replacement at the provider will require separate
+write authorization and a conditional update against the reviewed revision.
+
+### Share one version with a room
+
+1. Refresh your mirror in **Personal settings**. Pick a room you own and
+   choose **Review room access**. Check the mirror name, file paths and
+   readers. Skipped files are excluded. Readers can copy what they see.
+2. Confirm **Share this version** with your Simmis password or type
+   `SHARE` at your paired terminal. This lets those people check the
+   approved files through your connection. It grants no account access.
+3. In **Room settings → Shared file mirrors**, choose **Open shared mirror**
+   and then a file. Each request checks the source. If it has changed or
+   cannot be reached, the room receives no preview. A preview closes after
+   one minute or when you leave Room settings.
+4. Choose **Withdraw access** there to stop sharing. The private mirror
+   remains available. Changing the room membership or owner, publishing
+   a different version, removing the mirror, disconnecting the account or
+   restarting the host also ends approval. Review again to share a new
+   version. There is no automatic access for agents or future members.
 
 ### Develop against local file services
 
@@ -267,8 +330,41 @@ across renames and recheck its subtree before publishing. A folder refresh
 does not read the entire drive. On loss of access, previews fail closed.
 
 [Google, Microsoft and Dropbox](external-accounts.md) support account sign-in.
-The Dropbox and Graph fixtures exercise code exchange, renewal, identity
+The Drive, Dropbox and Graph fixtures exercise code exchange, renewal, identity
 checks and downloads through the production adapters. Use test accounts to
 verify your deployment. The test transports cannot be selected
-from the browser or host configuration. Scheduled refresh, history browsing,
-controlled sharing and revision-bound reads for Runs remain planned.
+from the browser or host configuration. History browsing and revision-bound
+reads for Runs remain planned.
+
+### Verify Drive on a test deployment
+
+Run this check with disposable data before enabling an instance for work.
+Record the build, timestamp and pass or failure for each step. Keep account
+addresses, consent links, tokens, file IDs and file contents out of logs.
+
+1. Configure [Drive read access](external-accounts.md#enable-connectors-for-the-instance)
+   and register the exact HTTPS Google callback. Use a test Workspace account
+   with a small folder containing one plain text file.
+2. In a fresh browser session connect the account. Check the Google consent
+   screen for the intended app, account and read permission. After returning
+   to Settings, use **Check connection**. A second Simmis user should see
+   no account or mirror belonging to the first.
+3. Save that folder, approve its first refresh and preview the file. Confirm
+   the second user still sees neither the account nor its mirror. Restart
+   the host with the same key. Confirm that **Check connection** succeeds
+   without new consent. Refresh the saved mirror and leave the list open.
+4. Change the test file in Drive. After the change is visible in the API,
+   the old preview must fail. Refresh and check the new text. Repeat with
+   a shared drive if the deployment offers one.
+5. Refresh to get a fresh list. In another tab revoke the app at Google.
+   Within the one-minute list window, try opening the file. Confirm no
+   text is returned. A definitive grant rejection must remove the account
+   and its mirrors. If the list expires first, repeat the check.
+6. Reconnect and verify the previous selections are absent. Save a new
+   test mirror. Revoke the app again, then try refreshing. Confirm the
+   refresh fails and a definitive rejection removes the connection.
+   Encrypted history remains on the test host.
+
+The loopback test covers token exchange and renewal, identity, the service
+probe, browsing, version changes and previews. It cannot establish that the
+public proxy, consent screen, provider policy or a specific tenant will work.

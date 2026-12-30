@@ -439,9 +439,12 @@
                 :close-picker (swap! state update :enquiries dissoc :mirror-reply)
                 (:file-mirror :file-import :external-account :mail-connection :google-connection :refresh-gmail :mail-sync :resolve-mail)
                 (let [session (:token @link)
-                      location [:enquiries (case op :file-mirror :mirror-reply :file-import :import-reply :external-account :account-reply :mail-reply)]
+                      location [:enquiries (case op :file-mirror (if (#{:room-read :withdraw} (:action x))
+                                                                  :room-mirror-reply :mirror-reply)
+                                                 :file-import :import-reply :external-account :account-reply :mail-reply)]
                       pending (cond-> {:pending true :refresh? (= op :refresh-gmail) :id (random-uuid)
                                        :selection (if (#{:external-account :file-import :file-mirror} op) (:id x) (:selection x))}
+                                (= :room-mirror-reply (second location)) (assoc :room (:room x))
                                 (and (= op :external-account) (:address x)) (assoc :address (:address x))
                                 (#{:file-mirror :file-import} op) (assoc :grant (:revision x)))
                       send! (case op
@@ -462,7 +465,7 @@
                                (when (= op :file-mirror)
                                  (js/setTimeout
                                    #(when (identical? result (get-in @state location))
-                                      (swap! state update :enquiries dissoc :mirror-reply))
+                                      (swap! state update :enquiries dissoc (second location)))
                                    (session/mirror-timeout-ms result))))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})

@@ -44,19 +44,55 @@ async function calendar() {
 
 // The general Google emulator omits version, trashed and capabilities.
 // Serve exactly the Drive folder import contract, including denied copies.
-async function drive() {
+async function drive(firstText = 'one') {
+  let issued;
+  const identified = new Set();
+  const probed = new Set();
   let version = '1';
   const folder = (id, name) => ({id, name, mimeType:'application/vnd.google-apps.folder', trashed:false});
   const root = folder('team', 'Operations');
   const sub = {...folder('plans', 'Plans'), parents:['team']};
   const file = id => ({id, name:'meeting.txt', parents:['plans'], mimeType:'text/plain',
-    size:'3', version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
-  const server = createServer((req, res) => {
+    size:String(Buffer.byteLength(version === '1' ? firstText : 'two')), version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
+  const server = createServer(async (req, res) => {
     const {pathname, searchParams: q} = new URL(req.url, 'http://127.0.0.1');
-    const account = req.headers.authorization;
-    if (req.method !== 'GET' || !['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account) ||
-        (pathname !== '/drive/v3/drives' && q.get('supportsAllDrives') !== 'true')) return res.writeHead(403).end();
+    if (pathname === '/token' && req.method === 'POST') {
+      let raw = '';
+      for await (const part of req) raw += part;
+      const form = new URLSearchParams(raw);
+      const first = form.get('grant_type') === 'authorization_code';
+      if (form.get('client_id') !== 'test' || form.get('client_secret') !== 'fixture-secret')
+        return res.writeHead(401).end();
+      if (first ? form.get('code') !== 'test' || !/^[A-Za-z0-9_-]{43}$/.test(form.get('code_verifier')) ||
+                  form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/google'
+                : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
+        return res.writeHead(400, {'Content-Type':'application/json'}).end(JSON.stringify({error:'invalid_grant'}));
+      if (!first && !probed.has('Bearer initial')) return res.writeHead(403).end();
+      issued = first ? 'initial' : 'renewed';
+      return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({
+        access_token:issued, expires_in:3600, token_type:'Bearer',
+        scope:'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.readonly',
+        ...(first ? {refresh_token:'fixture-refresh'} : {})
+      }));
+    }
+    let account = req.headers.authorization;
+    if (req.method !== 'GET') return res.writeHead(403).end();
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    if (issued) {
+      if (account !== 'Bearer ' + issued) return res.writeHead(403).end();
+      if (pathname === '/v1/userinfo') {
+        identified.add(account);
+        return json({iss:'https://accounts.google.com', sub:'fixture', email:'ada@example.invalid', email_verified:true});
+      }
+      if (identified.has(account) && pathname === '/drive/v3/files/root' && q.get('fields') === 'id') {
+        probed.add(account);
+        return json({id:root.id});
+      }
+      if (issued !== 'renewed' || !probed.has(account)) return res.writeHead(403).end();
+      account = 'Bearer fixture';
+    }
+    if (!['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account)) return res.writeHead(403).end();
+    if (pathname !== '/drive/v3/drives' && q.get('supportsAllDrives') !== 'true') return res.writeHead(403).end();
     if (pathname === '/drive/v3/drives') {
       if (q.get('pageToken') === 'opaque-page') return json({drives:[{id:'shared',name:'Logistics'}]});
       const drives = account === 'Bearer east' ? [{id:'east',name:'East'}] : [];
@@ -97,7 +133,7 @@ async function drive() {
         if (q.get('q') === "'plans' in parents and trashed = false") return json({files:[file('notes'), file('restricted')]});
         break;
       case '/drive/v3/files/notes':
-        if (q.get('alt') === 'media') return res.end(version === '1' ? 'one' : 'two');
+        if (q.get('alt') === 'media') return res.end(version === '1' ? firstText : 'two');
         return json(file('notes'));
     }
     res.writeHead(404).end();
@@ -111,7 +147,7 @@ async function drive() {
   };
 }
 
-const fixture = await ({calendar, drive, graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
+const fixture = await ({calendar, drive, windows:() => drive('one\r\n'), graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
 const input = createInterface({input:process.stdin});
 console.log(JSON.stringify(fixture.setup));
 try {

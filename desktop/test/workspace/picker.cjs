@@ -56,7 +56,45 @@ async function run() {
     await page.getByText(/Quarterly plans · google/).waitFor();
     await confirm('Refresh private mirror');
     await button('Plans / meeting.txt').click();
-    await page.getByText('one', {exact:true}).waitFor();
+    await page.locator('pre').filter({hasText:/^one\s*$/}).waitFor();
+    if (process.argv[3] === 'hosted') {
+      await page.getByText('Propose a text change', {exact:true}).click();
+      const proposed = page.getByLabel('Proposed text');
+      assert.equal(await proposed.inputValue(), 'one\n');
+      await proposed.fill('Updated agenda\nTomorrow');
+      await button('Review text change').click();
+      await page.getByText('Updated agenda Tomorrow', {exact:true}).waitFor();
+      await page.getByText(/File ID notes/).waitFor();
+      await confirm('Approve for download');
+      const download = page.getByRole('link', {name:'Download reviewed proposal'});
+      const proposal = JSON.parse(decodeURIComponent((await download.getAttribute('href')).split(',')[1]));
+      assert.equal(proposal.after, 'Updated agenda\r\nTomorrow');
+      assert.deepEqual(proposal.path, ['Plans', 'meeting.txt']);
+      assert.ok(proposal.version);
+      assert.equal(proposal.before, undefined);
+      await confirm('Refresh private mirror');
+      await page.getByLabel('Room for this version').selectOption({label:'Operations'});
+      await button('Review room access').click();
+      await page.getByText(/Share “Quarterly plans” with Operations/).waitFor();
+      await confirm('Share this version');
+      await page.getByText(/Shared. Open the room/).waitFor();
+      await page.setViewportSize({width:1280, height:900});
+      await page.getByRole('link', {name:'Operations', exact:true}).click();
+      await button('Room settings').first().click();
+      await page.getByRole('button', {name:/^Open Quarterly plans · /}).click();
+      await button('Plans / meeting.txt').click();
+      await page.locator('pre').filter({hasText:/^one\s*$/}).waitFor();
+      page.once('dialog', dialog => dialog.accept());
+      await button('Withdraw access').click();
+      await page.getByRole('button', {name:/^Open Quarterly plans · /}).waitFor({state:'detached'});
+      await page.locator('button.shell-actor').click();
+      await page.getByText('Schedule private refreshes', {exact:true}).click();
+      await confirm('Start scheduled refresh');
+      await page.getByText(/Next check due/).waitFor();
+      await page.getByText(/Last refreshed/).waitFor({timeout:30000});
+      await button('Stop scheduled refresh').click();
+      await page.getByText('Schedule private refreshes', {exact:true}).waitFor();
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

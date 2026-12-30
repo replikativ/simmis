@@ -16,7 +16,7 @@ async function run() {
     await button('Settings').click();
     await button('Refresh private mirror').click();
     await button('Operations / Plans / meeting.txt').click();
-    await page.getByText('two', {exact:true}).waitFor();
+    await page.locator('pre').filter({hasText:/^two$/}).waitFor();
     await button('Preview import').click();
     await page.getByText(/1 skipped/).waitFor();
     await button('Review and copy to draft').click();
