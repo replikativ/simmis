@@ -592,7 +592,12 @@
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
-                  (let [[mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
+                  (let [result (if calendar?
+                                 (room-calendar/at-delivery result
+                                   (if (= uri "/observe") [:activity :data :schedule] [:schedule])
+                                   (System/currentTimeMillis))
+                                 result)
+                        [mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
                                       ["application/octet-stream" (:download result)]
                                       (encode exchange result))]
                     (case (locking fence

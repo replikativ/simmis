@@ -148,10 +148,12 @@ added there.
   room identity. Open a room for its journal and message paging.
   `room_calendar_test/only-selected-readable-rooms-compose`
   A room may have several named calendars. Current readers see each shared
-  label and its schedule. Approval, refresh and removal are independent per
-  calendar. A stale or failed source serves no events and makes the combined
-  schedule incomplete. An event never issues a
-  meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
+  label even when the calendar is empty or unavailable. Approval, refresh and
+  removal are independent per calendar. A stale or failed source serves no
+  events and makes the combined schedule incomplete. The earliest expiry
+  applies to the combined view. `room_calendar_test/named-sources-outlive-empty-event-lists`,
+  `room_calendar_test/freshness-after-sequential-reads`
+  An event never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.
   End times are exclusive. All-day dates stay fixed. Timed events can also show

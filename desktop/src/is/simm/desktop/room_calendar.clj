@@ -11,7 +11,7 @@
 (def ^:private max-age-ms 600000)
 
 (defn- fresh? [snapshot now]
-  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) max-age-ms)))
+  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) (dec max-age-ms))))
 
 (defn project [snapshot interval now]
   (if (fresh? snapshot now)
@@ -30,6 +30,11 @@
   [field sources]
   (when (seq sources)
     (let [views (map second sources)
+          labels (vec (mapcat (fn [[scope view]]
+                                (if (= field :room)
+                                  (map #(assoc % :room scope) (:sources view))
+                                  [(assoc (select-keys view [:partial? :unavailable?]) field scope)]))
+                              sources))
           times (keep :remaining-ms views)
           observed (keep :observed views)
           events (->> sources
@@ -37,12 +42,23 @@
                                 (map #(assoc % field scope :id (pr-str [scope (:id %)])) (:events view))))
                       (sort-by (juxt :from :id)) (take 201) vec)]
       (if (every? :unavailable? views)
-        {:unavailable? true}
-        (cond-> {:events (vec (take 200 events))
+        {:unavailable? true :sources labels}
+        (cond-> {:sources labels :events (vec (take 200 events))
                  :partial? (boolean (or (> (count events) 200)
                                         (some #(or (:partial? %) (:unavailable? %)) views)))}
           (seq times) (assoc :remaining-ms (apply min times))
           (seq observed) (assoc :observed (apply min observed)))))))
+
+(defn at-delivery
+  "Measure freshness after assembling the entire response. The oldest
+   observation sets the deadline, including across sequential room reads."
+  [result path now]
+  (if-let [observed (:observed (get-in result path))]
+    (let [age (- now observed)]
+      (if (<= 0 age (dec max-age-ms))
+        (assoc-in result (conj path :remaining-ms) (- max-age-ms age))
+        {:error :changed}))
+    result))
 
 (defn overview
   "The desktop supplies the current directory, never an authority from the

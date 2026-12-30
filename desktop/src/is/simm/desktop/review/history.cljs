@@ -294,24 +294,28 @@
             "Older"))))))
 
 (defn- room-filter [{:keys [directory included rooms]} scope!]
-  (el/details {:class "calendar-filter"}
-    (el/summary {} (if rooms (str (count included) " rooms selected") "Filter rooms"))
-    (el/div {:class "activity-links"}
-      (el/button {:class "thread-action" :on-click #(scope! nil nil)} "Select all")
-      (el/button {:class "thread-action" :on-click #(scope! nil [])} "Clear"))
-    (mapv (fn [{:keys [id title]}]
-            (let [selected (contains? (set included) id)]
-              (el/label {:key id}
-                (el/input {:type "checkbox" :checked selected
-                           :on-change #(scope! nil (if selected (filterv (partial not= id) included)
-                                                       (conj included id)))})
-                title))) directory)))
+  (let [selected-rooms (set included)]
+    (el/details {:class "calendar-filter"}
+      (el/summary {} (if rooms (if (= 1 (count included)) "1 room selected" (str (count included) " rooms selected")) "Filter rooms"))
+      (el/div {:class "activity-links"}
+        (el/button {:class "thread-action" :on-click #(scope! nil nil)} "Select all")
+        (el/button {:class "thread-action" :on-click #(scope! nil [])} "Clear"))
+      (mapv (fn [{:keys [id title]}]
+              (let [selected (contains? selected-rooms id)]
+                (el/label {:key id}
+                  (el/input {:type "checkbox" :checked selected
+                             :on-change #(scope! nil (if selected (filterv (partial not= id) included)
+                                                         (conj included id)))})
+                  title))) directory))))
 
-(defn view [{:keys [desk directory source mount rooms overview? cursor] :as state} dispatch!]
+(defn view [{:keys [desk directory source mount rooms overview? cursor result] :as state} dispatch!]
   (let [select! #(dispatch! [:editor :history (merge {:room (:id desk) :rooms rooms :source source} %)])
         scope! (fn [room ids]
                  (select! {:source :calendar :room room :rooms ids
-                           :cursor (when (= source :calendar) (select-keys cursor [:date :level]))}))
+                           :cursor (when (= source :calendar)
+                                     (merge (when overview? {:level "week"})
+                                            (select-keys cursor [:date :level])
+                                            (select-keys result [:date :level])))}))
         choices (cond-> [[:calendar "Calendar"] [:messages "Messages"]]
                   (seq (:memories desk)) (conj [:timeline "Memory revisions"])
                   (:run-history? desk) (conj [:runs "Runs"] [:changes "Changes"]))]

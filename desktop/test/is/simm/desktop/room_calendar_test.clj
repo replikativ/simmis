@@ -106,3 +106,28 @@
       (is (= 2 (count (distinct (map :id (:events schedule)))))))
     (is (empty? (:rows (view []))))
     (is (= ["b"] (mapv :room (:rows (view ["b"])))))))
+
+(deftest named-sources-outlive-empty-event-lists
+  (let [empty-view {:events [] :partial? false :observed 1 :remaining-ms 100}
+        unavailable {:unavailable? true}
+        mixed (calendar/combine :calendar-label [["Design" empty-view] ["Support" unavailable]])
+        lost (calendar/combine :calendar-label [["Planning" unavailable]])
+        overview (calendar/combine :room [["a" mixed] ["b" lost]])]
+    (is (:unavailable? lost))
+    (is (empty? (:events overview)))
+    (is (:partial? overview))
+    (is (= [{:room "a" :calendar-label "Design" :partial? false}
+            {:room "a" :calendar-label "Support" :unavailable? true}
+            {:room "b" :calendar-label "Planning" :unavailable? true}]
+           (:sources overview)))))
+
+(deftest freshness-after-sequential-reads
+  (let [now (atom 600000)
+        read-room (fn [{:keys [room]}]
+                    (when (= room "b") (swap! now + 900))
+                    {:schedule {:observed (if (= room "a") 1000 @now)
+                                :remaining-ms (if (= room "a") 1000 600000) :events []}})
+        result {:activity {:data (calendar/overview read-room ["a" "b"] {:rooms ["a" "b"]})}}
+        path [:activity :data :schedule]]
+    (is (= 100 (get-in (calendar/at-delivery result path @now) (conj path :remaining-ms))))
+    (is (= {:error :changed} (calendar/at-delivery result path (swap! now + 100))))))

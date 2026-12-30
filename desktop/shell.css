@@ -1042,7 +1042,8 @@
 .calendar-activity svg { max-width:100%; height:15px; }
 .calendar-agenda { margin-top:22px; }
 .calendar-agenda .calendar-heading { border-bottom:1px solid var(--mono-border); padding-bottom:10px; }
-.calendar-agenda .calendar-heading > span, .agenda-details small { color:var(--mono-text-secondary); font-size:12px; }
+.calendar-sources { display:flex; flex-wrap:wrap; gap:6px 16px; margin-block:10px; overflow-wrap:anywhere; }
+.calendar-sources, .calendar-agenda .calendar-heading > span, .agenda-details small { color:var(--mono-text-secondary); font-size:12px; }
 .activity-view .calendar-heading h3 { font-size:15px; margin:0; }
 .agenda-day { display:grid; grid-template-columns:150px minmax(0,1fr); gap:12px; padding-block:16px; border-bottom:1px solid var(--mono-border); }
 .agenda-day > strong { font-size:13px; line-height:1.6; }

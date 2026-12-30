@@ -106,13 +106,20 @@
                     (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
                       "Join room call"))))) group))))
 
-(defn- schedule [context {:keys [events partial? unavailable? observed]} dispatch!]
+(defn- schedule [context {:keys [events partial? unavailable? observed sources]} dispatch!]
   (let [days (partition-by #(dates/day (:from %)) events)]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
         (el/h3 {} (if (:desk context) "Team calendar" "Team calendars"))
         (when observed
           (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
+      (when (seq sources)
+        (el/div {:class "calendar-sources"}
+          (mapv (fn [{:keys [room calendar-label unavailable? partial?]}]
+                  (el/span {:key (pr-str [room calendar-label])}
+                    (when room (str (get-in context [:rooms room :title]) " · "))
+                    calendar-label
+                    (cond unavailable? " (unavailable)" partial? " (partial)"))) sources)))
       (cond
         unavailable? (el/p {:class "team-note" :role "status"} "Calendar unavailable. Check the connection.")
         partial? (el/p {:class "team-note" :role "status"}

@@ -37,6 +37,7 @@ async function run() {
       await agenda.getByText('Planning', {exact:true}).waitFor();
       await page.locator('.calendar-filter summary').click();
       const operations = page.getByRole('checkbox', {name:'Operations', exact:true});
+      await agenda.locator('.calendar-sources').getByText('Operations · On call', {exact:true}).waitFor();
       await operations.uncheck();
       await agenda.waitFor({state:'detached'});
       await operations.check();
@@ -48,11 +49,16 @@ async function run() {
       await page.locator('.calendar-filter').waitFor();
       assert.equal(await rooms.inputValue(), 'all');
     }
+    const period = page.getByLabel('Period', {exact:true});
+    assert.equal(await period.inputValue(), 'week');
     await rooms.selectOption(room);
     await page.getByLabel('Timeline source').waitFor();
+    assert.equal(await period.inputValue(), 'week');
     await date.fill(day);
     if (target === 'review') {
       await calendar.getByText('Design', {exact:true}).waitFor();
+      await calendar.locator('.calendar-sources').getByText('Design team', {exact:true}).waitFor();
+      assert.equal(await calendar.locator('.calendar-sources').getByText('Support').count(), 0);
       await settings();
       await button('Stop sharing calendar').click();
       await share.waitFor();
@@ -62,13 +68,12 @@ async function run() {
     await calendar.getByText('Planning', {exact:true}).waitFor();
     await calendar.getByText('Busy', {exact:true}).waitFor();
     assert.equal(await page.getByText('Private appointment').count(), 0);
-    const period = page.getByLabel('Period', {exact:true});
     const grid = calendar.getByRole('group', {name:'Calendar in UTC'});
     const cell = date => grid.getByRole('button', {name:new RegExp('^' + date)});
     const agenda = calendar.locator('.calendar-agenda');
     await agenda.getByText('06:30 – 07:30 UTC', {exact:true}).waitFor();
     await agenda.getByText(/Your time .*1 Apr.*23:30.*2 Apr.*00:30/).waitFor();
-    assert.equal(await agenda.locator('small').count(), 1);
+    assert.equal(await agenda.locator('small').filter({hasText:'Your time'}).count(), 1);
     await period.selectOption('week');
     await cell('2026-03-30').waitFor();
     assert.equal(await grid.getByRole('button').count(), 7);
