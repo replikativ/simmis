@@ -23,7 +23,7 @@
 
 (defn- purpose [row] (str (path (:id row)) "/" (hasch/uuid (content-key row))))
 
-(defn- with-store [{:keys [private-root credential-key organization-id]} binding f]
+(defn- location [{:keys [private-root credential-key organization-id]} binding]
   (check (and private-root credential-key organization-id binding))
   (let [id (hasch/uuid [::mirror organization-id binding])
         dir (io/file (.getCanonicalFile (io/file private-root)) (str "mirror-" id))
@@ -31,6 +31,30 @@
                 :store {:backend :file :path (.getPath dir) :id id}}
         scope #(str "mirror/v1/" id "/" %)]
     (check (= dir (.getCanonicalFile dir)))
+    [config scope]))
+
+(defn- read-receipts [db open]
+  (if-let [data (:mirror/cursor (d/entity db [:mirror/key "receipts"]))]
+    (edn/read-string (String. ^bytes (open "receipts" data) "UTF-8"))
+    {}))
+
+(defn attention
+  "Read only the encrypted receipts. Never create a store, open a file or
+   contact the provider to draw the workspace."
+  [{:keys [credential-key] :as host} binding]
+  (let [[config scope] (location host binding)]
+    (when (d/database-exists? config)
+      (let [conn (d/connect config)]
+        (try
+          (let [db @conn]
+            (when (d/entity db [:db/ident :mirror/key])
+              (let [receipts (read-receipts db #(sealed/unseal-bytes credential-key (scope %1) %2))]
+                (not-empty (select-keys (frequencies (map :state (vals receipts)))
+                                        [:conflict :unverified :awaiting-upload])))))
+          (finally (d/release conn)))))))
+
+(defn- with-store [{:keys [credential-key] :as host} binding f]
+  (let [[config scope] (location host binding)]
     (when-not (d/database-exists? config) (d/create-database config))
     (let [conn (d/connect config)]
       (try
@@ -44,11 +68,10 @@
               open #(sealed/unseal-bytes credential-key (scope %1) %2)
               read! #(open (purpose %) (repo/read-at conn head (path (:id %))))
               seal #(sealed/seal-bytes credential-key (scope %1) %2)
-              cursor (:mirror/cursor (d/entity @conn [:mirror/key "current"]))
-              receipts (:mirror/cursor (d/entity @conn [:mirror/key "receipts"]))]
+              cursor (:mirror/cursor (d/entity @conn [:mirror/key "current"]))]
           (check (= (some? head) (some? cursor)))
           (f {:conn conn :head head :seal seal :open open :read! read!
-              :receipts (if receipts (edn/read-string (String. ^bytes (open "receipts" receipts) "UTF-8")) {})
+              :receipts (read-receipts @conn open)
               :rows (when head (edn/read-string (String. ^bytes (open "manifest" (repo/read-at conn head "manifest")) "UTF-8")))
               :cursor (when cursor
                         (edn/read-string (String. ^bytes (sealed/unseal-bytes credential-key (scope "cursor") cursor)

@@ -12,7 +12,7 @@
                      :else :unknown))]
     (try
       (metrics/inc! :simmis_operation_failures_total {:stage stage :reason reason})
-      (log/warn ::failure "Room operation failed"
+      (log/warn ::failure "Operation failed"
                 (cond-> {:stage stage :reason reason :exception (.getName (class e))}
                   (uuid? run) (assoc :run run)
                   (string? run) (assoc :run (parse-uuid run))))

@@ -1254,6 +1254,14 @@
         (tick)
         (is (:failed? (task resumed)))
         (is (= 100 (:last-success (task resumed))))
+        (is (= 1 (:failures (task resumed))))
+        (swap! clock + mirror-sync/interval)
+        (tick)
+        (is (= 2 (:failures (task resumed))))
+        (reset! work (fn [& _] {:head "current"}))
+        (swap! clock + mirror-sync/interval)
+        (tick)
+        (is (zero? (:failures (task resumed))))
         (let [entered (promise) release (promise) delivered (promise)]
           (reset! work (fn [_ valid?]
                          (deliver entered (valid?))
@@ -1483,12 +1491,13 @@
               item (assoc target :selection {:folder "id:folder"}
                           :target {:person actor :provider :dropbox :address "ada@example.invalid"
                                    :permission :drive-read})
+              selections (atom [item])
               review (atom nil)
               online (atom true)
               host (assoc (mirror-host root)
                           :reviewing (atom #{}) :reviewers {actor #(do (reset! review (:review %)) (:id %))}
                           :external-accounts
-                          {:picker true :selections (constantly [item])
+                          {:picker true :selections (fn [_] @selections)
                            :current #(if (= :drive-read (:permission %)) read-grant @write-grant)
                            :transport (fn [account revision valid?]
                                         (is (valid?))
@@ -1497,6 +1506,9 @@
                                         (case revision "read" reader "write" writer))})
               start #(file-mirror/service host)
               service (atom (start))
+              summary (fn [person]
+                        ((:prepare! @service) person)
+                        (get-in ((:settings @service) person) [0 :sync-counts]))
               act #((:change! @service) actor (constantly true) (merge target %))
               refresh #(act {})
               preview #(act {:head (:head %) :file "id:plan"})
@@ -1540,6 +1552,15 @@
             (is (= :conflict (:publication result)))
             (is (= 1 (:unresolved result)))
             (reset! service (start))
+            (is (nil? (summary "another-person")))
+            (is (= {:conflict 1} (summary actor)))
+            (with-redefs [mirror/attention (fn [& _] (throw (AssertionError. "Read receipts twice")))]
+              (is (= {:conflict 1} (summary actor))))
+            (reset! selections [])
+            (is (nil? (summary actor)) "Withdrawing the selection removes its status")
+            (reset! selections [(assoc item :revision "new-grant")])
+            (is (nil? (summary actor)) "A new grant cannot inherit an old warning")
+            (reset! selections [item])
             (let [current (refresh)
                   file (preview current)]
               (is (= :conflict (get-in current [:files 0 :publication])))
@@ -1555,11 +1576,13 @@
                                     (throw (ex-info "Lost response" {}))) plan)]
             (is (= :unverified (:publication result)))
             (is (= 3 @uploads))
-            (reset! online true)
             (reset! service (start))
+            (is (= {:unverified 1} (summary actor)) "No provider request on restart")
+            (reset! online true)
             (let [fresh (refresh)]
               (is (= :synced (get-in fresh [:files 0 :publication])))
-              (is (= "Recovered" (:text (preview fresh)))))
+              (is (= "Recovered" (:text (preview fresh))))
+              (is (nil? (summary actor))))
             (is (= 3 @uploads)))
           ;; Write denied while the read permission and revision stay valid.
           (let [plan (propose (refresh) "Keep this too")

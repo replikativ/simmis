@@ -486,6 +486,21 @@
                      (assoc-in edited [:enquiries :drafts (layout/pane :memory "team")] {:text "Note"})]]
       (is (not (session/typing? state changed))))))
 
+(deftest attention-follows-the-current-owner-view
+  (let [summary (fn [mirrors]
+                  (let [state {:layout (layout/initial) :status :online
+                               :enquiries {:settings {:personal {:file-mirrors mirrors}}}}]
+                    (get-in (session/render-items [] state) [0 :data :attention])))
+        conflict {:sync-counts {:conflict 3} :label "private name" :address "owner@example.invalid"}]
+    (is (nil? (summary [])))
+    (is (nil? (summary [{:schedule {:failures 1}}])))
+    (is (= {:target :settings :section :mirror-status
+            :label "Check sync" :description "One private mirror needs attention."}
+           (summary [conflict])))
+    (is (= "Check sync · 2" (:label (summary [conflict {:schedule {:failures 2}}]))))
+    (doseq [counts [:unavailable {:awaiting-upload 2} {:unverified 1}]]
+      (is (= "Check sync" (:label (summary [{:sync-counts counts}])))))))
+
 (deftest sidebar-only-observes-navigation-and-authorized-listings
   (let [pane [:memory "owned" 0 "book" 2]
         rail (session/rail-key pane "/")

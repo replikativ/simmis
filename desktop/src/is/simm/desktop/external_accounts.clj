@@ -2,6 +2,7 @@
   "Host-owned account permissions. Adapters identify and check their own
    accounts. A caller must separately authorize the work and its audience."
   (:require [hasch.core :as hasch]
+            [is.simm.desktop.connector-activity :as activity]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.private-store :as private]
             [is.simm.desktop.trusted-review :as review]))
@@ -271,9 +272,17 @@
         (check (ensure! person)))
       {:settings #(call % :settings %)
        :selections #(call % :selections %)
-       :change! #(or (call %1 :change! %1 %2 %3) {:error :denied})
+       :change! (fn [actor live? data]
+                  (let [change #(or (call actor :change! actor live? data) {:error :denied})]
+                    (if (= :connect (:action data))
+                      (activity/measure! :connect change)
+                      (change))))
        :finish! (fn [path cookie query]
-                  (boolean (some (fn [s] ((:finish! s) path cookie query)) (vals @services))))
+                  (:connected?
+                    (activity/measure! :callback
+                      #(if (some (fn [s] ((:finish! s) path cookie query)) (vals @services))
+                         {:connected? true}
+                         {:connected? false :error :denied}))))
        :picker #(call %1 :picker %1 %2 %3)
        :edit-selections! #(call %1 :edit-selections! %1 %2 %3 %4)
        :current #(call (:person %) :current %)

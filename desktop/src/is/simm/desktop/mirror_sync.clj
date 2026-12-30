@@ -102,9 +102,9 @@
                   (locking fence
                     (when (valid? id task)
                       (save! id (cond
-                                  (:head result) (assoc task :last-success (now) :failed? false)
+                                  (:head result) (assoc task :last-success (now) :failed? false :failures 0)
                                   (= :busy (:error result)) (assoc task :next (+ (now) 30000))
-                                  :else (assoc task :failed? true)))
+                                  :else (-> task (assoc :failed? true) (update :failures (fnil inc 0)))))
                       (wake! (:owner task)))))))
             (dispatch! [submit!]
               ;; Reserve at most two background slots. The oldest due
@@ -132,7 +132,7 @@
                      (let [task (get roster id)
                            retry (get @failures id)]
                        (when (and (= actor (:owner task)) (= revision (:revision task)) (< (now) (:until task)))
-                         (cond-> (assoc (select-keys task [:approval :until :last-success :failed?])
+                         (cond-> (assoc (select-keys task [:approval :until :last-success :failed? :failures])
                                          :next (due id task))
                            retry (assoc :storage-error? true))))
                      {:unavailable? true})))

@@ -43,6 +43,13 @@
     :busy "An assistant or a program is still running here. Try again when it has finished."
     (str "Action refused · " (name issue))))
 
+(defn indicator [{:keys [label description target section]} dispatch!]
+  (when label
+    (el/button {:class "operation-attention" :title description
+                :on-click #(do (dispatch! [:layout :open target])
+                               (dispatch! [:editor target {:jump [section (random-uuid)]}]))}
+      label)))
+
 (defn view [{:keys [waiting working? recovered issue problem upload undo]} dispatch!]
   (when (or (and waiting (not working?)) recovered issue upload undo)
     (el/div {:class "command-status"}

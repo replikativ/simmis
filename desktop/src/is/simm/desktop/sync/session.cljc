@@ -1,6 +1,7 @@
 (ns is.simm.desktop.sync.session
   "Own transient editor state across layout and roster transitions."
   (:require [clojure.string :as str]
+            [is.simm.desktop.ui.feedback :as feedback]
             [is.simm.desktop.workspace.layout :as panes]))
 
 (defn mirror-timeout-ms [reply]
@@ -532,6 +533,7 @@
                :git-editor editor))
       :settings (assoc (select-keys q [:password-reply :account-reply :import-reply :mirror-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered])
                        :personal (get-in q [:settings :personal])
+                       :jump (:jump editor)
                        :mirror-rooms (filterv #(and (:manage-room? %) (not (:personal? %))) (:directory q)))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation :reset-reply])
                            :credit (get-in q [:settings :organization :credit])
@@ -681,6 +683,7 @@
                                          :names (cond-> (:names enquiries)
                                                   record (assoc k (:title record)))
                                          :data (assoc data
+                                                      :attention (when (zero? i) (feedback/attention (get-in enquiries [:settings :personal])))
                                                       :theme (:theme layout)
                                                       :height (get-in layout [:columns i :height])
                                                       :bottom? (contains? (:bottom layout) k)

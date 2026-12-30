@@ -5,6 +5,7 @@
             [is.simm.desktop.ui.icons :refer [icon tool]]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.ui.controls :as ui]
+            [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.ui.separator :as separator]
             [is.simm.desktop.workspace.navigation :as nav]
             [clojure.string :as str]
@@ -228,6 +229,8 @@
           (mapv #(tab layout names i selected %1 %2 dispatch!) (range) tabs)
           (when (zero? i)
             (el/div {:class "shell-tools"}
+              (el/span {:role "status" :class "operation-status"}
+                (command-status/indicator (:attention data) dispatch!))
               (when (= n 2)
                 (tool :swap "Swap columns" #(dispatch! [:layout :swap])))
               (when (and (< n 3) (or (layout/room (layout/focused layout))

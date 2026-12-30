@@ -274,6 +274,21 @@ hold the rotation. This gives neither a CPU reservation nor a response deadline.
 
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
 
+### Private connector health
+
+Compare rates for `simmis_connector_operations_total` by `stage` and
+`outcome` with the `simmis_connector_operation_seconds` histogram by stage.
+For example, compare connection starts (`connect`) with successful returns
+(`callback`), then look for failures during `mirror-browse`, `mirror-select`,
+`mirror-refresh` and `mirror-scheduled`. For `mirror-publish`, separate
+verified success (`synced`) from `conflict`, `unverified` and `awaiting-upload`.
+Duration includes time spent waiting for approval and provider responses.
+
+These are completed attempts. A person can retry or stop at any point.
+The counts cannot identify individual journeys or prove abandonment.
+Investigate exceptions by time and operation in the restricted log or journal.
+Keep account names, file paths, contents and provider responses out of labels.
+
 ### Optional local diagnostic journal
 
 Give each server a private directory on local storage with its own enforced quota

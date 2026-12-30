@@ -3,6 +3,7 @@
    conditional publishing each require their own approval."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.incident :as incident]
             [is.simm.desktop.mirror-draft :as draft]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.trusted-review :as review]
@@ -36,7 +37,7 @@
                  (try
                    (check (connected?))
                    ((:replace! source) (:selection item) replacement)
-                   (catch Exception _ :unverified))
+                   (catch Exception e (incident/report! :mirror-upload nil e) :unverified))
                  :awaiting-upload)
         fallback (case result :conflict :conflict :awaiting-upload :awaiting-upload :unverified)]
     (try
@@ -44,7 +45,7 @@
       (let [reply (refresh! actor live? item (select-keys request [:id :revision]))
             status (some #(when (= (:file display) (:id %)) (:publication %)) (:files reply))]
         (assoc reply :publication (or status :conflict)))
-      (catch Exception _ {:publication fallback}))))
+      (catch Exception e (incident/report! :mirror-verify nil e) {:publication fallback}))))
 
 (defn service [{:keys [fence external-accounts] :as host} heads preview! invalidate! refresh!]
   (let [pending (atom {})
