@@ -9,17 +9,22 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
-        org.replikativ/dvergr {:mvn/version "0.2.463" :exclusions [org.replikativ/geschichte]}
-        org.replikativ/spindel {:mvn/version "0.2.237"}
+        org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
+                               :git/sha "2706320cced231e0873fa3f6110b423bb0c31fdd"
+                               :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
+        org.replikativ/spindel {:git/url "https://github.com/replikativ/spindel.git"
+                                :git/sha "63be33508fce3c10271676b29409d54cc0fc61a8"}
         org.replikativ/yggdrasil {:mvn/version "0.5.68"}
-        org.replikativ/datahike {:mvn/version "0.8.2083"}
+        org.replikativ/datahike {:git/url "https://github.com/replikativ/datahike.git"
+                                 :git/sha "83796de350c410b6c43c8bf2beae44aad8ea998f"
+                                 :exclusions [is.simm/partial-cps]}
         org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.9"}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
         is.simm/sheet {:local/root "../sheet"}
         org.replikativ/katzen {:mvn/version "0.1.12"}
-        org.replikativ/foerster {:mvn/version "0.2.171"}
+        org.replikativ/foerster {:mvn/version "0.2.172" :exclusions [org.replikativ/spindel]}
         org.replikativ/sci {:mvn/version "0.15.60-replikativ.7"}
         clj-kondo/clj-kondo {:git/url "https://github.com/replikativ/clj-kondo.git"
                              :git/sha "6d0233ebd60ab86bc5d1ea24fd54af7e273d9fc9"
