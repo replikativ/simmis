@@ -53,3 +53,19 @@ tests:
           - exp_labels: {instance: remote, severity: now}
             exp_annotations: {summary: "remote has rooms blocking new model Runs pending recovery"}
       - {eval_time: 4m, alertname: RoomsBlocked, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'simmis_work_oldest_seconds{instance="a",phase="due"}'
+        values: '301+60x5 0'
+      - series: 'simmis_work_oldest_seconds{instance="b",phase="answer"}'
+        values: '600+60x6'
+      - series: 'simmis_work_oldest_seconds{instance="b",phase="review"}'
+        values: '600+60x6'
+    alert_rule_test:
+      - {eval_time: 4m, alertname: ScheduleOverdue, exp_alerts: []}
+      - eval_time: 5m
+        alertname: ScheduleOverdue
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today, phase: due}
+            exp_annotations: {summary: "A scheduled activity on a remains overdue. Check the room clock."}
+      - {eval_time: 6m, alertname: ScheduleOverdue, exp_alerts: []}

@@ -88,6 +88,7 @@
     :request-changed (update-in s [:requests request] merge offer)
     :answer-request (let [{:keys [memory action] :as row} (get-in s [:requests request])]
                       (cond-> (assoc-in s [:requests request] (merge row outcome))
+                        (:pending-answers s) (update :pending-answers dissoc request)
                         allow (assoc-in [:allowed [memory action]] allow)))
     :withdraw-permission (update s :allowed dissoc [memory action])))
 

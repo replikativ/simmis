@@ -181,7 +181,13 @@ while the first server is stopped. It does not measure interactive performance u
 Run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --journal` separately with a matching
 checkout. It mounts a test initializer in the two disposable servers, fills only the first server's
 8 MiB temporary journal, then checks message delivery, loss counters, isolation and recovery.
-Neither rehearsal changes a running installation.
+For the combined check, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --pressure`.
+It prints elapsed milliseconds for eight posts and eight saves per installation before and during
+two CPU loops in separate guest accounts on A, each holding 64 MiB. It exercises a local scheduled observation,
+the journal check, and a restart of A with receipt replay and file readback. This is a smoke test,
+not a throughput target. To inspect the synthetic events later, export
+`SIMMIS_TEST_JOURNALS=$(mktemp -d)` before the check. It leaves a copy under `a/` and `b/`.
+The checks only change the disposable installations.
 
 ## Keep it running
 
@@ -219,6 +225,20 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
 - `konserve_operation_errors_total` growing at all.
 - `simmis_log_total` with the level `error` growing at all, or `warn` much faster than usual. It counts by kind, such as
   `is.simm.desktop.server/request`. The text is only in the log of the server, because it can tell what people wrote.
+
+Use `simmis_work{phase="…"}` for counts and `simmis_work_oldest_seconds` for ages on open rooms.
+A worker moves through `prepare`, `execute` (including model and tool calls), optional `helpers`,
+`record`, optional `publish`, `settle` and optional `evaluate`. The other phases count separate
+obligations. Do not add them up as a Run count.
+
+- `answer` counts published requests still awaiting a person. `recovery` counts rooms blocked by a failure.
+- `source` measures an active scheduled read. Schedule ages measure lateness from the next effective
+  check. A wiki waiting for review, capacity or a configuration change is reported under `review`,
+  `capacity` or `held`. Other overdue checks appear under `due`. The alert requires more than
+  five minutes of lateness for five consecutive minutes.
+- Check increases in `simmis_operation_failures_total` by `stage` and `reason`, then look for
+  `is.simm.desktop.incident/failure` in that instance's journal at the same time. Repeated clock
+  faults are logged on transition. The counts do not establish whether an effect took place.
 
 The others are those of [Datahike](https://github.com/replikativ/datahike/blob/main/doc/http-routes.md#prometheus-metrics) and of Java.
 
@@ -261,6 +281,20 @@ This scans retained EDN files. A rotation can remove older files during the scan
   (journal/project-reduce (System/getenv "SIMMIS_DIAGNOSTICS_DIR")
                           (- end 3600000) end [[:kind] [:stage] [:reason]]
                           (fn [counts key] (update counts key (fnil inc 0))) {}))
+```
+
+For repeated queries use the [logging project](https://github.com/replikativ/logging)
+with `clojure -M:lmdb` on the operator machine. Give each journal a separate, existing, private
+local cache directory outside the instance quota. Read a local journal or a local copy.
+Only the operator process needs LMDB. The first reduction builds the cache and later calls
+refresh it, including removal of rotated segments.
+
+```clojure
+(require '[replikativ.logging.index :as index])
+(index/project-reduce (System/getenv "SIMMIS_DIAGNOSTICS_DIR")
+                      (System/getenv "SIMMIS_LOG_CACHE")
+                      0 Long/MAX_VALUE [[:kind] [:stage] [:reason]]
+                      (fn [counts key] (update counts key (fnil inc 0))) {})
 ```
 
 ### With charts and alerts in Telegram

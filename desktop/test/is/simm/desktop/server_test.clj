@@ -28,6 +28,7 @@
             [is.simm.desktop.large :as large]
             is.simm.desktop.link-card-test
             [is.simm.desktop.operations :as operations]
+            [is.simm.desktop.requests :as requests]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
             [is.simm.desktop.room-calendar :as calendar]
@@ -172,6 +173,30 @@
       (let [text (samples)]
         (is (not-any? #(str/includes? text (str %)) ids)))
       (finally (end!)))))
+
+(deftest outstanding-work-has-bounded-labels
+  (let [now (System/currentTimeMillis)
+        models {:active (atom {:run "private" :phase :execute :since-ns (System/nanoTime)})
+                :blocked? (atom false) :recovery-since (atom nil)}
+        state (atom {:turns {"private" {:requests ["ask"] :ended (- now 9000)}}
+                     :requests {"ask" {:status :open}}})
+        desk {:state state :models models}
+        sample #(let [rows (#'health/samples "." {:sessions (atom {}) :streams (atom {})
+                                                 :desks (constantly {"room" desk})})]
+                   (into {} (for [{:keys [name labels value]} rows] [[name (:phase labels)] value])))]
+    (is (zero? (get (sample) [:simmis_work "answer"])))
+    (swap! state turn/fold {:op :model-published :run "private"})
+    (is (= 1 (get (sample) [:simmis_work "answer"])))
+    (is (<= 9 (get (sample) [:simmis_work_oldest_seconds "answer"])))
+    (swap! state requests/project {:op :answer-request :request "ask" :outcome {:status :done}})
+    (is (zero? (get (sample) [:simmis_work "answer"])))
+    (#'turn/phase! desk "other" :publish)
+    (is (= 1 (get (sample) [:simmis_work "execute"])))
+    (doseq [phase [:record :publish :settle :evaluate]]
+      (#'turn/phase! desk "private" phase)
+      (is (= 1 (get (sample) [:simmis_work (name phase)]))))
+    (#'turn/block! models)
+    (is (= 1 (get (sample) [:simmis_work "recovery"])))))
 
 (deftest model-progress-is-sampled-without-room-labels
   (let [active (atom {:run "test" :progress-ns (- (System/nanoTime) 3000000000) :waiting-for-helpers? true})

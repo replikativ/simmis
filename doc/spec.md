@@ -943,7 +943,9 @@ What makes a simulation something that others can build on:
   Reject a configuration that leaves no room for the server. Limits do not guarantee a minimum
   share for a room. Keep accounting and admission independent of diagnostics.
   `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
-  checks that a post keeps its receipt over a restart. No test of competing rooms under memory pressure.
+  checks that a post keeps its receipt over a restart. With `--pressure` it also checks concurrent
+  writes under guest load, loss and recovery of diagnostics, scheduled work and a saved file after
+  restart. **Gap:** no proof of fair scheduling between rooms in the same instance.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
@@ -957,14 +959,21 @@ What makes a simulation something that others can build on:
   the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
   Silence alone never declares a failure.
   `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
-* **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
+* **O3** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
   waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
   recording the result and settling its cost. A scheduled task is overdue only while enabled and due.
-  Report the age of outstanding work, including work that never finishes.
-* **O4 Planned** For an operational failure, count the operation and a bounded reason in the component
+  Sample open desks without acquiring the room lock, opening a Memory or replaying history.
+  Report elapsed time in a worker phase, time since publication of an unanswered request
+  (using the recorded result time), and lateness from the effective schedule including idle wakeups.
+  A source read is outstanding only on the clock performing it. A lost result never restarts a read.
+  `server_test/outstanding-work-has-bounded-labels`, `automation_test/scheduled-waits`.
+  **Gap:** the execution phase includes model transport and tools. Dvergr does not signal those
+  boundaries separately here.
+* **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
-  people, files and Runs. **Gap:** Datahike metrics still include database ids.
+  people, files and Runs. `diagnostics_test/independent-journals`. **Gap:** Datahike metrics still
+  include database ids. Other operations do not all classify failures yet.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
   read rooms, repeat actions or spend money.
 * **O8** An instance can keep a local diagnostic journal on a separate volume. The journal

@@ -7,6 +7,7 @@
             [datahike.connections :as connections]
             [datahike.metrics :as database]
             datahike.writer
+            [is.simm.desktop.automation :as automation]
             [is.simm.desktop.large :as large]
             [konserve.core :as k]
             [konserve.metrics :as store]
@@ -70,12 +71,28 @@
               [(max 0 (- (parse-long (text (io/file group "memory.current"))) idle)) limit])))
         (groups)))
 
+(defn- outstanding [desk now]
+  (let [s (some-> desk :state deref)
+        service (some-> desk :monitor-service deref)
+        since (some-> desk :models :recovery-since deref)]
+    (concat
+     (when since [[:recovery (/ (max 0 (- now since)) 1000.0)]])
+     (for [[kind at] (concat (automation/outstanding s service now)
+                             (map #(vector :answer %) (vals (:pending-answers s))))]
+       [kind (/ (max 0 (- now (or at now))) 1000.0)]))))
+
 (defn- run-summary [desks]
   ;; Sample the running workers, without opening a room or reading its journal.
-  (let [models (keep :models (vals (desks)))
-        active (keep #(deref (:active %)) models)
-        now (System/nanoTime)]
-    {:blocked (count (filter #(deref (:blocked? %)) models))
+  (let [rooms (vals (desks))
+        models (keep :models rooms)
+        active (into [] (keep #(deref (:active %))) models)
+        now (System/nanoTime)
+        ms (System/currentTimeMillis)
+        workers (for [worker active]
+                  [(if (:waiting-for-helpers? worker) :helpers (:phase worker :execute))
+                   (/ (max 0 (- now (or (:since-ns worker) now))) 1e9)])]
+    {:work (group-by first (concat workers (mapcat #(outstanding % ms) rooms)))
+     :blocked (count (filter #(deref (:blocked? %)) models))
      :active (count active)
      :waiting (count (filter :waiting-for-helpers? active))
      :quiet (reduce max 0 (for [worker active :let [at (:progress-ns worker)] :when at]
@@ -85,7 +102,7 @@
   (let [[left total] (spare path)
         gauge (fn [name help value] {:name name :type :gauge :help help :labels {} :value value})
         [used limit] (memory)
-        {:keys [blocked active waiting quiet]} (when desks (run-summary desks))]
+        {:keys [blocked active waiting quiet work]} (when desks (run-summary desks))]
     (cond-> [(gauge :simmis_disk_free_bytes "What is left of the disk with the data" left)
              (gauge :simmis_disk_size_bytes "The size of that disk" total)
              (gauge :simmis_sessions "People and programs signed in" (count @sessions))
@@ -94,6 +111,13 @@
                   (gauge :simmis_runs_active "Active top-level model workers, including those waiting for helpers" active)
                   (gauge :simmis_runs_waiting_for_helpers "Active model workers waiting for helpers" waiting)
                   (gauge :simmis_run_silence_seconds "Longest time since a model worker started or reported activity" quiet))
+      desks
+      (into (for [phase [:prepare :execute :helpers :record :publish :settle :evaluate
+                         :answer :recovery :due :source :capacity :review :held]
+                  :let [rows (get work phase)]
+                  sample [(gauge :simmis_work "Current work and outstanding waits by phase" (count rows))
+                          (gauge :simmis_work_oldest_seconds "Age of oldest work in phase" (reduce max 0 (map second rows)))]]
+              (assoc sample :labels {:phase (name phase)})))
       diagnostic-stats
       (into (let [{:keys [alive? queued written dropped failures handler-failures]} (diagnostic-stats)
                   counter (fn [name help value] (assoc (gauge name help value) :type :counter))]
@@ -119,6 +143,7 @@
   []
   (database/describe!)
   (store-metrics/describe!)
+  (metrics/describe! :simmis_operation_failures_total {:type :counter :help "Room failures by operation and bounded reason"})
   (metrics/describe! :simmis_runs_total {:type :counter :help "Execution outcomes before publication and settlement"})
   (metrics/describe! :simmis_log_total {:type :counter :help "Warnings and errors in the log, by kind"})
   ;; Group before the registry allocates a histogram per store and operation.
