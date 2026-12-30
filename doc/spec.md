@@ -236,6 +236,7 @@ added there.
   people who join later. Confirm a connection with the current Simmis password
   and sign in with the provider. For a person paired under D1, the terminal
   must approve instead. A failed or missing terminal cannot be bypassed.
+  Accept the callback only on the path registered for that provider.
   The verified primary address must match. Each permission belongs to its
   owner and a stable provider identity. Renewal can replace a credential
   without replacing the grant or resurrecting a disconnected account.
@@ -272,10 +273,12 @@ added there.
   while other accounts stay available. Leaving Settings clears previews.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   No room, Git, agent, simulation or write access. Keeping an independent
-  copy still requires R12. Drive is available with a personal connection.
-  Microsoft and Dropbox exercise the same picker and mirror contract
-  offline. A folder refresh must stay within its selected subtree and
+  copy still requires R12. Google Drive and Dropbox are available with
+  personal connections. Dropbox checks current visibility even when
+  its change cursor is quiet. Microsoft exercises the same contract offline. A folder refresh must stay within its selected subtree and
   reject an incomplete listing or a change during transfer.
+  `workspace_google_test/dropbox-oauth-through-local-service`,
+  `workspace_google_test/dropbox-rechecks-identity-permission-and-sharing`,
   `workspace_google_test/folder-pickers-follow-provider-identities`,
   `workspace_google_test/folder-inventories-reject-unrelated-results`,
   `workspace_google_test/choose-private-mirrors-without-host-mappings`,

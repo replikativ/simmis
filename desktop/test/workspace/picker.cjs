@@ -40,7 +40,7 @@ async function run() {
     const link = page.getByRole('link', {name:'Continue to Google as more@example.invalid'});
     const url = new URL(await link.getAttribute('href'));
     assert.equal(url.origin, 'https://accounts.google.com');
-    assert.equal(url.searchParams.get('redirect_uri'), 'https://desk.invalid/connections/callback');
+    assert.equal(url.searchParams.get('redirect_uri'), 'https://desk.invalid/connections/callback/google');
     assert.match(url.searchParams.get('scope'), /drive\.readonly/);
     await button('Choose a drive or folder').click();
     await page.locator('.mirror-choices button').first().waitFor();

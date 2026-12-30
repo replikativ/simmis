@@ -20,6 +20,7 @@
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.external-accounts :as external]
+            [is.simm.desktop.connector-http :as connector-http]
             [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.health :as health]
             [is.simm.desktop.model-turn :as turn]
@@ -1373,10 +1374,8 @@
                   :permission :mail-read :client-id "test" :client-secret "private"})
         status (atom 503)
         open! #((:open! adapter) "example" (constantly true))]
-    (with-redefs [connection/exchange!
-                  (fn [_]
-                    (#'connection/check-exchange! @status true
-                     (java.io.ByteArrayInputStream. (json/write-value-as-bytes {:error "invalid_grant"}))))]
+    (with-redefs [connector-http/request!
+                  (fn [& _] {:status @status :body (json/write-value-as-bytes {:error "invalid_grant"})})]
       (is (thrown? Exception (open!)))
       (reset! status 400)
       (is (= {:retired? true} (open!))))))
@@ -1418,7 +1417,7 @@
                                                 (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada)
                                                 {:action :connect :id (:id (item))})
                                cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))]
-                           (is (str/includes? (first (proxy-request port (str "/connections/callback?" (:url (edn/read-string body)))
+                           (is (str/includes? (first (proxy-request port (str "/connections/callback/example?" (:url (edn/read-string body)))
                                                       (str "Cookie: " cookie) nil)) "/connections/connected"))))
               change #(post "/room-calendar" %1 %2)
               start #(change ada {:room room :revision (:revision (item))})]
@@ -1535,7 +1534,7 @@
                           [(second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
                            (second (re-find #"[?&]state=([^&]+)" url))]))
                 finish (fn [[cookie state]]
-                         (first (proxy-request port (str "/connections/callback?code=one&state=" state)
+                         (first (proxy-request port (str "/connections/callback/google?code=one&state=" state)
                                                (str "Cookie: " cookie) nil)))]
             (is (= 4 (count items)))
             (is (some? other))
@@ -1600,7 +1599,7 @@
                 offers [(assoc adapter :permission :read) (assoc adapter :permission :post)]
                 {:keys [change! finish! settings revision transport]} (external/service host root key offers)
                 start #(change! actor (fn [] @live) {:id (:id (nth (settings actor) %)) :action :connect})
-                finish #(finish! (:cookie %) (:url %))
+                finish #(finish! "/connections/callback/example" (:cookie %) (:url %))
                 target (assoc (first offers) :subject "73")]
             (let [attempt (start 0)]
               (reset! live false)
@@ -1672,7 +1671,7 @@
                 {:keys [settings change! finish!] :as accounts} (external/service h root key [adapter])
                 item #(first (settings actor))
                 connect! #(let [{:keys [url cookie]} (change! actor (constantly true) {:action :connect :id (:id (item))})]
-                            (is (finish! cookie url)))
+                            (is (finish! "/connections/callback/google" cookie url)))
                 remove! #(change! actor (constantly true) (assoc (select-keys (item) [:id :revision]) :action :remove))
                 offer (assoc (select-keys sample-mail [:address :provider :folder :google-account])
                              :file (str (io/file root "copy")) :sync {:connection true})]

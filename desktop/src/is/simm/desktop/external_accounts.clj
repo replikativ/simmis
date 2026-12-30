@@ -57,7 +57,7 @@
           entries (atom (into {} (map (juxt :id identity)) initial))
           _ (check (= (count initial) (count @entries)))
           pending (atom {})
-          redirect (str origin "/connections/callback")
+          callback #(str "/connections/callback/" (name (:provider %)))
           now #(System/currentTimeMillis)]
       (letfn [(epoch [actor]
                 (let [db @organization id (parse-uuid actor)]
@@ -184,7 +184,7 @@
                       (fn [{:keys [epoch]}]
                         (let [cookie (str (random-uuid))
                               state (str (random-uuid))
-                              {:keys [url challenge]} (begin redirect state)]
+                              {:keys [url challenge]} (begin (str origin (callback entry)) state)]
                           (swap! pending assoc actor {:cookie cookie :state state :entry entry :epoch epoch
                                                       :challenge challenge :live? live? :available? available? :until (+ (now) 300000)})
                           {:url url :cookie cookie})))
@@ -195,7 +195,7 @@
                       (wake! actor)
                       {:changed true})
                     :check (do (open! entry revision live?) {:checked revision}))))
-              (finish! [cookie query]
+              (finish! [path cookie query]
                 (try
                   (let [[actor {:keys [state entry challenge live? available? until] generation :epoch}]
                         (locking fence
@@ -203,6 +203,7 @@
                             (some (fn [[actor attempt]]
                                     ;; A late redirect carries the newest browser cookie.
                                     (when (and (= cookie (:cookie attempt))
+                                               (= path (callback (:entry attempt)))
                                                (= (:state attempt) ((get-in attempt [:entry :callback-state]) query)))
                                       (swap! pending update actor dissoc :cookie :challenge)
                                       [actor attempt]))
@@ -214,7 +215,7 @@
                     (try
                       (check (valid?))
                       (let [{:keys [subject credential]}
-                            ((:complete! entry) redirect state challenge query valid?)]
+                            ((:complete! entry) (str origin path) state challenge query valid?)]
                         (locking fence
                           (check (and subject credential (valid?)))
                           ((:save! entry) {:revision (str (random-uuid)) :binding (:binding entry)
@@ -271,8 +272,8 @@
       {:settings #(call % :settings %)
        :selections #(call % :selections %)
        :change! #(or (call %1 :change! %1 %2 %3) {:error :denied})
-       :finish! (fn [cookie query]
-                  (boolean (some (fn [s] ((:finish! s) cookie query)) (vals @services))))
+       :finish! (fn [path cookie query]
+                  (boolean (some (fn [s] ((:finish! s) path cookie query)) (vals @services))))
        :picker #(call %1 :picker %1 %2 %3)
        :edit-selections! #(call %1 :edit-selections! %1 %2 %3 %4)
        :current #(call (:person %) :current %)

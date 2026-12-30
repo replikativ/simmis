@@ -522,10 +522,10 @@
       {:error :denied})
     (catch Exception _ {:error :denied})))
 
-(defn- callback! [connector ^HttpExchange exchange prefix]
+(defn- callback! [finish! ^HttpExchange exchange prefix]
   (let [cookie (some->> (.getFirst (.getRequestHeaders exchange) "Cookie")
                         (re-find (re-pattern (str "(?:^|; *)__Host-simmis-" prefix "=([0-9a-f-]{36})(?:;|$)"))) second)
-        ok? ((:finish! connector) cookie (.getRawQuery (.getRequestURI exchange)))]
+        ok? (finish! cookie (.getRawQuery (.getRequestURI exchange)))]
     (doto (.getResponseHeaders exchange)
       (.set "Referrer-Policy" "no-referrer")
       (.set "Content-Security-Policy" "default-src 'none'")
@@ -810,10 +810,10 @@
         (nil? origin) (reply! exchange 403 {})
         (and (= method "GET") (:gmail-connector host) (= origin (:origin host))
              (= uri "/google/callback"))
-        (callback! (:gmail-connector host) exchange "google")
+        (callback! (:finish! (:gmail-connector host)) exchange "google")
         (and (= method "GET") (:external-accounts host) (= origin (:origin host))
-             (= uri "/connections/callback"))
-        (callback! (:external-accounts host) exchange "connections")
+             (re-matches #"/connections/callback/[a-z-]+" uri))
+        (callback! (partial (:finish! (:external-accounts host)) uri) exchange "connections")
         (and (= method "GET") (:external-accounts host) (#{"/connections/connected" "/connections/failed"} uri))
         (respond! exchange 200 "text/plain; charset=utf-8"
                   (.getBytes (if (= uri "/connections/connected")

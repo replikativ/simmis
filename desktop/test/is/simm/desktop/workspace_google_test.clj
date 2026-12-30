@@ -1,6 +1,8 @@
 (ns is.simm.desktop.workspace-google-test
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
+            [is.simm.desktop.connector-http :as http]
+            [is.simm.desktop.dropbox-connection :as dropbox-connection]
             [is.simm.desktop.google-connection :as connection]
             [is.simm.desktop.organization :as org]
             [clojure.java.io :as io]
@@ -161,7 +163,7 @@
                 (let [[headers body] (account! {:action :connect :id (:id (item)) :address address})
                       cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
                       state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
-                  (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=ok&state=" state)
+                  (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback/google?code=ok&state=" state)
                                               (str "Cookie: " cookie) nil)) "/connections/connected")))
                 (is (:changed (choose! #(post "/file-mirror" ada %) (item) [0] "Plans")))
                 (let [offer (first (imports ada))
@@ -431,7 +433,7 @@
                         [headers body] (account! {:action :connect :id (:id template) :address (address account)})
                         cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
                         state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
-                    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=" account "&state=" state)
+                    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback/google?code=" account "&state=" state)
                                                 (str "Cookie: " cookie) nil)) "/connections/connected"))))
                 (doseq [[account steps drive] [["east" [1] "east"] ["east" [:more 0] "shared"]
                                                ["west" [:more 0] "shared"]]]
@@ -514,7 +516,7 @@
                                  state (second (re-find #"[?&]state=([^&]+)" (or (:url (edn/read-string body)) "")))]
                              (if cookie
                                (str/includes? (first (#'server/proxy-request port
-                                                       (str "/connections/callback?code=" code "&state=" state)
+                                                       (str "/connections/callback/google?code=" code "&state=" state)
                                                        (str "Cookie: " cookie) nil)) "/connections/connected")
                                (:error (edn/read-string body)))))
                     account #(some (fn [a] (when (= (address %) (:address a)) (target a))) (accounts))
@@ -621,7 +623,7 @@
                                      {:action :connect :id (:id (account)) :address "ada@example.invalid"})
                     cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
                     state (second (re-find #"state=([a-f0-9-]+)" (:url (edn/read-string body))))]
-                (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?state=" state)
+                (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback/" provider "?state=" state)
                                             (str "Cookie: " cookie) nil)) "/connections/connected"))
                 (let [target (select-keys (account) [:id :revision])
                       browse #(mirror! (merge target {:action :browse} %))
@@ -779,7 +781,10 @@
                 (let [[headers body] (connect ada template "correct horse")
                       cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
                       state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
-                  (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=ok&state=" state)
+                  (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback/dropbox?code=ok&state=" state)
+                                              (str "Cookie: " cookie) nil)) "/connections/failed"))
+                  (is (empty? @renewed))
+                  (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback/google?code=ok&state=" state)
                                               (str "Cookie: " cookie) nil)) "/connections/connected")))
                 (let [before (first-account post ada)
                       request (assoc (target before) :action :browse)]
@@ -811,3 +816,84 @@
                         (is (:page (post "/file-mirror" ada (assoc (target (first-account post ada)) :action :browse))))
                         (is (= "replacement" (last @renewed)))
                         (is (= ["Quarterly plans"] (mapv :label (:file-mirrors (settings post ada)))))))}))))))
+
+(defn- local-provider [port hosts]
+  (fn [^java.net.URI uri]
+    (when-not (hosts (.getHost uri)) (throw (ex-info "Unexpected endpoint" {})))
+    (.openConnection (.toURL (java.net.URI. (str "http://127.0.0.1:" port (.getRawPath uri)
+                                               (when-let [q (.getRawQuery uri)] (str "?" q))))))))
+
+(defn- signed-in-source [client]
+  (let [offer ((:for-person client) (str (random-uuid)))
+        entry ((:for-address offer) "ada@example.invalid")
+        redirect (str "https://desk.invalid/connections/callback/" (name (:provider entry)))
+        {:keys [url challenge]} ((:begin entry) redirect "test-state")
+        valid? (constantly true)
+        finish #((:complete! entry) redirect "test-state" challenge % valid?)]
+    (is (not (str/includes? url "fixture-secret")))
+    (is (str/includes? url "code_challenge_method=S256"))
+    (is (thrown? Exception (finish "code=test&state=other")))
+    (let [{:keys [subject credential]} (finish "code=test&state=test-state")
+          result ((:open! entry) credential valid?)]
+      (is (seq credential))
+      (is (= subject (:subject result)))
+      (is (:retired? ((:open! entry) "revoked" valid?)))
+      (:transport result))))
+
+(deftest dropbox-oauth-through-local-service
+  (with-provider "dropbox"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"api.dropboxapi.com" "content.dropboxapi.com"})]
+        (let [client (dropbox-connection/client {:permission :drive-read :client-id "test"
+                                                  :client-secret "fixture-secret"})
+              source (signed-in-source client)
+              browse (:browse! source)
+              folder (get-in (browse {:root true} "folders") [:choices 0 :selection])
+              scan (partial (:mirror! source) folder)
+              host (mirror-host root)
+              live (constantly true)
+              start (mirror/refresh! host :test scan live)
+              read! #(mirror/preview host :test scan live (:head start) "id:plan")]
+          (is (= {:folder "id:folder"} folder))
+          (is (= "one" (:text (read!))))
+          (advance!)
+          (is (thrown? Exception (read!))))))))
+
+(deftest dropbox-rechecks-identity-permission-and-sharing
+  (let [client (dropbox-connection/client {:permission :drive-read :client-id "test" :client-secret "secret"})
+        entry ((:for-address ((:for-person client) "person")) "ada@example.invalid")
+        reply {:access_token "access" :scope "account_info.read files.metadata.read files.content.read"
+               :account_id "dbid:ada" :token_type "bearer" :expires_in 3600}
+        verify (fn [token email]
+                 (with-redefs [http/exchange! (fn [& _] token)
+                               http/request! (fn [& _]
+                                               {:status 200 :body (json/write-value-as-bytes
+                                                                   {:email_verified true :email email :account_id "dbid:ada"})})]
+                   ((:open! entry) "credential" (constantly true))))]
+    (let [live (atom true)]
+      (with-redefs [http/exchange! (fn [& _] (reset! live false) (assoc reply :scope "account_info.read"))
+                    http/request! (fn [& _] (is false "No account lookup after sign-out"))]
+        (is (:retired? ((:open! entry) "credential" #(deref live))))))
+    (is (:retired? (verify reply "wrong@example.invalid")))
+    (is (:retired? (verify (assoc reply :account_id "dbid:other") "ada@example.invalid")))
+    (is (:retired? (verify (update reply :scope str " files.content.write") "ada@example.invalid"))))
+  (let [folder {:id "id:team" (keyword ".tag") "folder" :name "Team"
+                :path_lower "/team" :path_display "/Team" :sharing_info {:shared_folder_id "1"}}
+        request (fn [path _]
+                  (if (= path "/2/files/get_metadata") (assoc folder :status 200)
+                    {:status 200 :entries [folder] :has_more false}))
+        source (dropbox/transport request nil)]
+    (is (empty? (:choices ((:browse! source) {:root true} nil))))
+    (is (thrown? Exception ((:mirror! source) {:folder "id:team"} nil))))
+  (let [visible (atom true)
+        file {(keyword ".tag") "file" :id "id:plan" :name "plan" :path_lower "/plan"
+              :path_display "/plan" :rev "1" :size 3 :is_downloadable true}
+        request (fn [_ {:keys [cursor]}]
+                  {:entries (if (or cursor (not @visible)) [] [file]) :cursor "quiet" :has_more false :status 200})
+        scan (partial (:mirror! (dropbox/transport request nil)) {:root true})
+        first-read (scan nil)
+        checkpoint ((:finish! first-read))]
+    (is (= "id:plan" (get-in first-read [:rows 0 :id])))
+    (reset! visible false)
+    (is (thrown? Exception ((:finish! first-read))))
+    (is (empty? (:rows (scan checkpoint))))))

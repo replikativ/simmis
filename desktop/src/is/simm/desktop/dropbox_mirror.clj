@@ -1,6 +1,6 @@
 (ns is.simm.desktop.dropbox-mirror
   "Dropbox v2. Follow a connected account or folder, without mounted folders.
-   Injected read transport only. No live account offer yet."
+   The account adapter supplies the verified read transport."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]))
 
@@ -20,7 +20,8 @@
       (assoc nodes path_lower
              (merge {:id id :name name :folders (vec (butlast (rest (str/split path_display #"/"))))}
                     (cond
-                      (not (true? is_downloadable)) {:skipped :restricted}
+                      (or (get-in entry [:sharing_info :parent_shared_folder_id])
+                          (not (true? is_downloadable))) {:skipped :restricted}
                       (not (and (nat-int? size) (<= size files/max-bytes))) {:skipped :size}
                       :else {:max-bytes size :version rev}))))))
 
@@ -28,10 +29,16 @@
   (check (and (string? s) (re-matches #"id:[a-zA-Z0-9_-]+" s)))
   s)
 
+(defn- private-folder? [entry]
+  ;; include_mounted_folders=false hides descendants, but the mount
+  ;; itself may still be listed. Recheck by ID after moves as well.
+  (and (= "folder" (get entry (keyword ".tag")))
+       (nil? (:sharing_info entry)) (nil? (:shared_folder_id entry))))
+
 (defn- directory [request id]
   (let [{:keys [status path_lower path_display] :as dir}
         (request "/2/files/get_metadata" {:path (folder-id id)})]
-    (check (and (= 200 status) (= id (:id dir)) (= "folder" (get dir (keyword ".tag")))
+    (check (and (= 200 status) (= id (:id dir)) (private-folder? dir)
                 (every? #(and (string? %) (str/starts-with? % "/") (> (count %) 1))
                         [path_lower path_display])))
     dir))
@@ -54,7 +61,7 @@
                                     (string? path_lower) (= (or (:path_lower dir) "") (subs path_lower 0 (str/last-index-of path_lower "/")))
                                     (= path_display (str (:path_display dir) "/" name))))
                         {:name name :selection {:folder (folder-id id)}})
-                      (filter #(= "folder" (get % (keyword ".tag"))) entries))})))
+                      (filter private-folder? entries))})))
 
 (defn- listing [request path prefix cursor]
   (loop [token (:token cursor) nodes (or (:nodes cursor) {}) seen #{}]
@@ -89,9 +96,11 @@
                       (do (check (= ancestors (take depth folders)))
                           [(:id row) (assoc row :folders (vec (drop (dec depth) folders)))]))))))
 
-(defn- scan [request download selection cursor]
+(defn- scan [request download selection _cursor]
   (let [read! #(if (= selection {:root true}) (listing request "" "/" %) (subtree request (:folder selection)))
-        {:keys [nodes] :as current} (read! cursor)]
+        ;; An unchanged cursor does not establish continued sharing rights.
+        ;; Rebuild from current metadata before accepting a cached version.
+        {:keys [nodes] :as current} (read! nil)]
     {:rows (vec (vals nodes))
      :download! (fn [{:keys [id version max-bytes]}]
                   (let [{:keys [metadata data]} (download "/2/files/download" {:path id :rev version} max-bytes)]
@@ -101,6 +110,8 @@
      :finish! (fn []
                 (let [after (read! current)]
                   (check (= nodes (:nodes after)))
+                  (when (:root selection)
+                    (check (= nodes (:nodes (read! nil)))))
                   after))}))
 
 (defn transport [request download]

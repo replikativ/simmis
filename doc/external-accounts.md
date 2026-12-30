@@ -2,7 +2,7 @@
 
 Open **Personal settings → Connections → External accounts**. Choose the
 permission you need, enter the provider's primary address and choose
-**Add Google account**. Confirm with your current Simmis password. If you
+**Add Google account** or **Add Dropbox account**. Confirm with your current Simmis password. If you
 have a [paired terminal](mcp.md#pair-a-local-reviewer), check the provider,
 address and permission there and type `CONNECT` instead. Continue to
 the provider from the same browser within five minutes. Starting another
@@ -19,11 +19,11 @@ a room or grant a room or agent use of the account. The [mail guide](mail.md)
 describes separate decisions for the copy, scheduled sync and each real reply.
 The short-lived Google checks for sharing a selection stay separate.
 
-## Enable Google for the instance
+## Enable connectors for the instance
 
 Use test accounts. Configure the public HTTPS `SIMMIS_URL` and a persistent
 [host key](mail.md#scheduled-private-sync). Register
-`<SIMMIS_URL>/connections/callback` as the exact web redirect for each
+`<SIMMIS_URL>/connections/callback/google` as the exact web redirect for each
 [OAuth client](https://developers.google.com/identity/protocols/oauth2/web-server).
 Keep queries, cookies and request bodies out of proxy logs. Each enabled permission is available to every signed-in person on the
 instance, including people who join later. The optional local terminal can
@@ -81,3 +81,24 @@ limits what Simmis mirrors. It does not narrow Google's permission.
 A [draft import](workspace-import.md#copy-through-a-connected-account) still
 binds a specific account, selection and destination Memory on the host
 because the copy can outlive access to its source.
+
+
+## Enable Dropbox
+
+Register a dedicated [Dropbox web app](https://developers.dropbox.com/oauth-guide)
+with the exact HTTPS redirect
+`<SIMMIS_URL>/connections/callback/dropbox`. Enable only `account_info.read`,
+`files.metadata.read` and `files.content.read`. Add this entry inside
+the `SIMMIS_CONNECTORS_FILE` vector and restart.
+
+```clojure
+{:provider :dropbox :permission :drive-read
+ :client-id "app-key" :client-secret "app-secret"}
+```
+
+Choose Full Dropbox for existing files or App Folder to limit the app to
+its own folder. Connect with the verified primary address. The picker
+starts in that account's accessible root and excludes mounted folders.
+Simmis checks the scope and account ID on renewal. It refreshes metadata
+before displaying a cached preview because a cursor can miss sharing
+changes. Disconnect the account to stop every mirror under it.
