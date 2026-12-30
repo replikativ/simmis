@@ -418,7 +418,9 @@
                   ((if (= :send (:action y)) (:mail-send! transport) (:mail-reply! transport)) session y
                    (fn [{:keys [error accepted]}]
                      (when (and (= session (:token @link)) (= pending (get-in @state location)))
-                       (swap! state assoc-in location (when (or accepted error) {:message (:message y) :accepted accepted :error error}))))))
+                       (swap! state assoc-in location
+                              (when (or accepted error)
+                                {:message (:message y) :action (:action y) :accepted accepted :error error}))))))
                 (:review-mail :verify-gmail :share-gmail)
                 (let [session (:token @link)
                       location [:enquiries :editors x :review]

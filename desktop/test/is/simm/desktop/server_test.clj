@@ -1111,13 +1111,19 @@
               (is (= [["personal@example.invalid" "sam@example.invalid" "Final text"]]
                      (mapv (juxt :from :to :text) @submitted)))
               (is (= @reviews @submitted))
-              (is (= :accepted (get-in (item) [:delivery :outcome])))))
+              (is (= :accepted (get-in (item) [:delivery :outcome])))
+              ;; Simulate withdrawal after the second claim while the sender loses
+              ;; its acknowledgement. The thread can now only simulate replies.
+              (with-redefs [mail/delivery-ready? (fn [account] (and account (< (count @submitted) 2)))]
+                (let [{:keys [exit err]} (shell/sh "node" "test/mail-reply.cjs" (str port) "uncertain")]
+                  (is (zero? exit) err))
+                (is (= :unknown (get-in (item) [:delivery :outcome]))))))
           {:mail-sources (fn [conn] {(str (:id (organization/account @conn "ada@example.invalid"))) [source]})
            :mail-root root :organization-id (random-uuid)
            :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
            :review-setup (paired (atom (fn [{:keys [review id]}] (swap! reviews conj review) id)))
            :prepare-send! (fn [_ _ envelope allowed?]
-                            (when (allowed?) (fn [] (swap! submitted conj envelope) true)))})
+                            (when (allowed?) (fn [] (= 1 (count (swap! submitted conj envelope))))))})
         (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true)))))))
 
 (deftest reviewed-private-mail-delivery
