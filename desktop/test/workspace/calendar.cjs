@@ -38,6 +38,8 @@ async function run() {
       const agenda = page.locator('.calendar-agenda');
       await agenda.locator('.agenda-day').getByText('Personal appointment', {exact:true}).waitFor();
       await agenda.getByRole('heading', {name:'Calendar events'}).waitFor();
+      await agenda.locator('.week-schedule summary').click();
+      await agenda.getByRole('button', {name:/^Personal appointment · .* · My assistants · ada@example\.invalid$/}).waitFor();
       assert.match(await download('Download events (.ics)'), /SUMMARY:Personal appointment/);
       await agenda.getByRole('button', {name:'My assistants', exact:true}).click();
       await page.getByLabel('Timeline source').waitFor();
@@ -134,6 +136,8 @@ async function run() {
     assert.ok(load.x >= dispatch.x + dispatch.width - 1 && load.y < dispatch.y + dispatch.height);
     assert.ok(after.width > dispatch.width && after.y >= load.y + load.height - 1);
     assert.equal(await slot('Team retreat').count(), 2);
+    assert.match(await slot('Team retreat').first().getAttribute('aria-label'), /Fri, 3 Apr 2026 · All day .* · Team schedule$/);
+    assert.match(await slot('Team retreat').last().getAttribute('aria-label'), /Sat, 4 Apr 2026 · All day .* · Team schedule$/);
     await page.setViewportSize({width:390, height:844});
     await hours.scrollIntoViewIfNeeded();
     const axis = hours.locator('.week-times');
@@ -144,6 +148,12 @@ async function run() {
     await slot('Loading').click();
     await hours.waitFor({state:'detached'});
     assert.equal(await date.inputValue(), '2026-04-03');
+    await period.selectOption('week');
+    await cell(day).waitFor();
+    await agenda.locator('.week-schedule summary').click();
+    await hours.getByRole('button', {name:/^Team retreat · Sat, 4 Apr 2026 ·/}).press('Enter');
+    await hours.waitFor({state:'detached'});
+    assert.equal(await date.inputValue(), '2026-04-04');
     await period.selectOption('week');
     await cell(day).waitFor();
     const week = await download('Download events (.ics)');

@@ -118,8 +118,8 @@
         last-hour (if (seq slots) (min 24 (inc (js/Math.ceil (/ (apply max (map :bottom slots)) week/hour)))) 0)
         pixels #(str (* 48 (/ % week/hour)) "px")
         chip (fn [start {:keys [id title calendar-label room top bottom column columns] :as event}]
-               (let [source (or (get-in context [:rooms room :title]) calendar-label)
-                     label (str title " · " (event-time event) " · " source)
+               (let [label (str/join " · " (remove nil? [title (date-label start) (event-time event)
+                                                          (get-in context [:rooms room :title]) calendar-label]))
                      color (mod (hash (or room calendar-label)) 360)]
                  (el/button {:key id :class "week-event" :title label :aria-label label
                              :style (cond-> {:border-inline-start-color (str "hsl(" color " 60% 48%)")
