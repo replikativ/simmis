@@ -366,6 +366,9 @@ added there.
   Offer this operation only on connectors that can enforce the reviewed
   revision during the write. Dropbox also checks the file ID and path,
   refuses automatic renaming and treats deletion as a conflict.
+  `workspace_google_test/accepted-mirror-changes-publish-once`,
+  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
+  `workspace_google_test/merge-and-sync-from-settings`
 
   Merge against exactly the reviewed private Geschichte head. Commit the
   encrypted replacement and its attempt record together before sending.
@@ -384,9 +387,6 @@ added there.
   attempt, or review the local bytes against the new revision for sync.
   A new proposal can also resolve it. Recheck by reading
   after a restart or lost response. Never automatically resend a write.
-  `workspace_google_test/accepted-mirror-changes-publish-once`,
-  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
-  `workspace_google_test/merge-and-sync-from-settings`
 
 ## Pages and blocks
 
