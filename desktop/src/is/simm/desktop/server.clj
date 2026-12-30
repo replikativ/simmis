@@ -688,13 +688,18 @@
           (run actor mcp)))
       :else
       (respond
-        (locking fence
-          (when-let [{:keys [actor mcp]} (active host token)]
-            ;; Time alone can expire a schedule while the journal is being read.
-            (when calendar? (vreset! cut (version)))
-            (let [result (run actor mcp)]
-              (when-not @cut (vreset! cut (version)))
-              result)))))))
+        (ops/with-room-openings!
+          (fn []
+            (locking fence
+              (when-let [{:keys [actor mcp]} (active host token)]
+                ;; Time alone can expire a schedule while the journal is being read.
+                (when calendar? (vreset! cut (version)))
+                (let [result (run actor mcp)]
+                  (when-not @cut (vreset! cut (version)))
+                  result))))
+          (if (= uri "/mcp")
+            {:jsonrpc "2.0" :id (:id data) :error {:code -32000 :message "Room unavailable"}}
+            {:error :unavailable}))))))
 
 (defn- world-source
   "Make a live ticket's source. Read the repository outside the host fence
