@@ -7,6 +7,20 @@ groups=/sys/fs/cgroup
 
 if [ "${1:-}" != inside ]; then
   [ "$(stat -fc %T $groups)" = cgroup2fs ] || { echo "Simmis needs control groups version 2, and a cgroup namespace of its own." >&2; exit 1; }
+  # Check the mounted filesystem before assigning ownership or writing any data.
+  if [ -n "${SIMMIS_DATA_MAX_MIB:-}" ]; then
+    case "$SIMMIS_DATA_MAX_MIB" in
+      0*|*[!0-9]*|??????????*) echo "Set SIMMIS_DATA_MAX_MIB to a positive decimal integer" >&2; exit 1 ;;
+    esac
+    blocks=$(stat -f -c %b /data)
+    size=$(stat -f -c %S /data)
+    bytes=$((blocks * size))
+    if [ "$bytes" -le 0 ] || [ "$bytes" -gt "$((SIMMIS_DATA_MAX_MIB * 1048576))" ]; then
+      echo "Data filesystem reports $bytes bytes, expected at most $SIMMIS_DATA_MAX_MIB MiB. Check the volume." >&2
+      exit 1
+    fi
+  fi
+
   # A control group for the programs of rooms. One that has groups with limits has no processes of its own.
   [ -w $groups/cgroup.procs ] && mkdir -p $groups/server 2>/dev/null || mount -o remount,rw $groups
   mkdir -p $groups/server $groups/machines

@@ -16,9 +16,12 @@
                       (reset! pool rt)
                       rt))))
 
+;; With no duration, retain the short eight-operation rehearsal.
+(def seconds (parse-long (or (System/getenv "SIMMIS_TRIAL_SECONDS") "0")))
+
 (defn machine [rt account]
   (assoc (shell/base! (io/file (:store rt) "root") (io/file (:store rt) "guest"))
-         :account account :command ["sleep" "180"]))
+         :account account :command ["sleep" (str (+ seconds 180))]))
 
 (defn refuse []
   (let [rt @pool]
@@ -34,13 +37,13 @@
   (let [rt (or @pool (throw (ex-info "Server did not open its pool" {})))
         accounts ["sample-a" "sample-b"]
         machines (atom [])
-        work {:seed :same :ms 90000 :keep? false
+        work {:seed :same :ms (* 1000 (+ seconds 90)) :keep? false
               :command ["python3" "-c"
-                        "import time
+                        "import sys, time
 data = bytearray(64*1024*1024)
-end = time.monotonic()+45
+end = time.monotonic()+int(sys.argv[1])
 while time.monotonic()<end: sum(range(100000))
-print(len(data))"]}]
+print(len(data))" (str (+ seconds 45))]}]
     (try
       (doseq [account accounts]
         (swap! machines conj (m/boot! rt (assoc (machine rt account) :ready ["true"]))))
@@ -77,6 +80,25 @@ print(len(data))"]}]
       (throw (ex-info "Command failed" {:endpoint endpoint :status (.statusCode response) :error (:error reply)})))
     reply))
 
+(defn latency [ms]
+  (let [ordered (vec (sort ms))
+        n (count ordered)]
+    {:p50 (ordered (dec (quot (+ n 1) 2)))
+     :p95 (ordered (dec (quot (+ (* 95 n) 99) 100)))
+     :max (peek ordered)}))
+
+(defn measure [step]
+  (let [start (System/nanoTime)]
+    (loop [samples []]
+      (let [samples (conj samples (step))
+            elapsed (quot (- (System/nanoTime) start) 1000000)]
+        (if (if (pos? seconds) (>= elapsed (* 1000 seconds)) (= 8 (count samples)))
+          {:cycles (count samples) :elapsed-ms elapsed
+           :post-ms (latency (map :post samples))
+           :save-ms (latency (map :save samples))
+           :read-ms (latency (map :read samples))}
+          (recur samples))))))
+
 (defn exercise [verify?]
   (let [token (:token (post nil "/login" (edn/read-string (slurp "/data/simmis/desktop/account.edn"))))
         home (some #(when (:personal? %) %) (:directory (post token "/observe" {})))
@@ -105,20 +127,19 @@ print(len(data))"]}]
           (if (some #(= :completed (:status %)) (mapcat :checks (:activities (monitor))))
             {:file :recovered :post :replayed :monitor :completed}
             (do (assert (pos? tries)) (Thread/sleep 1000) (recur (dec tries))))))
-      (let [times (mapv (fn [_]
-                        (let [msg {:op :post :text "Trial" :command (str (random-uuid))}
-                              text (str (random-uuid))
-                              save {:op :save-file :basis (:revision (head)) :path path
-                                    :text text :command (str (random-uuid))}
-                              receipt (volatile! nil)
-                              before (timed #(vreset! receipt (:receipt (command msg))))
-                              write (timed #(assert (:receipt (files save))))]
-                          (assert (and (:message @receipt) (= @receipt (:receipt (command msg)))))
-                          (assert (= text (get-in (files {:op :files :path path}) [:document :text])))
-                          (spit prior (pr-str {:msg msg :receipt @receipt :text text}))
-                          [before write]))
-                      (range 8))]
-        {:post-ms (mapv first times) :save-ms (mapv second times)}))))
+      (measure
+       (fn []
+         (let [msg {:op :post :text "Trial" :command (str (random-uuid))}
+               text (str (random-uuid))
+               save {:op :save-file :basis (:revision (head)) :path path
+                     :text text :command (str (random-uuid))}
+               receipt (volatile! nil)
+               before (timed #(vreset! receipt (:receipt (command msg))))
+               write (timed #(assert (:receipt (files save))))
+               read-ms (timed #(assert (= text (get-in (files {:op :files :path path}) [:document :text]))))]
+           (assert (and (:message @receipt) (= @receipt (:receipt (command msg)))))
+           (spit prior (pr-str {:msg msg :receipt @receipt :text text}))
+           {:post before :save write :read read-ms}))))))
 
 (alter-var-root
  #'health/service

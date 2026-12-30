@@ -4,7 +4,7 @@ trial() {
 rm -f "/data/$1.out"
 touch "/data/$1.start"
 curl -fsS http://127.0.0.1:47295/health/live >/dev/null
-for _ in {1..240}; do
+for ((i=0; i<2*(120+SIMMIS_TRIAL_SECONDS); i++)); do
   if test -s "/data/$1.out"; then
     cat "/data/$1.out"
     echo
@@ -20,7 +20,7 @@ pair() {
   trial a exercise >"$lab/a.out" & local child=$!
   trial b exercise >"$lab/b.out"
   wait "$child"
-  cat "$lab"/{a,b}.out
+  for project in a b; do echo "$project $(cat "$lab/$project.out")"; done
 }
 check_pool() {
   compose "$1" exec -T simmis bash -se -- "$2" "$3" <<'SH'

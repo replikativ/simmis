@@ -1177,11 +1177,17 @@ What makes a simulation something that others can build on:
   when opening each room, keep it for its forks and close the dispatcher after all owners join.
   It orders worker entry. Inline turns, machine slots and monetary accounts remain independent.
   `scheduling_test/a-fork-submits-through-its-rooms-account`, `scheduling_test/queued-until-entry`.
-  The pressure test checks per-account CPU and memory ceilings, refuses a third account while
+  The pressure test can repeat both measurement periods for a given duration. It checks
+  per-account CPU and memory ceilings, refuses a third account while
   both slots are busy, and checks the occupancy and refusal counters on both instances. It does
   not establish a bound on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
+  With the optional data overlay, require a pre-existing volume. Reject a filesystem reporting
+  zero or more than the configured capacity before initializing the instance. The filesystem
+  owns enforcement. Below the 256 MiB reserve, keep reads available, reject new posts and
+  resume writes when space returns. `deploy/check-limits.sh --storage` checks this across
+  two installations with separate journals.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
 * **O2** Measurements are off without a token. With one, the server requires it to read them. A count of
   warnings and errors carries their kind and level. Keep messages, paths supplied by people, provider
