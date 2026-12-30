@@ -53,6 +53,8 @@
   (let [id "00000000-0000-0000-0000-000000000000"]
     (str (continuation/source-id
           (pr-str [revision (sort tools) conversation/batch-limit limits/wiki-batch-chars
+                   ;; These two only choose what else it reads.
+                   (mapv #(slurp (io/resource (str "is/simm/desktop/" % ".clj")) :encoding "UTF-8") ["wiki_context" "rollup"])
                    (task {:memory id :basis 0 :journal (digest/paths id 0) :siblings [{:batches 1 :text "Sample"}]
                           :hints ["Sample.md"] :posts [{:id id :source :meeting :text "Sample"}]})])))))
 

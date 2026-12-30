@@ -98,8 +98,8 @@ and Activity operate on the same live plan. A stopped activation cannot
 control its replacement. Only the room’s owner sees schedule controls.
 Manual review has no running state or Pause action.
 
-An update of Simmis lets maintenance go on. If it changes what the agent is told, its tools or how much
-it reads at once, maintenance stops until the owner stops and enables it again. So does another
+An update of Simmis lets maintenance go on. If it changes what the agent is told, its tools, or what else
+and how much it reads, maintenance stops until the owner stops and enables it again. So does another
 model or assignment.
 
 Pause stops new admissions. Resume starts at the latest room post, so
