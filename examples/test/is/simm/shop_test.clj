@@ -11,11 +11,9 @@
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.ledger :as ledger]
             [dvergr.catalog.room :as catalog]
-            [dvergr.discourse :as d]
+            [is.simm.simulation.world-fixture :as fixture]
             [dvergr.room.registry :as registry]
             [dvergr.room.resident :as resident]
-            [dvergr.room.store.memory :as memory]
-            [dvergr.runtime.ctx :as ctx]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.draft :as draft]
@@ -76,11 +74,9 @@
                                                 (update edit :files #(into {} (for [[path text] %] [path (files/write-bytes path text)]))))]
         (branches/accept! service c/memory "owner" id tip "Accept the program" (fn [publish!] (publish!)))))))
 
-(deftest shop-repair
-  (let [root (.toFile (Files/createTempDirectory "shop-" (make-array FileAttribute 0)))
-        room (d/make-room {:id :shop-repair :ctx (ctx/world) :store (memory/make)})]
-    (try
-      (registry/register! room)
+(defn- repair-in-room! [root]
+  (fixture/with-experiment nil :shop-repair
+    (fn [room _]
       (files/with-store root c/memory
         (fn [conn]
           (seed! conn)
@@ -120,9 +116,12 @@
                   (is (thrown? Exception (shop/investigate! room @conn access signal)))
                   (let [next-run @(:handle (shop/start! room @conn access))]
                     (is (= :unchanged (get-in next-run [:run/value :status])))
-                    (is (= 1 (count (get-in next-run [:run/value :attempts])))))))))))
-      (finally (d/close-room! room)
-               (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
+                    (is (= 1 (count (get-in next-run [:run/value :attempts]))))))))))))))
+
+(deftest shop-repair
+  (let [root (.toFile (Files/createTempDirectory "shop-" (make-array FileAttribute 0)))]
+    (try (repair-in-room! root)
+         (finally (doseq [f (reverse (file-seq root))] (io/delete-file f))))))
 
 (deftest forecast-before-observing
   (let [program (shop/monitor! {:id :shop} "v1")
