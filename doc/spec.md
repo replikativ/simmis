@@ -957,8 +957,11 @@ behind it can be replaced.
   `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-* **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
-  whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
+* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent the stock
+  comparison from T7 in a fresh company. Its score requires two selectable trials, the right recommendation,
+  no premature change and a reviewed order that survives reopening. The evaluator plays Kim and Sam.
+  It costs credit, varies, and never decides about a pull request. **Gap:** the other four company stories.
+  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|
