@@ -14,7 +14,7 @@
                                    (= path "/google/share") 315000
                                    (= path "/mail-send") 335000
                                    (= path "/google/refresh") 255000
-                                   (or (:proposal data) (#{:save-draft :decide-proposal} (:op data))) 300000
+                                   (or (:proposal data) (#{:save-draft :draft-trial :decide-proposal} (:op data))) 300000
                                    :else 30000)
                                 (quot (count body) 100)))]
     (-> (js/fetch path

@@ -307,3 +307,75 @@
                (is (= "Hello." (:text (ask! host kim company "Hello" [(constantly "Hello.")]))))
                (is (= [{:room room :title "Launch" :spent 50}] (get-in (ops/invoke! host kim :rooms {}) [:settings :personal :credit :rooms]))))
              (is (= [] (disorder host company ["Elena" "Holidays"]))))))))))
+
+(defn- compare-packs! [host {:keys [place sam kim] :as company}]
+  (let [action "Actions/order.action.clj"
+        model "Stock.model.clj"
+        trial (fn [n]
+                (constantly ["simmis_simulation"
+                             {:path (str "/memories/" (:memory place) "/" model)
+                              :from "start" :seconds 7 :title (str "Order " n)
+                              :inputs (json/write-value-as-string
+                                       [{:at 0 :value {:action action :inputs {:quantity n}}}])}]))]
+    (write! host sam place :extend-crm {:path types :kind "type" :property "order"})
+    (write! host sam place :extend-crm {:path types :kind "integer" :as-type "order" :property "quantity"})
+    (write! host sam place :save-file {:path action :text (actions-test/example "order.action.clj")})
+    (write! host sam place :save-file {:path model :text (actions-test/example "../worlds/stock.model.clj")})
+    (:model-run (ask! host kim company "Compare both packs. Fill every request."
+                      [(trial 20) (trial 40) (constantly "Two plans for drill bits.")]))))
+
+(defn leave-trials!
+  "Leave the choice for Kim in the browser."
+  []
+  (c/with-company {:prepare front-desk}
+    (fn [{:keys [open] :as company}] (open #(compare-packs! % company)))))
+
+(deftest order-stock-from-a-copy
+  (c/with-company {:prepare front-desk}
+    (fn [{:keys [open sam kim admin place] :as company}]
+      (let [orders (fn [host]
+                     (let [{:keys [fields table]} (domain host sam place "order")
+                           quantity (some #(when (= "order/quantity" (:key %)) (:id %)) fields)]
+                       (mapv #(get-in % [:cells quantity 0]) (:rows table))))
+            id (c/id)]
+        (open
+         (fn [host]
+           (let [{:keys [run tried]} (compare-packs! host company)
+                 [small large] tried
+                 args (assoc place :run run :trial (get-in large [:decision :id]) :command id)]
+             (is (= [20 40] (map #(get-in % [:with "ordered"]) tried)) (pr-str tried))
+             (is (= (:without small) (:without large)))
+             (is (= (get-in small [:with "requests"]) (get-in large [:with "requests"])))
+             (is (pos? (get-in small [:with "missed"])))
+             (is (zero? (get-in large [:with "missed"])))
+             (is (= :denied (c/refused host admin :draft-trial args)))
+             (is (= :denied (c/refused host kim :draft-trial (assoc args :trial (c/id)))))
+             (is (= :invalid (c/refused host kim :draft-trial (assoc args :text "{}"))))
+             (dotimes [_ 2]
+               (is (= id (get-in (do! host kim :draft-trial args) [:receipt :proposal]))))
+             (is (empty? (orders host)))
+             (let [p (c/proposal host kim id)]
+               (is (= [:draft 1] ((juxt :status :version) p)))
+               (is (= large (dissoc (:trial p) :room :run)))
+               (is (= [small] (:alternatives p)))
+               (is (:receipt (c/decide! host kim p "proposed"))))
+             (let [other (get-in (do! host kim :draft-trial (assoc args :command (c/id) :trial (get-in small [:decision :id])))
+                                 [:receipt :proposal])]
+               (is (:receipt (c/decide! host kim (c/proposal host kim other) "proposed")))
+               (is (:receipt (c/decide! host sam (c/proposal host sam id) "accepted")))
+               (is (= :steps (:error (c/decide! host sam (c/proposal host sam other) "accepted"))))
+               (is (:receipt (c/decide! host kim (c/proposal host kim other) "withdrawn"))))
+             (is (= :stale (c/refused host kim :draft-trial (assoc args :command (c/id))))))))
+        (open
+         (fn [host]
+           (is (= ["40"] (orders host)))
+           (let [{:keys [trial alternatives]} (c/proposal host sam id)
+                 answer (some #(when (= "Two plans for drill bits." (:text %)) (:id %))
+                              (:chat (ops/invoke! host sam :workspace {:room (:room place)})))]
+             (is (= [40 20] (map #(get-in % [:with "ordered"]) [trial (first alternatives)])))
+             (is (= 70 (get-in trial [:decision :tick])))
+             (do! host sam :change-message {:room (:room place) :message answer :delete true})
+             (is (empty? (select-keys (c/proposal host sam id) [:trial :alternatives :origin])))
+             (is (= :denied (c/refused host kim :draft-trial
+                                       (assoc place :run (:run trial) :trial (get-in trial [:decision :id]) :command (c/id))))))
+           (is (= [] (disorder host company ["drill bits" "quantity"])))))))))

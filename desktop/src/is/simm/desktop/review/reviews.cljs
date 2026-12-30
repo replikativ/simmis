@@ -2,6 +2,7 @@
   "Proposals: branches that people pushed and that agents made. One card and one
    page, wherever they appear."
   (:require [clojure.string :as str]
+            [is.simm.desktop.chat.tried :as tried]
             [is.simm.desktop.memory.media :as media]
             [is.simm.desktop.memory.scene :as scene]
             [is.simm.desktop.memory.office :as office]
@@ -610,6 +611,14 @@
               (when (and room thread)
                 (el/button {:on-click #(open-thread! dispatch! (layout/pane :room room) thread pane)} "Open room thread")))
             (when-not (str/blank? text) (el/p {:class "proposal-text"} text))
+            (when-let [trial (:trial p)]
+              (el/section {}
+                (el/h3 {} "Simulation behind the first draft")
+                (tried/card dispatch! nil trial)
+                (when (seq (:alternatives p))
+                  (el/element :details {}
+                    (el/element :summary {} "Other trials from this Run")
+                    (mapv #(tried/card dispatch! nil %) (:alternatives p))))))
             (merge-state p)
             (when-let [results (seq (get-in p [:merge :results]))]
               (el/div {} (el/strong {} "Latest version merged with main") (mapv check-result results)))
