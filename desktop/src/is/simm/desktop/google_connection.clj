@@ -84,9 +84,10 @@
   ;; Use the exchange response, never scopes supplied in a browser redirect.
   (check (and (= "Bearer" token_type) (nil? refresh_token)
               (string? access_token) (re-matches #"[!-~]+" access_token)
-              (pos-int? expires_in) (string? scope)
-              (= (set required) (into #{} (replace {"https://www.googleapis.com/auth/userinfo.email" "email"})
-                                    (str/split scope #" +")))))
+              (pos-int? expires_in) (string? scope)))
+  (when-not (= (set required) (into #{} (replace {"https://www.googleapis.com/auth/userinfo.email" "email"})
+                                     (str/split scope #" +")))
+    (throw (ex-info "Unexpected Google permission" {:reason :scope-changed})))
   [access_token (* 1000 (min 900 expires_in))])
 
 (defn standing-token
@@ -297,7 +298,12 @@
                        :credential refresh_token})))
      :open! (fn [credential valid?]
               (check (valid?))
-              (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?))}))
+              (try
+                (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?)
+                (catch clojure.lang.ExceptionInfo e
+                  (if (#{:identity :scope-changed} (:reason (ex-data e)))
+                    {:retired? true}
+                    (throw e)))))}))
 
 (defn account-offers [file]
   (when file

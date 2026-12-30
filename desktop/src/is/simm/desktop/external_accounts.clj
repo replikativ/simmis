@@ -26,7 +26,7 @@
 
 (defn service
   "Each trusted adapter offers one permission with a versioned :binding,
-   a browser ceremony (:begin, :complete!) and :open! for verified use.
+   a browser sign-in (:begin, :complete!) and :open! for verified use.
    Network calls and human decisions never hold the host fence."
   [{:keys [fence organization reviewers origin organization-id wake!] :as host}
    root key offers]
@@ -57,14 +57,22 @@
                                                        (check (= @(:current entry) (dissoc g :credential)))
                                                        g))
                       result ((:open! entry) credential valid?)]
-                  (check (and (valid?) (= subject (:subject result))))
-                  (:transport result)))
+                  (locking fence
+                    (check (valid?))
+                    ;; A definitive change retires this revision. A transport
+                    ;; failure can be retried without another approval.
+                    (when (or (:retired? result) (not= subject (:subject result)))
+                      ((:save! entry) nil)
+                      (wake! (:person entry))
+                      (check false))
+                    (:transport result))))
               (settings [actor]
                 (locking fence
                   (not-empty
                    (mapv (fn [entry]
-                           (cond-> (select-keys entry [:id :label :address :description])
-                             (grant entry) (assoc :revision (:revision (grant entry)))))
+                           (let [g (grant entry)]
+                             (cond-> (select-keys entry [:id :label :address :description])
+                               g (assoc :revision (:revision g)))))
                          (filter #(= actor (:person %)) (vals entries))))))
               (change! [actor live? {:keys [id action revision] :as data}]
                 (let [{:keys [person begin save!] :as entry} (get entries id)]
@@ -119,7 +127,9 @@
                         (locking fence
                           (when (= state (get-in @pending [actor :state])) (swap! pending dissoc actor))))))
                   (catch Exception _ false)))]
+        (doseq [entry (vals entries) :when (and @(:current entry) (not (grant entry)))]
+          ((:save! entry) nil))
         {:settings settings :change! change! :finish! finish! :revision revision
          :transport (fn [target rev allowed?]
-                   (check (and rev (= rev (revision target))))
-                   (open! (get entries (slot target)) rev allowed?))}))))
+                      (check (and rev (= rev (revision target))))
+                      (open! (get entries (slot target)) rev allowed?))}))))
