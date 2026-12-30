@@ -7,7 +7,7 @@
 
 (defn guest []
   (let [opts (edn/read-string (System/getenv "SIMMIS_MACHINES"))
-        rt (m/open-runtime (assoc opts :store "/tmp/guest-test" :account-memory 268435456
+        rt (m/open-runtime (assoc opts :store "/tmp/guest-test"
                                   :account-cpus 2 :flags ["--ignore-cgroups"]))
         accounts ["sample-a" "sample-b"]
         boot #(m/boot! rt {:account % :rootfs "/" :command ["sleep" "180"] :ready ["true"]})
@@ -28,6 +28,8 @@ print(len(data))"]}]
           (assert (= "67108864\n" (:out result)))
           (assert (zero? (:exit result))))
         (doseq [account accounts]
+          (assert (= 268435456 (:limit (m/usage rt account))))
+          (assert (= "25000 100000\n" (slurp (io/file (:cgroup opts) (str "a-" account) "cpu.max"))))
           (assert (pos? (get-in spent [account :cpu-us])))
           (assert (pos? (get-in spent [account :byte-seconds]))))
         spent)
