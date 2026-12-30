@@ -177,26 +177,65 @@ still apply. A third room gets exit 75 and can retry once another room ends or f
 last guest. Idle live guests count. Unused shares stay idle. Allow at least 10 millicpus per
 slot and size each share for a real program, including its runtime.
 
-A named volume does not reserve disk space. For production, provision the data volume on a filesystem
-with its own enforced capacity, separate from diagnostic storage. Include space for checkpoints, history
-and temporary files. Neither the free-space check nor the per-room machine allowance enforces a volume quota.
+### Bound data storage
 
-On a development host, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh` to rehearse with
-two disposable installations. The check uses at most two containers of 2304 MiB and one CPU each at a
-time, with external networking off. It omits the proxy and paid models. It checks a real guest separately
-while the first server is stopped. It does not measure interactive performance under sustained load.
+The default named volume can use the whole host disk. For a new installation, provision a
+dedicated filesystem with a hard capacity for this instance. Allow space for histories, large
+files, programs and checkpoints. Keep the [diagnostic journal](#optional-local-diagnostic-journal)
+on separately bounded storage. Budget separately for container logs, images and temporary files.
 
-Run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --journal` separately with a matching
-checkout. It mounts a test initializer in the two disposable servers, fills only the first server's
-8 MiB temporary journal, then checks message delivery, loss counters, isolation and recovery.
-For the combined check, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --pressure`.
-It prints elapsed milliseconds for eight posts and eight saves per installation before and during
-two CPU loops in separate guest accounts on A, each holding 64 MiB. It checks that the server
-refuses a third account and reports both slot occupancy and the refusal on A alone. It exercises
-a local scheduled observation, the journal check, and a restart of A with receipt replay and file
-readback. This is a smoke test, not a throughput target. To inspect the synthetic events later, export
-`SIMMIS_TEST_JOURNALS=$(mktemp -d)` before the check. It leaves a copy under `a/` and `b/`.
-The checks only change the disposable installations.
+Expose an empty directory on that filesystem through a Docker volume. For example, if
+`/srv/customer-a` is an existing 64 GiB mount, create a directory there for this instance only.
+The container assigns ownership of its contents on first start.
+
+```sh
+mountpoint -q /srv/customer-a &&
+  mkdir -m 700 /srv/customer-a/data &&
+  docker volume create --driver local --opt type=none --opt o=bind \
+    --opt device=/srv/customer-a/data customer-a-data
+```
+
+Use an image built with [the startup check](../deploy/start.sh). Include
+[the data overlay](../deploy/data.yaml) in the project's `.env` for every Compose invocation.
+Keep any other overlays in `COMPOSE_FILE`.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:deploy/limits.yaml:deploy/data.yaml
+SIMMIS_DATA_VOLUME=customer-a-data
+SIMMIS_DATA_MAX_MIB=65536
+```
+
+Compose requires the named volume to exist. Before assigning users or writing data, the server
+checks the total size reported by the filesystem mounted at `/data`. An unknown or larger size
+stops startup. The filesystem enforces the limit. This check cannot detect two tenants sharing
+a filesystem, reserve space, or see a per-directory quota if the filesystem reports the host
+capacity. It runs only at startup. Verify `simmis_disk_size_bytes` and `simmis_disk_free_bytes`
+after mounting. Changing the volume does not copy existing data. For an existing installation
+[back up and restore](desktop.md#back-up-and-restore-an-instance) first.
+
+### Rehearse two installations
+
+On a development host set `SIMMIS_IMAGE` to a matching local build. Run
+`./deploy/check-limits.sh` with one of the options below. The checks use two disposable
+installations, each with at most 2304 MiB and one CPU. External networking is off. They omit
+the proxy and paid models.
+
+| Option | What the test checks |
+|---|---|
+| No option | Effective limits, a guest while A is stopped, and receipt replay after restarting A |
+| `--journal` | Exhaust A’s 8 MiB journal, check delivery, loss counters, isolation and recovery |
+| `--storage` | Reject an oversized volume, then test both journals and push A below the write reserve. Check readiness, reads, write refusal, diagnostics, B’s writes and recovery without a restart. Uses disposable 384 MiB memory filesystems that lose data on stop. |
+| `--pressure` | Post, replay, save and read eight times per installation before and during two guest CPU loops on A. Check slot occupancy, third-account refusal, journal recovery, scheduled work, restart and file readback. |
+| `--pressure 120` | Run each measurement period for at least 120 seconds. Accepts 1 to 999 seconds. |
+
+Each pressure run prints completed cycles, elapsed time and the median, 95th percentile and
+maximum milliseconds for posts, saves and file reads. Each installation issues one request
+at a time. The cycle also includes reading the file head and replaying the post. Each guest
+holds 64 MiB. A run fails if the guests exit before the loaded sample ends. A small sample
+or a single shared host cannot establish a latency guarantee.
+
+To inspect synthetic events later, export `SIMMIS_TEST_JOURNALS=$(mktemp -d)` before running
+a check with a journal. It leaves a copy under `a/` and `b/`.
 
 ## Keep it running
 

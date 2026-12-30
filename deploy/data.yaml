@@ -1,0 +1,9 @@
+# One pre-provisioned volume per installation. Its filesystem enforces the limit.
+volumes:
+  data:
+    external: true
+    name: ${SIMMIS_DATA_VOLUME:?Name the existing data volume}
+services:
+  simmis:
+    environment:
+      SIMMIS_DATA_MAX_MIB: ${SIMMIS_DATA_MAX_MIB:?Set the maximum size of the data filesystem in MiB}
