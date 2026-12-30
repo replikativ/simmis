@@ -1,6 +1,6 @@
 (ns is.simm.desktop.graph-mirror
-  "Microsoft Graph v1.0 root delta for one OneDrive or SharePoint document
-   library. The caller supplies a transport. No live account offer yet."
+  "Microsoft Graph v1.0 drive discovery, root delta and bounded folder reads.
+   The caller supplies HTTP operations. No live account offer yet."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]))
 
@@ -51,7 +51,7 @@
         (if (and (= 410 (:status page)) cursor)
           (delta request drive nil)
           (do
-            (check (and (vector? rows) (not (and end next-link))
+            (check (and (= 200 (:status page)) (vector? rows) (not (and end next-link))
                         (string? target) (<= (count target) 16384)
                         (or (str/starts-with? target (str base "?"))
                             (str/starts-with? target (str base "(token=")))))
@@ -65,16 +65,73 @@
                   (check (= 1 (count (filter #(and (nil? (:parent %)) (:folder %)) (vals reachable)))))
                   {:nodes reachable :link end})))))))))
 
-(defn scan [request download {:keys [drive]} cursor]
-  (let [{:keys [nodes] :as current} (delta request drive cursor)]
+(def ^:private api "https://graph.microsoft.com/v1.0")
+
+(defn- children-url [drive folder]
+  (str api "/drives/" (identifier drive)
+       (if folder (str "/items/" (identifier folder)) "/root") "/children"))
+
+(defn- page [request url token]
+  (let [response (request (or token url))
+        more (get response (keyword "@odata.nextLink"))
+        rows (:value response)]
+    (check (and (= 200 (:status response)) (vector? rows) (<= (count rows) 1000)
+                (or (nil? more) (and (string? more) (<= (count more) 16384)
+                                     (not= token more) (str/starts-with? more (str url "?"))))))
+    [rows more]))
+
+(defn- browse [request {:keys [drive folder]} token]
+  (let [[rows more] (page request (if drive (children-url drive folder) (str api "/me/drives")) token)]
+    {:more more
+     :choices (mapv (fn [{:keys [name id parentReference]}]
+                      (check (and (string? name) (not (str/blank? name))))
+                      (when drive
+                        (check (and (= drive (:driveId parentReference))
+                                    (or (nil? folder) (= folder (:id parentReference))))))
+                      {:name name :selection (if drive {:drive drive :folder (identifier id)}
+                                                {:drive (identifier id)})})
+                    (if drive (filter #(and (:folder %) (not (:remoteItem %)) (not (:deleted %))) rows)
+                        rows))}))
+
+(defn- subtree [request drive folder]
+  ;; Root delta would retain names outside the selected folder. Walk only
+  ;; this subtree and verify the complete inventory again before publishing.
+  (let [root (request (str api "/drives/" (identifier drive) "/items/" (identifier folder)))]
+    (check (and (= 200 (:status root)) (= folder (:id root)) (:folder root) (not (:remoteItem root))
+                (not (:deleted root)) (= drive (get-in root [:parentReference :driveId]))))
+    (loop [todo [[folder nil]] nodes (update-node drive {} (assoc root :root {})) seen #{}]
+      (if-let [[id token :as key] (peek todo)]
+        (do
+          (check (and (< (count seen) 500) (not (seen key))))
+          (let [[rows more] (page request (children-url drive id) token)
+                new-nodes (reduce (fn [acc row]
+                                    (check (and (= id (get-in row [:parentReference :id]))
+                                                (not (contains? acc (:id row))) (not (:root row))
+                                                (not (:deleted row))))
+                                    (update-node drive acc row))
+                                  nodes rows)
+                pending (into (pop todo) (for [row rows :when (:folder (new-nodes (:id row)))]
+                                           [(:id row) nil]))]
+            (check (<= (count new-nodes) 2500))
+            (recur (cond-> pending more (conj [id more])) new-nodes (conj seen key))))
+        {:nodes nodes}))))
+
+(defn- scan [request download {:keys [drive folder]} cursor]
+  (let [read! #(if folder (subtree request drive folder) (delta request drive %))
+        {:keys [nodes] :as current} (read! cursor)
+        prefix (if folder [(get-in nodes [folder :name])] [])]
     {:rows (vec (for [[_ node] nodes :when (not (:folder node))]
-                  (assoc (dissoc node :parent) :folders (folders nodes node))))
+                  (assoc (dissoc node :parent) :folders (into prefix (folders nodes node)))))
      :download! (fn [{:keys [id max-bytes]}]
                   (let [data (download (str "https://graph.microsoft.com/v1.0/drives/" drive "/items/"
                                             (identifier id) "/content") max-bytes)]
                     (check (= max-bytes (alength ^bytes data)))
                     data))
      :finish! (fn []
-                (let [after (delta request drive current)]
+                (let [after (read! current)]
                   (check (= nodes (:nodes after)))
                   after))}))
+
+(defn transport [request download]
+  {:browse! (partial browse request)
+   :mirror! (partial scan request download)})

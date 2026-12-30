@@ -27,11 +27,24 @@ export async function files(provider) {
         return res.end(text);
       }
       const body = JSON.parse(raw);
+      const dir = {'.tag':'folder', id:'id:folder', name:folder,
+        path_lower:'/' + folder.toLowerCase(), path_display:'/' + folder};
+      if (url.pathname === '/2/files/get_metadata' && body.path === dir.id)
+        return step === 3 ? json({},409) : json(dir);
+      if (url.pathname === '/2/files/list_folder' && body.recursive === false &&
+          !body.include_deleted && !body.include_mounted_folders) {
+        if (body.path === '') return json({entries:[], cursor:'folders', has_more:true});
+        if (body.path === dir.id) return json({entries:[file], cursor:'last', has_more:false});
+      }
+      if (url.pathname === '/2/files/list_folder' && body.path === dir.id && body.recursive &&
+          body.include_deleted && !body.include_mounted_folders)
+        return json({entries:[file], cursor:'subtree', has_more:false});
       if (url.pathname === '/2/files/list_folder' && body.path === '' && body.recursive &&
           body.include_deleted && !body.include_mounted_folders)
         return json({entries:[], cursor:'start', has_more:true});
       if (url.pathname === '/2/files/list_folder/continue') {
         const token = body.cursor;
+        if (token === 'folders') return json({entries:[dir], cursor:'last', has_more:false});
         if (step === 4 && token === '3') return json({error:{'.tag':'reset'}}, 409);
         if (step === 5) return json({error:{'.tag':'path'}}, 409);
         const entries = token === String(step) ? [] : step === 3 ? [deleted('archive')]
@@ -40,12 +53,25 @@ export async function files(provider) {
       }
     }
     if (provider === 'graph' && req.method === 'GET') {
+      if (url.pathname === '/v1.0/me/drives') {
+        if (url.searchParams.get('$skiptoken') === 'second')
+          return json({value:[{id:'library', driveType:'documentLibrary', name:'Operations'}]});
+        return json({value:[{id:'personal',driveType:'personal',name:'OneDrive'}],
+                     '@odata.nextLink':'https://graph.microsoft.com/v1.0/me/drives?$skiptoken=second'});
+      }
       const drive = url.pathname.split('/')[3];
       if (!['personal','library'].includes(drive)) return json({}, 404);
       const base = '/v1.0/drives/' + drive;
       const delta = base + '/root/delta';
       const link = token => 'https://graph.microsoft.com' + delta + '?token=' + token;
       const node = (id, name, parent, data) => ({id, name, parentReference:{id:parent,driveId:drive}, ...data});
+      const parent = node('folder', folder, 'root', {folder:{}});
+      const file = node('plan','plan.txt','folder',{file:{}, size:3, eTag:rev});
+      if (url.pathname === base + '/root/children')
+        return json({value:[parent, node('external','Mounted','root',{folder:{},remoteItem:{}})]});
+      if (url.pathname === base + '/items/folder' && step !== 3) return json(parent);
+      if (url.pathname === base + '/items/folder/children' && step !== 3)
+        return json({value:[file]});
       if (url.pathname === base + '/items/plan/content' && step !== 3) {
         return res.writeHead(302, {Location:'https://fixture.sharepoint.com/private/plan'}).end();
       }
@@ -55,8 +81,6 @@ export async function files(provider) {
                                  '@odata.nextLink':link('start')});
         if (step === 4 && token === '3') return json({}, 410);
         if (step === 5) return json({value:[], '@odata.nextLink':'https://elsewhere.invalid/'});
-        const parent = node('folder', folder, 'root', {folder:{}});
-        const file = node('plan','plan.txt','folder',{file:{}, size:3, eTag:rev});
         const value = token === String(step) ? [] : step === 3 ? [{id:'folder',deleted:{}}]
           : token === 'start' ? [file, parent] : step === 1 ? [parent] : [file];
         return json({value, '@odata.deltaLink':link(step)});
