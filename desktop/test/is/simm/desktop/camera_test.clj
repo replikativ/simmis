@@ -116,6 +116,22 @@
       (is (some? png))
       (is (some #(re-find #"load.*resource" %) problems)))))
 
+(deftest idle-scene-honours-camera-requests
+  (when (camera/available?)
+    ;; The only draw requested by the scene sees the back of the plane.
+    (let [code (str "import {stage} from 'simmis/scene';"
+                    "export default function(){"
+                    "const {scene,draw,THREE}=stage({size:4,manual:true,sky:'#000000',from:[0,0,-1]});"
+                    "scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),"
+                    "new THREE.MeshBasicMaterial({color:0xffff00,toneMapped:false})));draw()}")
+          front (take! code {:from [0 0 5] :at [0 0 0]})
+          both (take! code {:views [[0 0 5] [0 0 -5]] :at [0 0 0]})
+          image (ImageIO/read (ByteArrayInputStream. (:png both)))]
+      (is (empty? (:problems front)))
+      (is (empty? (:problems both)))
+      (is (> (yellow front) 1000))
+      (is (= [0xffff00 0] (mapv #(bit-and 0xffffff (.getRGB image % 320)) [256 768]))))))
+
 (deftest several-angles-of-one-frame
   (when (camera/available?)
     (let [code (str "import {stage} from 'simmis/scene';"
