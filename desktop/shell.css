@@ -559,13 +559,13 @@
 }
 .room-desktop .composer-menu button:hover, .room-desktop .revision-picker button:hover { background: var(--mono-bg-overlay); }
 .composer-menu span { color: var(--mono-text-secondary); }
-.notebook-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.notebook-report .report-track {
+.report-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.report-table .report-track {
   display: inline-block; width: clamp(42px, 12vw, 170px); background: var(--mono-bg-overlay);
   margin-right: 10px; border-radius: 3px; overflow: hidden;
 }
-.notebook-report .report-track div { height: .72em; background: var(--mono-text-secondary); }
-.notebook-report td { overflow-wrap: anywhere; }
+.report-table .report-track div { height: .72em; background: var(--mono-text-secondary); }
+.report-table td { overflow-wrap: anywhere; }
 
 /* Keep row actions out of the reading flow on pointer-driven desktops. */
 .message-row { position: relative; }
@@ -1383,9 +1383,11 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .telegram-help .telegram-command { display:block; margin-block:6px; white-space:normal; user-select:text; }
 
 /* Model inputs share the same field controls as page actions. */
-.scene-inputs { min-width:0; }
-.scene-inputs[open] { flex-basis:100%; }
-.scene-inputs summary { cursor:pointer; font-weight:550; }
+.scene-panels { display:contents; }
+.scene-panels details { min-width:0; }
+.scene-panels details[open] { flex-basis:100%; }
+.scene-panels summary { cursor:pointer; font-weight:550; }
+.scene-report .report-stack { margin-top:6px; max-height:32vh; overflow:auto; }
 .scene-inputs [role=status]:not(:empty) { margin-top:6px; }
 .simulation-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:8px; max-height:32vh; overflow:auto; margin-top:6px; }
 .simulation-input { display:grid; align-content:space-between; min-width:0; gap:6px; padding:10px; border:1px solid var(--mono-border); border-radius:var(--radius-md); overflow-wrap:anywhere; }

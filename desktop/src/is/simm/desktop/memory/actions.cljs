@@ -23,8 +23,8 @@
         (el/form {:key chosen :class "property-form action-form" :aria-label title
                   :on-submit (fn [e] (.preventDefault e) (when-not blocked? (run! action values)))}
           (el/strong {} title)
-          (mapv (fn [{:keys [kind id value] :as input}]
-                  (forms/property-input (assoc input :type kind) values (boolean (or blocked? value))
+          (mapv (fn [{:keys [value] :as input}]
+                  (forms/property-input input values (boolean (or blocked? value))
                                         #(choose! {:path chosen :values (assoc values %1 %2)}) nil open!))
                 (remove :value inputs))
           (el/div {:class "file-toolbar"}

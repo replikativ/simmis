@@ -68,6 +68,8 @@
      :versions (into {} (for [lib '[org.replikativ/foerster org.replikativ/spindel org.replikativ/sci]]
                           [lib (get-in libs [lib :mvn/version])]))
      :sources (into {} (for [file ["is/simm/desktop/worlds.clj"
+                                    "is/simm/presentation.clj"
+                                    "is/simm/simulation/presentation.clj"
                                     "is/simm/simulation/dynamics.clj"
                                     "is/simm/simulation/study.clj"
                                     "is/simm/simulation/result.clj"

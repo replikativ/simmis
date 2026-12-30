@@ -2,32 +2,11 @@
   "Private, explicit evaluation of an admitted source revision or scratch text."
   (:require [clojure.string :as str]
             [is.simm.desktop.workspace.layout :as layout]
-            [is.simm.desktop.memory.collections :as collections]
+            [is.simm.desktop.ui.report :as report]
             [is.simm.desktop.ui.markdown :as markdown]
             [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.memory.source-editor :as source]
             [org.replikativ.spindel.dom.elements :as el]))
-
-(defn- report-view [{:keys [kind columns rows]}]
-  (let [peak (when (= kind :bars) (apply max (map second rows)))
-        cell (fn [n value]
-               (el/element :td {:key (str n)}
-                 (when (and peak (number? value))
-                   (el/div {:class "report-track" :aria-hidden "true"}
-                     (el/div {:style {:width (str (if (pos? peak) (* 100 (/ value peak)) 0) "%")}})))
-                 (if (nil? value) "—" (str value))))]
-    (el/div {:class "property-table notebook-report"}
-      (el/element :table {}
-        (el/element :thead {}
-          (el/element :tr {} (into [] (map-indexed (fn [n title] (el/element :th {:key (str n) :scope "col"} title))) columns)))
-        (el/element :tbody {}
-          (into [] (map-indexed (fn [n row] (el/element :tr {:key (str n)} (into [] (map-indexed cell) row)))) rows))))))
-
-(defn- component [item]
-  (case (:kind item)
-    :card (collections/value-card item)
-    (:bars :table) (report-view item)
-    nil))
 
 (defn output [{:keys [report status value stdout stderr command message session-quarantined?
                       value-truncated? stdout-truncated? stderr-truncated?]}]
@@ -37,10 +16,7 @@
     (case status
       :rejected (el/span {} "Rejected")
       :complete (el/div {}
-                  (when report
-                    (if (= :stack (:kind report))
-                      (el/div {:class "notebook-stack"} (mapv component (:items report)))
-                      (component report)))
+                  (when report (report/view report))
                   (when-not (and report (= ":reported" value))
                     (el/pre {} (str "⇒ " value))))
       :failed (el/p {:role "alert"} (str message (when session-quarantined? " · Session reset")))

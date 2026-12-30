@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.memory.forms :as forms]
             [is.simm.desktop.ui.markdown :as markdown]
+            [is.simm.desktop.ui.report :as report]
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def schema-path "Schema/managed.edn")
@@ -74,7 +75,7 @@
             "Search references")))
       (mapv (fn [{:keys [kind target] :as f}]
               (forms/property-input
-               (cond-> (assoc f :type kind :label (group-label f))
+               (cond-> (assoc f :label (group-label f))
                  target (assoc :targets (get options target [])))
                values blocked? set-value! candidates #(open! (if (= "file" kind) % (path-for %))))) visible)
       (when (some #(> (count (get options (:target %))) 100) visible)
@@ -111,16 +112,6 @@
                     (el/button {:key (:id x) :data-file path :on-click #(open! path)} (:title x)))
                   (el/span {:key x} x))) xs))
 
-(defn- line [id label content]
-  (el/div {:key id :class "record-field"}
-    (el/span {} label)
-    (el/div {:class "collection-values"} content)))
-
-(defn value-card [{:keys [title rows]}]
-  (el/div {:class "collection-card"}
-    (el/strong {} title)
-    (mapv (fn [[label value]] (line label label value)) rows)))
-
 (defn summary-card [{:keys [fields record roles]} open!]
   (let [effective (applicable roles (:roles record))
         by-id (into {} (map (juxt :id identity) fields))
@@ -132,7 +123,7 @@
               (let [raw (get (:values record) id)
                     xs (if many raw [raw])]
                 (when (and (seq raw) (not (and (#{"Name" "Title"} label) (= raw (:title record)))))
-                  (line id (if (= 1 (count (:roles record))) label (group-label field))
+                  (report/line id (if (= 1 (count (:roles record))) label (group-label field))
                         (cells (if target
                                  (mapv (fn [x] (or (get-in record [:references x])
                                                   {:id x :title x})) xs)

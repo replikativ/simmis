@@ -9,7 +9,8 @@
             [is.simm.desktop.machine :as machine]
             [is.simm.desktop.office-api :as office]
             [is.simm.desktop.scene-assets :as assets]
-            [is.simm.desktop.world-tools :as world-tools]))
+            [is.simm.desktop.world-tools :as world-tools]
+            [is.simm.presentation :as ui]))
 
 (defn- bundled [lib path]
   (let [text (slurp (io/resource (str "is/simm/desktop/library/" path)) :encoding "UTF-8")]
@@ -31,10 +32,16 @@
   (when (and (string? model) (registry/get-model model))
     (allowance/reserve-for model)))
 
+(defn ui-guide
+  "Read how to compose forms, dashboard reports, notebooks and custom scenes."
+  []
+  (slurp (io/resource "is/simm/desktop/ui.md") :encoding "UTF-8"))
+
 (def primitives
   {'simmis.office office/functions
    'simmis.runs {'call-reserve #'call-reserve}
    'simmis.art art/functions
+   'simmis.ui {'guide #'ui-guide 'compose #'ui/compose}
    'simmis.simulation {'trial #'world-tools/trial}
    'simmis.camera {'draw #'world-tools/draw-frames}
    'simmis.machine {'status #'machine/status 'fingerprint #'machine/fingerprint

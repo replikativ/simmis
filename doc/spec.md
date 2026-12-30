@@ -1199,6 +1199,22 @@ What makes a simulation something that others can build on:
   `session_test/attention-follows-the-current-owner-view`,
   `workspace_google_test/merge-and-sync-from-settings`.
 
+* **V6** Forms for properties, actions and simulation inputs share field
+  descriptions and controls. Each source owns the meaning of a field, its
+  identity, checks and submission. An agent can inspect the property
+  descriptions of the same published revision it can query. A matching name
+  grants no access and creates no connection to a record.
+  A personal notebook and a simulation can compose the same bounded cards,
+  tables and bars. A notebook records the result of an explicit evaluation.
+  A simulation report belongs to the displayed public frame, including in
+  history and playtests. A zero-second preview of model source shows only
+  the opening frame, before any step or input. Opening a report runs no code from it, sends
+  no input and changes no measurement (S12, S13).
+  `collections_test/every-kind-of-property`, `actions_test/lending-a-tool`,
+  `notebook_test/private-evaluation`, `world_tools_test/one-report-in-a-run-and-a-public-frame`,
+  `world_tools_test/preview-the-opening-frame-before-any-step`,
+  `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
+
 ## Operating an instance
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
@@ -1299,6 +1315,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Moving files and their links | `arrange` | |
 | Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Live simulation results | Public view of the displayed frame and optional `simmis-interface` in the model (S12) | |
+| Forms and reports | `presentation/field` and `memory.forms` for controls. `presentation/compose` and `ui.report` for readings (V6). | |
 | Simulation inputs | Ordinary events for `step` (S1, S13). Optional field descriptions in `simmis-interface`. The desktop uses the same fields as page actions. | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |

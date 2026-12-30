@@ -7,6 +7,7 @@
             [is.simm.desktop.block-editor :as block]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.memory-query :as mq]
             [is.simm.desktop.wiki :as wiki]
             [jsonista.core :as json])
   (:import [java.nio.file Files]
@@ -90,6 +91,7 @@
                     (is (:receipt (write! (assoc add :property property :kind kind)))))
                 stage (assoc add :property "stage" :kind "choice" :choices ["Draft" "Final"])
                 _ (write! stage)
+                _ (is (= (:fields (domain {})) (:properties (mq/published conn :query-description {}))))
                 ids (into {} (map (juxt :key :id)) (:fields (domain {})))
                 id (random-uuid)
                 path (str "Entities/" id ".md")
