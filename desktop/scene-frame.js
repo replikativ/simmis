@@ -65,6 +65,9 @@
       }
     }
     port.onmessage = ({data}) => {
+      // One sequence for this viewer, including edits from the desktop.
+      // The value and the connection stay with the desktop.
+      if (data.type === 'number') port.postMessage({type: 'number', request: data.request, n: ++sent});
       if (data.type === 'ping') {
         // Only the camera asks for a sample, once the last frame has settled.
         const pong = {type: 'pong'};

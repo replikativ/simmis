@@ -1381,3 +1381,15 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 .telegram-help { max-width:44rem; max-height:32vh; overflow:auto; white-space:normal; }
 .telegram-help summary { cursor:pointer; }
 .telegram-help .telegram-command { display:block; margin-block:6px; white-space:normal; user-select:text; }
+
+/* Model inputs share the same field controls as page actions. */
+.scene-inputs { min-width:0; }
+.scene-inputs[open] { flex-basis:100%; }
+.scene-inputs summary { cursor:pointer; font-weight:550; }
+.scene-inputs [role=status]:not(:empty) { margin-top:6px; }
+.simulation-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:8px; max-height:32vh; overflow:auto; margin-top:6px; }
+.simulation-input { display:grid; align-content:space-between; min-width:0; gap:6px; padding:10px; border:1px solid var(--mono-border); border-radius:var(--radius-md); overflow-wrap:anywhere; }
+.simulation-field { display:grid; gap:4px; min-width:0; }
+.simulation-field input, .simulation-field select { width:100%; min-width:0; padding:4px; background:var(--mono-bg-base); color:inherit; border:1px solid var(--mono-border); border-radius:5px; }
+.simulation-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.simulation-actions small { flex:1; min-width:4em; color:var(--mono-text-secondary); font-variant-numeric:tabular-nums; }

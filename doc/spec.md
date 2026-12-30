@@ -1166,6 +1166,19 @@ What makes a simulation something that others can build on:
   `world_tools_test/results-describe-the-frame-without-rounding-the-model`,
   `desktop/test/browser.cjs`
 
+* **S13** A model can name ordinary inputs in `simmis-interface`. These are
+  public field descriptions, independent of layout. The desktop, a custom
+  scene and a trial can all supply the same typed value to `step`. A model
+  can also accept other events. The rules still check every input. No
+  declaration grants permission, changes an assumption or runs an action.
+  An edit in Inputs stays local to the displayed model and copy. Only Apply
+  submits it, through the same viewer queue and sequence as a scene input.
+  A changed copy or model cannot receive that edit. History shows the value
+  at that tick and is read only. A receipt confirms recording under S1.
+  Read the next public view to find out what changed.
+  `world_tools_test/an-input-is-the-same-event-in-a-run-and-a-batch`,
+  `live_test/an-edit-stays-with-its-copy-and-model`, `desktop/test/browser.cjs`
+
 ## What people see
 
 * **V1** A control appears only if the server allows it, and the server checks again when it is used.
@@ -1286,6 +1299,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Moving files and their links | `arrange` | |
 | Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Live simulation results | Public view of the displayed frame and optional `simmis-interface` in the model (S12) | |
+| Simulation inputs | Ordinary events for `step` (S1, S13). Optional field descriptions in `simmis-interface`. The desktop uses the same fields as page actions. | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |
 | State in the browser | `/observe`, and Kabel for a running simulation | |

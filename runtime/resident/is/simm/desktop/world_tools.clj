@@ -197,7 +197,7 @@
   (and (string? text) (<= 1 (count text) 1048576)))
 
 (defn trial
-  "Run model source with :seconds (1–600) and optional :inputs (JSON). Check :failure first. :frames contains the last one to three public frames as JSON strings for simmis.camera/draw."
+  "Run model source with :seconds (1–600) and optional :inputs (JSON). Check :failure first. When declared, [:interface :inputs] describes ordinary {:type id :value x} events. :frames contains the last one to three public frames as JSON strings for simmis.camera/draw."
   [rules options]
   (host/refuse-in-body! "simmis.simulation/trial" {})
   (check (source-text? rules) "Supply model text of up to 1048576 characters")
