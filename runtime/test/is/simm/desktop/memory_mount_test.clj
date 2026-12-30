@@ -1,95 +1,175 @@
 (ns is.simm.desktop.memory-mount-test
-  (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest is]]
-            [dvergr.runtime.ctx :as ctx]
-            [dvergr.substrate.geschichte :as workspace]
+  (:require [clojure.test :refer [deftest is testing]]
+            [datahike.api :as dh]
+            [dvergr.agent.workspace :as ws]
+            [dvergr.discourse :as d]
+            [dvergr.resource.lifecycle :as lifecycle]
+            [dvergr.substrate.geschichte :as gs]
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.memory-mount :as mount]
-            [muschel.fs]
-            [org.replikativ.spindel.core :as sp]
-            [org.replikativ.spindel.yggdrasil :as ygg]
-            [yggdrasil.adapters.geschichte :as gy]))
+            [is.simm.desktop.memory-fs :as memory-fs]
+            [is.simm.desktop.rooms :as rooms]
+            [muschel.fs :as fs]))
 
 (defn- save [conn path text]
   (files/save! conn "author" {:command (c/id) :basis (files/head conn) :path path :text text}))
-(defn- reason [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
 
-(defn- rehearsal [f]
-  (let [root (.toFile (java.nio.file.Files/createTempDirectory
-                       "memory-mount" (make-array java.nio.file.attribute.FileAttribute 0)))]
-    (try (f root)
-         (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
+(def sid (memory-fs/system-id c/memory))
+
+(defn- filesystem [room]
+  (gs/filesystem (gs/workspace-by-id! (:ctx room) sid)))
+
+(defn- with-child [parent f]
+  (let [child (d/fork-room parent {:isolation :ctx :plan :empty})]
+    (try (f child)
+         (finally (when-not (d/settlement child) (d/discard child))))))
 
 (deftest forks-carry-files-and-never-into-the-memory
-  ;; A Run is a fork of its workspace, itself a fork of the room. What a Run
-  ;; writes through its filesystem is uncommitted; it must reach the
-  ;; workspace when the Run settles. The Memory gets it by a proposal only.
-  (rehearsal
-   (fn [root]
-     (files/with-stores root
-       (fn [lookup]
-         (let [w (ctx/world)
-               parent (lookup c/memory)
-               text (fn [world sid path]
-                      (some-> (systems/system world sid) (->> (workspace/workspace-for-system! world))
-                              workspace/filesystem (muschel.fs/read-file path)))
-               write! (fn [world sid path s]
-                        (-> (workspace/workspace-for-system! world (systems/system world sid))
-                            workspace/filesystem (muschel.fs/write-string! path s false)))]
+  (c/with-rooms {}
+    (fn [{:keys [open]}]
+      (open
+       (fn [{:keys [control file-conn] :as host}]
+         (let [memory (file-conn c/memory)
+               w (ws/open! control :author)
+               held (ws/room-of w)
+               authority {:bounds {[c/memory :main] {:rights #{:read :propose}}} :memories []}]
            (try
-             (sp/with-world w
-               (save parent "A.md" "base")
-               (is (= :denied (reason #(mount/register! w lookup c/memory)))
-                   "Dvergr would take the first repository for the code workspace")
-               (systems/register! w (gy/create (lookup c/other-memory) {:system-name "code"}) :repo)
-               (workspace/select-workspace! w "code")
-               (let [sid (mount/register! w lookup c/memory)
-                     held (systems/fork! w {})
-                     run (systems/fork! (:world held) {})]
-                 (try
-                   (write! (:world run) sid "/A.md" "written in a Run")
-                   (is (= :merged (:status (ygg/merge! run {}))) "a Run settles into its workspace unreviewed")
-                   (is (= "written in a Run" (text (:world held) sid "/A.md")) "its uncommitted edit arrived")
-                   (is (= "base" (:text (files/document parent {:path "A.md"}))) "the Memory is unchanged")
-                   (let [later (systems/fork! (:world held) {})]
-                     (is (= "written in a Run" (text (:world later) sid "/A.md")) "the next Run starts from it")
-                     (ygg/discard! later {}))
-                   ;; A clean parent at settlement does not prove that the Run
-                   ;; started clean. Include both untracked and staged files.
-                   (let [world (:world held)
-                         conn (gy/connection (systems/system world sid))
-                         head (files/head conn)]
-                     (doseq [staged? [false true]]
-                       (write! world sid "/Other.md" "not part of this Run")
-                       (when staged? (repo/stage! conn ["Other.md"]))
-                       (let [child (systems/fork! world {})]
-                         (try
-                           (is (= "not part of this Run" (text (:world child) sid "/Other.md")))
-                           (write! (:world child) sid "/A.md" "another edit")
-                           (repo/restore-paths! conn ["Other.md"] {:source :head :staged? true :worktree? true})
-                           (is (:clean? (repo/status conn)))
-                           (is (= [:dirty-memory-origin] (mapv :reason (ygg/conflicts child))))
-                           (is (thrown? Exception (ygg/merge! child {})))
-                           (is (= :open (:status (ygg/status child))))
-                           (is (= head (files/head conn)))
-                           (is (= "written in a Run" (text world sid "/A.md")))
-                           (finally
-                             (when (= :open (:status (ygg/status child)))
-                               (ygg/discard! child {})))))))
-                   (is (= [:needs-a-proposal] (mapv :reason (ygg/conflicts held))))
-                   (is (thrown? Exception (ygg/merge! held {})))
-                   (is (thrown? Exception (ygg/merge! held {:force? true})))
-                   (let [fresh (systems/fork! w {})]
-                     (write! (:world fresh) sid "/A.md" "not committed")
-                     (is (thrown? Exception (ygg/merge! fresh {:force? true})) "refused, and not dropped")
-                     (when (= :open (:status (ygg/status fresh))) (ygg/discard! fresh {})))
-                   (is (= "base" (:text (files/document parent {:path "A.md"}))))
-                   (finally
-                     (doseq [f [run held] :when (= :open (:status (ygg/status f)))]
-                       (ygg/discard! f {}))))))
-             (finally
-               (sp/release-world! w)
-               (is (sp/await-complete w 10000 false))))))))))
+             (save memory "A.md" "base")
+             (is (not (systems/has? (:ctx held) sid)))
+             (memory-fs/attach! control host [c/memory])
+             (is (memory-fs/registered? control c/memory))
+             (is (not (systems/has? (:ctx control) sid)))
+             (memory-fs/reach! control w [c/memory])
+             (is (= "base" (fs/read-file (filesystem held) "/A.md")))
+             (with-child held
+               (fn [run]
+                 (fs/write-string! (filesystem run) "/A.md" "written in a Run" false)
+                 (is (= "base" (fs/read-file (filesystem held) "/A.md")))
+                 (d/merge-room held run)
+                 (is (= :merged (:op (d/settlement run))))))
+             (let [change (first (:changes (memory-fs/review-input w file-conn authority)))]
+               (is (= {"A.md" "written in a Run"}
+                      (update-vals (memory-fs/written change (:basis change)) files/decode))))
+             (is (= "base" (:text (files/document memory {:path "A.md"}))))
+             (with-child held
+               (fn [run]
+                 (is (= "written in a Run" (fs/read-file (filesystem run) "/A.md")))))
+             (testing "a concurrent change of a different file survives catch-up"
+               (save memory "Other.md" "human")
+               (memory-fs/catch-up! w file-conn #{c/memory})
+               (is (= "human" (fs/read-file (filesystem held) "/Other.md")))
+               (is (= ["A.md"] (get-in (memory-fs/status w file-conn #{c/memory})
+                                        [:memories c/memory :unadopted]))))
+             (testing "an overlapping edit stays behind for review"
+               (save memory "A.md" "overlapping edit")
+               (memory-fs/catch-up! w file-conn #{c/memory})
+               (is (true? (get-in (memory-fs/status w file-conn #{c/memory})
+                                  [:memories c/memory :behind?])))
+               (is (= "written in a Run" (fs/read-file (filesystem held) "/A.md"))))
+             (is (thrown? clojure.lang.ExceptionInfo (d/merge-room control held)))
+             (is (= "overlapping edit" (:text (files/document memory {:path "A.md"}))))
+             (finally (ws/discard! w))))))
+      (open
+       (fn [{:keys [control]}]
+         (is (not (memory-fs/registered? control c/memory)))
+         (is (not (systems/has? (:ctx control) sid))))))))
+
+(deftest reject-dirty-origin-and-missing-binding
+  (c/with-rooms {}
+    (fn [{:keys [open]}]
+      (open
+       (fn [{:keys [control file-conn] :as host}]
+         (let [memory (file-conn c/memory)
+               w (ws/open! control :author)]
+           (try
+             (is (thrown? clojure.lang.ExceptionInfo (memory-fs/reach! control w [c/memory])))
+             (is (thrown? clojure.lang.ExceptionInfo
+                          (memory-fs/attach! control (assoc host :file-conn (constantly (file-conn c/other-memory)))
+                                             [c/memory])))
+             (repo/write! memory "Other.md" (.getBytes "not part of this Run" "UTF-8"))
+             (doseq [staged? [false true]]
+               (when staged? (repo/stage! memory ["Other.md"]))
+               (is (thrown? clojure.lang.ExceptionInfo (memory-fs/attach! control host [c/memory])))
+               (is (not (memory-fs/registered? control c/memory))))
+             (finally (ws/discard! w)))))))))
+
+(deftest withdrawal-closes-a-cached-mount
+  (c/with-rooms {:rooms [c/room c/other-room]}
+    (fn [{:keys [open owner]}]
+      (open
+       (fn [{:keys [control file-conn] :as host}]
+         (let [other (file-conn c/other-memory)
+               link! #(c/do! host owner :link-memory
+                             (merge {:destination c/room :memory c/other-memory} %))
+               w (ws/open! control :author)]
+           (try
+             (save other "Page.md" "shared")
+             (link! {:mode "attach" :permission "read"})
+             (memory-fs/attach! control host [c/other-memory])
+             (memory-fs/reach! control w [c/other-memory])
+             (let [world (:ctx (ws/room-of w))
+                   cached (gs/filesystem (gs/workspace-by-id! world (memory-fs/system-id c/other-memory)))]
+               (is (= "shared" (fs/read-file cached "/Page.md")))
+               (is (thrown? clojure.lang.ExceptionInfo (fs/write-string! cached "/Page.md" "overwrite" false)))
+               (testing "a read-only mount remains pinned after a human edit"
+                 (save other "Page.md" "new")
+                 (let [rights {:bounds {[c/other-memory :main] {:rights #{:read}}}}]
+                   (memory-fs/catch-up! w file-conn (memory-fs/writable rights)))
+                 (is (= "shared" (fs/read-file cached "/Page.md")))
+                 (is (true? (get-in (memory-fs/status w file-conn #{c/other-memory})
+                                    [:memories c/other-memory :behind?])))
+                 (let [fresh (ws/open! control :reader)]
+                   (try
+                     (memory-fs/reach! control fresh [c/other-memory])
+                     (is (= "new" (gs/read-workspace!
+                                    (gs/workspace-by-id! (:ctx (ws/room-of fresh))
+                                                         (memory-fs/system-id c/other-memory))
+                                    #(files/source % "Page.md" (files/head %)))))
+                     (finally (ws/discard! fresh)))))
+               (link! {:mode "detach"})
+               (is (thrown? clojure.lang.ExceptionInfo (fs/read-file cached "/Page.md")))
+               (is (thrown? clojure.lang.ExceptionInfo
+                            (memory-fs/attach! control (assoc host :file-conn (fn [_] (is false)))
+                                               [c/other-memory]))))
+             (finally (ws/discard! w)))))))))
+
+(deftest shutdown-keeps-borrowed-memories-until-unloaded
+  (c/with-rooms {}
+    (fn [{:keys [root organization]}]
+      ;; A stuck close, a live writer and a pending lease each require
+      ;; another join. Earlier stages and native releases must run just once.
+      (let [events (atom [])
+            owners (atom {})
+            first-at? (fn [stage]
+                        (let [[before] (swap-vals! events conj stage)]
+                          (not (some #{stage} before))))
+            close d/close-room! drain lifecycle/drain! unload systems/unload!
+            handle gs/handle release dh/release]
+        (with-redefs [d/close-room! (fn [room & [opts]]
+                                     (if (first-at? :close) {:status :stuck} (close room (or opts {}))))
+                      lifecycle/drain! (fn [ids timeout]
+                                         (if (first-at? :drain) {:ledger :live-writers} (drain ids timeout)))
+                      systems/unload! (fn [w]
+                                        (when (first-at? :unload)
+                                          (throw (ex-info "Pending unload" {:type ::systems/pending-unload})))
+                                        (unload w))
+                      gs/handle (fn [id conn]
+                                  (when-not (= sid id) (swap! owners assoc :scratch conn))
+                                  (handle id conn))
+                      dh/release (fn [conn & args]
+                                   (doseq [[key held] @owners :when (identical? held conn)]
+                                     (swap! events conj key))
+                                   (apply release conn args))]
+          (files/with-stores root
+            (fn [lookup]
+              (let [host {:file-conn lookup :fence (Object.) :organization organization}]
+                (rooms/with-registry root host
+                  (fn [room _ ready!]
+                    (memory-fs/attach! room host [c/memory])
+                    (swap! owners assoc :memory (lookup c/memory) :ledger (:conn (:store room)))
+                    (ready! room))
+                  (fn [{:keys [open!]}]
+                    (open! {:id c/room :title "Shutdown"})))))))
+        (is (= [:close :close :drain :drain :unload :unload :scratch :ledger :memory] @events))))))

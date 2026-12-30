@@ -6,7 +6,11 @@
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
-            [is.simm.desktop.memory-fs :as memory-fs])
+            [is.simm.desktop.memory-fs :as memory-fs]
+            [muschel.fs :as fs]
+            [muschel.fs.mount :as mount]
+            [muschel.fs.virtual :as virtual]
+            [org.replikativ.spindel.core :as spindel])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -40,8 +44,11 @@
 
 (deftest only-run-worlds-mount-memories
   (let [provider (memory-fs/provider {:memories (fn [_] (throw (ex-info "not asked" {})))})]
-    (is (nil? (memory-fs/run-of (rctx/world))))
-    (is (nil? (provider {:world (rctx/world)})) "a world that is no Run's asks again later")))
+    (let [world (rctx/world)]
+      (try
+        (is (nil? (memory-fs/run-of world)))
+        (is (nil? (provider {:world world})) "a world that is no Run's asks again later")
+        (finally (spindel/release-world! world))))))
 
 (deftest a-run-mounts-the-memories-its-world-holds-as-repositories
   (let [run {:run-id (random-uuid) :room-id :desk}
@@ -49,10 +56,33 @@
     (with-redefs [memory-fs/run-of (constantly run)
                   systems/has? (fn [_ sid] (= "simmis-memory-team" sid))]
       (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true :git-read? true})}
-             (provider {:world ::run})))
+             (dissoc (provider {:world ::run}) "/memories")))
       (testing "without Git for a Memory with hidden files, whose history has them"
         (is (= {"/memories/team" (mounts/repository "simmis-memory-team" {:working-directory? true :git-read? false})}
-               ((memory-fs/provider {:memories (constantly [{:id "team" :native? true :git? false}])}) {:world ::run})))))))
+               (dissoc ((memory-fs/provider {:memories (constantly [{:id "team" :native? true :git? false}])})
+                        {:world ::run}) "/memories")))))))
+
+(deftest an-absent-memory-never-resolves-to-private-scratch
+  (let [path "/memories/gone/file"
+        scratch (virtual/make {path "private"})
+        world (rctx/world)
+        mounts #(mounts/mounts world {:room-id :test})]
+    (try
+      (with-redefs [memory-fs/run-of (constantly {:room-id :test :run-id (random-uuid)})]
+        (memory-fs/serve {:memories (constantly [])}
+          (fn []
+            (let [view (mount/make scratch (mounts))]
+              (is (empty? (fs/list-dir view "/memories")))
+              (doseq [requested [path "/memories/other/../gone/file" "memories/gone/file"]]
+                (is (nil? (fs/read-file view requested))))
+              (is (not (fs/write-string! view path "changed" false)))
+              (is (= "private" (fs/read-file scratch path))))))
+        (testing "a failed catalog lookup stops composition"
+          (memory-fs/serve {:memories (fn [_] (throw (ex-info "unavailable" {})))}
+            #(is (= :provider-failed
+                    (try (mounts)
+                         (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))
+      (finally (spindel/release-world! world)))))
 
 (deftest propose-after-catching-up
   (let [root (.toFile (Files/createTempDirectory "workspace-" (make-array FileAttribute 0)))
@@ -73,7 +103,7 @@
               (is (not= basis prior))
               (repo/commit-files! workspace {"Added.md" (bytes "ours") "Removed.md" nil} {:message "Run"})
               (repo/commit-files! memory {"Later.md" (bytes "theirs")} {:message "Someone else"})
-              (let [change {:basis basis :before before :after (atom @workspace)}
+              (let [change {:basis basis :before before :workspace {:conn (atom @workspace)} :revision (files/head workspace)}
                     edits #(update-vals (memory-fs/written change %) (fn [b] (when b (files/decode b))))]
                 (is (= {"Added.md" "ours" "Removed.md" nil "Prior.md" "submitted"} (edits basis)))
                 (is (= {"Added.md" "ours" "Removed.md" nil} (edits prior))))))))

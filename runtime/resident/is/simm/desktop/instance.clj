@@ -100,7 +100,7 @@
                         (add-assistant! base room desk)
                         (start-model! base room desk)
                         (ready! desk))))))]
-          (rooms/with-registry path with-desk
+          (rooms/with-registry path base with-desk
             (fn [registry]
               (let [host (merge base registry)]
                 (doseq [room (organization/rooms @organization)] (ops/open-room! host (:id room)))

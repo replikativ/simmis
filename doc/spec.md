@@ -100,6 +100,13 @@ added there.
   original ceiling for every path, including those outside the prompt.
   Withdrawal or replacement closes that path. An agent can read all or part of a large file by
   its path at a published revision. Its rights are checked again before returning the bytes.
+  An idle workspace may attach a newly authorized Memory before its next Run.
+  A revoked or missing attachment cannot resolve to scratch or to a host path.
+  A new Run can omit a withdrawn attachment. The change cannot drop a guard
+  from an existing review or erase what the agent already learned (R9).
+  `memory_fs_test/an-absent-memory-never-resolves-to-private-scratch`,
+  `memory_mount_test/withdrawal-closes-a-cached-mount`,
+  `memory_mount_test/reject-dirty-origin-and-missing-binding`,
   `run_tools_test/an-agent-reads-selected-large-file-bytes`
   `run_proposals_test/an-authorized-attachment-beyond-the-prompt-can-be-proposed`
   `discovery_test/a-runs-rights-have-a-ceiling-even-outside-the-prompt` `asking_test/an-agent-reaches-what-its-room-gets-later`
@@ -499,6 +506,9 @@ file would be exported from, so every part of the tree has a place in the text:
 * **C7** A change names the version that it began from. If somebody was faster, it is refused, and
   nobody's work is replaced silently. An agent that caught up with a Memory proposes only
   its own changes since that revision, even when the workspace has a different history.
+  When catch-up requires a private write, a read-only workspace keeps its
+  version and reports that the Memory has advanced. A fresh workspace opens
+  the latest authorized version.
   `files_test/exact-source-history-and-acknowledgement-recovery`, `memory_fs_test/propose-after-catching-up`
 * **C8** A commit, its records, links and search appear together or not at all.
   `acceptance_test/a-commit-its-records-links-and-search-appear-together`,
@@ -915,6 +925,18 @@ the others follow. An organization is such a room together with the rooms that f
   `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`
 * **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
   leaves there is private and waits for the next one. It ends when the agent is paused or removed.
+  A Run takes a private version of each attached Memory. On success its
+  workspace receives those versions, including any uncommitted files.
+  The room cannot publish them by merging a workspace. Only an accepted
+  proposal changes the shared Memory. A restart reopens scratch and stages
+  authorized Memories on demand. An interrupted Run's checkpoint protects
+  the last completed step and its original versions for review. Only an
+  authorized workspace holding these Memories can resume that work.
+  During shutdown the owner keeps the room and borrowed Memories open
+  until its workers stop, the ledger drains and its workspaces unload.
+  `memory_mount_test/shutdown-keeps-borrowed-memories-until-unloaded`,
+  `run_proposals_test/interrupted-composite-checkpoint`,
+  `memory_mount_test/forks-carry-files-and-never-into-the-memory`,
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
   What different people asked for stays apart in proposals of their own. Where one contains work of
   another, it says that it builds on it. `asking_test/what-people-asked-for-stays-apart`
@@ -974,6 +996,14 @@ is called a simulation in Simmis becomes a use of these.
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
   original would. At every tick, rules see the same map order in a live world, a trial
   and a copy as they would after saving and reopening it.
+  Collection keeps the set of branches fixed until the sweep finishes.
+  Existing branches can still record inputs and save ticks.
+  `store_test/collection-keeps-the-branch-set-stable`
+  A simulation review records the exact store versions in that copy, along
+  with the source and evidence selected by its host. Adopting a version
+  never imports the interpreter that ran it.
+  `history_test/approved-store-merge-does-not-adopt-the-interpreter`,
+  `room_test/nested-review-and-recovery`,
   `store_test/a-copy-shares-the-past-and-nothing-after`
   `worlds_test/a-copy-between-saves-makes-the-same-next-choice`
 * **S3** Other rules, another room, another place of the file or another Memory make another simulation.

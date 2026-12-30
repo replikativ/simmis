@@ -5,12 +5,12 @@
   (:require [is.simm.desktop.ledger :as ledger])
   (:import [java.util.concurrent CompletableFuture]))
 
-(defn- open! [path {:keys [id title] :as room} with-desk]
+(defn- open! [path host {:keys [id title] :as room} with-desk]
   (let [ready (CompletableFuture.) stop (promise) done (CompletableFuture.)
         _ (Thread/startVirtualThread
            (fn []
              (try
-               (ledger/with-room path id title
+               (ledger/with-room path id title host
                  (fn [control]
                    (with-desk control room (fn [desk] (.complete ready desk) @stop))))
                (.complete done nil)
@@ -25,13 +25,17 @@
   "Serve {:open! :lookup :desks}. `open!` takes a room of the organization and
    is idempotent. `with-desk` receives its Dvergr room, the room and a ready
    callback, and holds everything open until that callback returns."
-  [path with-desk serve]
+  [path host with-desk serve]
   (let [owners (atom {}) closed? (atom false)
         open-room! (fn [{:keys [id] :as room}]
+                     ;; Admission on the owner thread takes the host fence.
+                     ;; Waiting here while holding it would deadlock both.
+                     (when (and (:fence host) (Thread/holdsLock (:fence host)))
+                       (throw (ex-info "Room admission needs the host fence" {:reason :unavailable})))
                      (locking owners
                        (when @closed? (throw (ex-info "The instance is closing" {:reason :unavailable})))
                        (when-not (get @owners id)
-                         (swap! owners assoc id (open! path room with-desk)))
+                         (swap! owners assoc id (open! path host room with-desk)))
                        (get-in @owners [id :desk])))]
     (try
       (serve {:open! open-room!

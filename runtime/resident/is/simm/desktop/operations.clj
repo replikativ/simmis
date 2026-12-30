@@ -1058,12 +1058,13 @@
    (fn [{:keys [run-id room-id]}]
      (when (authority/room-of host room-id)
        (locking (:fence host)
-         (when (authority/run-principals host room-id run-id)
+         (if (authority/run-principals host room-id run-id)
            (let [{:keys [catalog scope room]} (authority/run-scope host room-id run-id)]
              (mapv (fn [{[id] :target}]
                      ;; Git would show hidden files.
                      {:id id :native? (= id (native catalog room)) :git? (not (hidden/some? ((:file-conn host) id)))})
-                   (memory/file-paths catalog scope room)))))))
+                   (memory/file-paths catalog scope room)))
+           []))))
    :allowed?
    (fn [{:keys [run-id room-id]} id action]
      (boolean
@@ -1219,7 +1220,7 @@
         memories (locking (:fence host)
                    (let [{:keys [catalog scope]} (directory-view host (:owner desk))]
                      (mapv (comp first :target) (memory/file-paths catalog scope room))))]
-    (memory-fs/attach! control (:file-conn host) memories)
+    (memory-fs/attach! control host memories)
     (let [w ((if fresh? ws/open! ws/default!) control endpoint)]
       (memory-fs/reach! control w memories)
       w)))
@@ -1304,6 +1305,30 @@
   (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
     (open! (-> room (update :id str) (update :memory str) (update :owner str)))))
 
+(def ^:private ^:dynamic *openings* nil)
+
+(defn with-room-openings!
+  "Run f with its normal session and authorization fence. Once it leaves
+   that fence, let the committed room's owner take it for admission. No
+   authorization or organization writes move to that second step."
+  ([f] (with-room-openings! f {:error :unavailable}))
+  ([f unavailable]
+   (let [openings (volatile! [])
+         result (binding [*openings* {:calls openings :owner (Thread/currentThread)}] (f))]
+     (try
+       (doseq [open! @openings] (open!))
+       result
+       ;; The receipt is durable. Only recovery may retry admission. Return
+       ;; through the same session and directory checks as a successful reply.
+       (catch Exception _ unavailable)))))
+
+(defn- finish-opening! [host id]
+  (let [finish #(try (open-room! host id) (finally ((:notify! host))))]
+    ;; A future inherits dynamic bindings, but owns a different command.
+    (if (identical? (:owner *openings*) (Thread/currentThread))
+      (vswap! (:calls *openings*) conj finish)
+      (finish))))
+
 (defn- narrows?
   "Whether a change to an attachment only takes rights away. That never waits
    for an agent: each of its operations checks the attachment again."
@@ -1379,9 +1404,9 @@
                 {:id id :token token :had had})))]
       (try
         (case op
-          :create-room (open-room! host id)
+          :create-room (finish-opening! host id)
           :decide-erasure (in-background! #(finish-erasures! host id))
-          :add-person (open-room! host (organization/home @organization id))
+          :add-person (finish-opening! host (organization/home @organization id))
           :set-room-memory (run! limit-memory! (if-let [room (:room args)]
                                                  (keep (:lookup host) [room])
                                                  (vals ((:desks host)))))
@@ -1392,7 +1417,7 @@
               (programs/end! desk))
             (limit-memory! desk))
           nil)
-        (finally (notify!)))
+        (finally (when-not (#{:create-room :add-person} op) (notify!))))
       (cond-> {:receipt (assoc args :op op :actor actor :id (str id))}
         token (assoc (if (= :create-token op) :token :invitation) token)))
     (catch Exception e {:error (or (organization/reason e) :unavailable)})))
@@ -1406,9 +1431,13 @@
           (locking fence
             (let [{:keys [by] :as row} (organization/receipt? @organization (access/id command))]
               (assoc row :mine? (and (some? by) (= actor (str by))))))]
-      (when (and mine? (= op :recover) (= op-name :create-room) (not ((:lookup host) (str result))))
-        (open-room! host result)
-        (notify!))
+      (when (and mine? (= op :recover))
+        (when-let [id (case op-name
+                       :create-room result
+                       :add-person (organization/home @organization result)
+                       nil)]
+          (when-not ((:lookup host) (str id))
+            (finish-opening! host id))))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
 

@@ -200,8 +200,9 @@
 (defn- tidy!
   "Remove branches that no copy names, which a crash can leave."
   [conn]
-  (doseq [branch (remove (into #{:db} (map :branch) (copies conn)) (versioning/branches conn))]
-    (versioning/delete-branch! conn branch)))
+  (locking conn
+    (doseq [branch (remove (into #{:db} (map :branch) (copies conn)) (versioning/branches conn))]
+      (versioning/delete-branch! conn branch))))
 
 (defn open!
   "Connect to the simulation `id` in the folder `path`, or in memory without one.
@@ -230,7 +231,8 @@
    `state`. `main` is the first branch, which lists all copies. `facts` say how
    it came about. Gives the copy as in `copies`, its `:conn` and its `pack`."
   [main conn {:keys [tick state facts]}]
-  ;; Two at once would give out the same id.
+  ;; Allocate the id, publish the branch and record its name under the same
+  ;; lock that protects the collector’s view of the live branches.
   (locking main
     (let [branch (keyword (str "copy-" (random-uuid)))
           id (inc (reduce max 0 (d/q '[:find [?id ...] :where [_ :copy/id ?id]] @main)))]
@@ -261,14 +263,23 @@
 (defn delete-copy!
   "Forget a copy for good. Close it first. Its id is not given out again."
   [main {:keys [id branch]}]
-  (d/transact main (mapv #(vector :db/retract [:copy/id id] %) [:copy/branch :copy/about :copy/used :copy/kept?]))
-  (versioning/delete-branch! main branch))
+  (locking main
+    (d/transact main (mapv #(vector :db/retract [:copy/id id] %) [:copy/branch :copy/about :copy/used :copy/kept?]))
+    (versioning/delete-branch! main branch)))
 
 (defn collect!
   "Give back the space of deleted copies and of earlier versions of the index,
-   which every transaction leaves. Others may write meanwhile."
+   which every transaction leaves. Ticks and saves continue on existing branches."
   [main]
-  (count @(d/gc-storage main (java.util.Date.))))
+  (locking main
+    ;; Submission is asynchronous. Keep the branch set stable until the sweep
+    ;; finishes, even when someone interrupts the thread awaiting its result.
+    (let [done (d/gc-storage main (java.util.Date.))]
+      (try (count @done)
+           (catch InterruptedException e
+             (while (not (realized? done))
+               (try @done (catch InterruptedException _)))
+             (throw e))))))
 
 (defn resume
   "The last tick that is known to have happened, or `until`. `advance` gives the
