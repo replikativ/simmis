@@ -858,6 +858,9 @@ is called a simulation in Simmis becomes a use of these.
 * **S2** A copy shares the past with its original and nothing after, and goes on exactly as the
   original would. At every tick, rules see the same map order in a live world, a trial
   and a copy as they would after saving and reopening it.
+  Collection keeps the set of branches fixed until the sweep finishes.
+  Existing branches can still record inputs and save ticks.
+  `store_test/collection-keeps-the-branch-set-stable`
   A simulation review records the exact store versions in that copy, along
   with the source and evidence selected by its host. Adopting a version
   never imports the interpreter that ran it.

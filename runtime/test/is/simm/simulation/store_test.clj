@@ -175,3 +175,47 @@
               (is (= (begin) (:state (store/resume conn advance))))
               (store/close! conn))
             (store/close! main)))))))
+
+(deftest collection-keeps-the-branch-set-stable
+  (with-simulation
+    (fn [open]
+      (let [main (open)
+            create versioning/branch!
+            remove-branch versioning/delete-branch!
+            collect d/gc-storage
+            held? #(Thread/holdsLock main)
+            finished? (atom false)
+            sweep (fn [conn cutoff]
+                    (is (held?) "the mark starts with a stable branch set")
+                    (let [first? (atom true)]
+                      (reify
+                        clojure.lang.IPending
+                        (isRealized [_] @finished?)
+                        clojure.lang.IDeref
+                        (deref [_]
+                          (is (held?) "the same lock covers completion after interruption")
+                          (when (compare-and-set! first? true false) (throw (InterruptedException.)))
+                          (let [tick (future
+                                       (store/record! main 1 [{:value "a" :actor "ada"}])
+                                       (store/save! main {:tick 1 :state (advance 1 (begin) ["a"])})
+                                       :saved)]
+                            (is (= :saved (deref tick 10000 :timeout))))
+                          (let [removed @(collect conn cutoff)]
+                            (reset! finished? true)
+                            removed)))))]
+        (try
+          (with-redefs [versioning/branch! (fn [& args]
+                                             (is (held?) "publication owns the simulation lock")
+                                             (apply create args))
+                        versioning/delete-branch! (fn [& args]
+                                                    (is (held?) "deletion owns the same lock")
+                                                    (apply remove-branch args))
+                        d/gc-storage sweep]
+            (let [copy (store/copy! main main {:tick 0 :state (begin) :facts {}})]
+              (store/close! (:conn copy))
+              (is (thrown? InterruptedException (store/collect! main)))
+              (is @finished?)
+              (is (= [[1 "a"]] (:log (:state (store/resume main advance)))))
+              (store/delete-copy! main copy)
+              (is (= [] (store/copies main)))))
+          (finally (store/close! main)))))))
