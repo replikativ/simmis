@@ -452,11 +452,16 @@
 
 (deftest reply-target-and-envelope
   (let [raw (.getBytes (str "References: <private@prior>\r\n" (String. ^bytes raw "UTF-8")) "UTF-8")
-        fetch (fn [path _ _]
+        target {:id "a" :threadId "t" :internalDate "123"}
+        earlier (assoc target :id "prior" :internalDate "122")
+        thread (atom {:id "t" :messages [target earlier]})
+        fetch (fn [path params _]
                 (json/write-value-as-bytes
-                 (if (= path "/gmail/v1/users/me/messages/a")
-                   {:id "a" :threadId "t" :labelIds ["INBOX"] :internalDate "123"
-                    :raw (.encodeToString (Base64/getUrlEncoder) raw)}
+                 (case path
+                   "/gmail/v1/users/me/messages/a"
+                   (assoc target :labelIds ["INBOX"] :raw (.encodeToString (Base64/getUrlEncoder) raw))
+                   "/gmail/v1/users/me/threads/t"
+                   (do (is (= "id,messages(id,threadId,internalDate)" (:fields params))) @thread)
                    (identity-reply path))))
         offer {:address address :google-account account-key :folder "INBOX" :provider "gmail"}
         expected (fmt/text-message (mi/parse-message "a" "t" 123 raw))
@@ -480,7 +485,17 @@
     (is (thrown? Exception (build (assoc envelope :subject "Check\r\nBcc: bob@example.invalid"))))
     (doseq [change [{:subject "Edited"} {:thread "other"} {:text "Different body"}]]
       (is (thrown? Exception (mi/reply-headers offer fetch (merge expected change)))))
-    (is (thrown? Exception (mi/reply-headers (assoc offer :folder "SENT") fetch expected)))))
+    (is (thrown? Exception (mi/reply-headers (assoc offer :folder "SENT") fetch expected)))
+    (doseq [invalid [(assoc @thread :id "wrong")
+                     {:id "t" :messages [earlier]}
+                     {:id "t" :messages [target target]}
+                     {:id "t" :messages [(assoc target :internalDate "124")]}]]
+      (reset! thread invalid)
+      (is (thrown? Exception (mi/reply-headers offer fetch expected))))
+    (doseq [other [(assoc earlier :internalDate "124") (assoc earlier :internalDate "123")
+                   (dissoc earlier :internalDate) (assoc earlier :threadId "wrong")]]
+      (reset! thread {:id "t" :messages [other target]})
+      (is (thrown? Exception (mi/reply-headers offer fetch expected))))))
 
 (defn -main []
   (let [{:keys [fail error]} (t/run-tests 'is.simm.desktop.mail-import-test)]

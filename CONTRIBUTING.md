@@ -25,6 +25,13 @@ Run the following from the repository root. Set `CHROME_BIN` to a Chrome or Chro
 ./scripts/room-contracts.sh                  # Local baseline, including the above
 ```
 
+The separate Google browser pass needs `uv` and Chrome. After a release
+build run `./scripts/test-desktop.sh --built --google`. Setup downloads
+a pinned [gmail-mock](https://github.com/girish-m-s/gmail-mock) and its locked
+dependencies to run a temporary loopback mailbox. The browser and server use
+synthetic mail and a scripted reviewer. The test JVM substitutes identity
+and token issuance. No Google account or mail configuration is needed.
+
 Name files to run only those: `./scripts/room-contracts.sh resident test/is/simm/desktop/wiki_test.clj`. A test that needs a room or a company gets a copy of a prepared one from [company.clj](runtime/test/is/simm/desktop/company.clj), and an agent that answers by script from [scripted.clj](runtime/test/is/simm/desktop/scripted.clj).
 
 A pull request runs everything but the examples, which run after the merge. The evaluations share a JVM. To reproduce one group in isolation, replace `evaluations` with `simulation` or `experiments`. The `programs` and `coding` groups each start a separate JVM.

@@ -1,0 +1,6 @@
+{"users":[
+  {"email":"personal@example.invalid","messages":[
+    {"from":"sam@example.invalid","subject":"Later","text":"Private agenda","labels":["INBOX"],"date":"2026-01-01T12:00:00Z"}
+  ]},
+  {"email":"sam@example.invalid"}
+]}
