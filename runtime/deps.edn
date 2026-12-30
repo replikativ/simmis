@@ -10,7 +10,10 @@
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
         org.replikativ/dvergr {:mvn/version "0.2.463" :exclusions [org.replikativ/geschichte]}
+        ;; Dvergr rooms still use spindel.yggdrasil. Upgrade Spindel and
+        ;; Foerster together when rooms move to spindel.stores.
         org.replikativ/spindel {:mvn/version "0.2.237"}
+        org.replikativ/yggdrasil {:mvn/version "0.5.68"}
         org.replikativ/datahike {:mvn/version "0.8.2083"}
         org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
         org.replikativ/lesart {:mvn/version "0.1.9"}
