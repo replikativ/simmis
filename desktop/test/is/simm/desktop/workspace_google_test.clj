@@ -1364,7 +1364,7 @@
       (tick)
       (is (= ["a" "b" "c"] (sort @calls)))
       (is (nil? (:storage-error? (status))))
-    (is (nil? (warning)))))
+      (is (nil? (warning))))))
 
 (deftest resumable-private-mirrors-check-every-reused-revision
   (let [root (.toFile (Files/createTempDirectory "resume" (make-array FileAttribute 0)))
