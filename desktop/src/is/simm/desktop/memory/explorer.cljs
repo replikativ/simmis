@@ -52,7 +52,7 @@
                     (:error data) (el/span {:role "alert"} "Files unavailable")
                     (empty? (:files data)) (el/span {} (if search "No matching files" "Empty folder"))
                     :else
-                    (mapv (fn [{:keys [path folder?]}]
+                    (mapv (fn [{:keys [path folder? title]}]
                             (let [label (if search path (last (str/split path #"/")))
                                   open? (contains? expanded path)]
                               (if folder?
@@ -66,10 +66,10 @@
                                 (el/button {:draggable "true" :on-dragstart (transfer/drag-start (assoc (session/file-request (:directory q) pane)
                                                                                                    :revision (:revision data) :path path)
                                                                                             #(dispatch! [:ticket %1 %2]))
-                                            :on-dragend transfer/end! :key path :data-file path :title label :class (when (= target path) "related-resource")
+                                            :on-dragend transfer/end! :key path :data-file path :title (if title path label) :class (when (= target path) "related-resource")
                                             :on-click #(dispatch! [:layout (if (.-shiftKey %) :alongside :visit)
                                                                    (layout/address pane {:path path})])}
-                                  (icons/file path) (el/span {} label)))))
+                                  (icons/file path) (el/span {} (or title label))))))
                           ;; Folders first, then names regardless of case, within the page.
                           (sort-by (juxt (complement :folder?) (comp str/lower-case :path) :path) (:files data))))
                   (when (get pages folder) (el/button {:on-click #(page! nil)} "First page"))

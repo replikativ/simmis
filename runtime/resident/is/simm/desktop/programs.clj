@@ -50,6 +50,10 @@
     {:id (.getName directory)
      :title (get labels "org.opencontainers.image.title" (.getName directory))
      :description (get labels "org.opencontainers.image.description" "")
+     ;; Operator hints only. Do not put arbitrary image descriptions or ENV in prompts.
+     :commands (into [] (comp (filter #(re-matches #"[a-zA-Z0-9][a-zA-Z0-9._+-]{0,47}" %))
+                              (distinct) (take 16))
+                     (str/split (get labels "is.simm.commands" "") #"\s+"))
      :digest id :root (str root) :env env
      :programs (kits-in (map #(str root %) (str/split (get env "PATH" "/usr/local/bin:/usr/bin:/bin") #":")))}))
 
@@ -193,6 +197,8 @@
          "Change into the directory of the project first, under /memories/<id>: a program sees only that Memory. "
          "They run in a machine of this workspace. What you start with & keeps running there, for your next commands and after this answer. "
          "machine <command> runs any other program there, such as machine ps, machine kill or machine cat for files outside of the project: your other shell commands do not see the machine. "
+         (when-let [commands (seq (:commands (image host)))]
+           (str "The room image lists these commands for machine: " (str/join ", " commands) ". "))
          "All programs of the room share its memory. End what you no longer need. "
          (let [{:keys [packages? hosts]} (network host)]
            (str (cond (= :any hosts) "They reach any public site by https. "

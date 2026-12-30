@@ -47,10 +47,17 @@ def show(tty, review):
             field(name, review[name])
         field("Expires", time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(review["expires"] / 1000)))
         return "Type READ to attach this channel", "READ"
-    if review["action"] == "mail-send-v1":
+    if review["action"] in ("mail-send-v1", "mail-send-shared-v1"):
+        shared = review["action"] == "mail-send-shared-v1"
+        if shared:
+            print("The room suggested this wording. Later mail may be missing. Check the conversation first.", file=tty)
+            for name in ("room", "room-id", "suggested-by", "suggested-at"):
+                field(name, review[name])
+        else:
+            field("Copied at", review["observed"])
         print("Send one real plain text reply. The host rechecks the original first.", file=tty)
         print("The recipient also receives the original Message-ID as the reply reference.", file=tty)
-        for name in ("via", "destination", "from", "to", "subject", "target", "observed", "text"):
+        for name in ("via", "destination", "from", "to", "subject", "target", "text"):
             field(name, review[name])
         return "Type SEND to submit this exact reply once", "SEND"
     if review["action"] == "mail-resolve-v1":
@@ -124,7 +131,8 @@ def show(tty, review):
         raise ValueError()
     if share:
         print("Readers can copy this text. Room comments can outlive the selection.", file=tty)
-        print("No agent access or sending. Repeat Google checks about every 30 seconds until access ends.", file=tty)
+        print("Readers can suggest replies. Only you can confirm sending separately. No agent access.", file=tty)
+        print("Repeat Google checks about every 30 seconds until access ends.", file=tty)
         field("Access limits (durations and Unix times in milliseconds)", review["limits"])
         return "Type SHARE to let these readers see the text in Conversations", "SHARE"
     if verify:

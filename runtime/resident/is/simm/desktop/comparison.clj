@@ -82,7 +82,8 @@
           names (set/map-invert ids)
           types (:types (managed/describe-record definition plan id record))
           field-name #(subs (str (names %)) 1)]
-      {:fields (into [{:id "roles" :label "Types" :type "type" :many true}
+      {:record-title (when (managed/record-id path) (:title (collections/display-record definition id path record)))
+       :fields (into [{:id "roles" :label "Types" :type "type" :many true}
                       {:id "card" :label "Chat preview" :type "field" :many true}]
                      (for [{:keys [role id key kind many]} (collections/fields definition plan) :when (types (keyword role))]
                        {:id id :label key :type kind :many many}))
@@ -98,7 +99,7 @@
         defined (mapv #(set (map :id (:fields %))) versions)
         body #(subs (or % "") (or (:to (md/frontmatter (or % ""))) 0))]
     (when (some some? sides)
-      {:title "Properties" :body-changed? (not= (body before) (body after))
+      {:title "Properties" :record-title (:record-title (or b a)) :body-changed? (not= (body before) (body after))
        :rows (vec (for [{:keys [id] :as field} (distinct (mapcat :fields versions))
                         :let [values (mapv #(get-in % [:values id]) versions)]]
                     (assoc field :values values :defined (mapv #(contains? % id) defined)
