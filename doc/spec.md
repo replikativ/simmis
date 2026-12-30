@@ -686,6 +686,7 @@ the others follow. An organization is such a room together with the rooms that f
   Attaching a Memory alone never loads its code. A Run can inspect the source
   and digest of the SCI library shipped with Simmis. The linter uses that same source.
   `kondo_test/lint-the-same-library-that-runs-in-sci`,
+  `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and

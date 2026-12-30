@@ -3,7 +3,11 @@
    once before startup, so loading a frame never needs a network capability."
   (:require [clojure.string :as str]
             [is.simm.desktop.large :as large])
-  (:import [java.util Base64]))
+  (:import [java.security MessageDigest]
+           [java.util Base64 HexFormat]))
+
+(defn sha256 [^bytes raw]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") raw)))
 
 (def ^:private formats
   {"glb" "model/gltf-binary" "webp" "image/webp" "jpg" "image/jpeg" "jpeg" "image/jpeg"

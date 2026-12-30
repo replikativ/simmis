@@ -116,7 +116,8 @@ Use one `InstancedMesh` for many equal things. Give people something to do in th
 ## Capture a draft as bytes
 
 In clojure_eval use simmis.scene/render with the model text, scene text and options.
-It runs one trial and sends the final frames to the same camera as simmis_world.
+Each call starts a new trial and sends its final frames to the same camera as simmis_world.
+For several scenes or retries, keep one trial and use simmis.camera/draw as shown below.
 No model call or automatic save. A successful result contains :png bytes. Save
 through the usual file tools and return only the measurements.
 
@@ -150,7 +151,8 @@ bytes and cannot prove their origin.
 
 Use (require '[simmis.library :as lib]) then (lib/source) for the shipped SCI
 sources and their hashes, and (lib/source 'simmis.scene) to read render.
-Put your own compositions in a Memory namespace and require it from clojure_eval.
+For your own trusted namespace in a Memory use
+(simmis.memory/with-sources [id] #(require '[coast.review :as review] :reload)).
 
 ## Make a texture sheet
 

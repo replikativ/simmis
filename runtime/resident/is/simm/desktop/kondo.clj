@@ -3,10 +3,7 @@
    a lint target or read configuration from the project or the host."
   (:require [clj-kondo.core :as kondo]
             [clojure.string :as str]
-            [is.simm.desktop.art :as art]
-            [is.simm.desktop.library :as library]
-            [is.simm.desktop.office-api :as api]
-            [is.simm.desktop.world-tools :as world-tools])
+            [is.simm.desktop.library :as library])
   (:import [java.nio ByteBuffer]
            [java.nio.charset CharacterCodingException StandardCharsets]))
 
@@ -26,8 +23,7 @@
 
 (def ^:private sandbox-sources
   (into (mapv (fn [[lib bindings]] (sandbox-source (str lib) bindings))
-              (assoc world-tools/primitives 'simmis.office api/functions
-                     'simmis.art art/functions 'simmis.library library/functions))
+              library/primitives)
         (map #(select-keys % [:filename :source]) library/sources)))
 
 (defn- source [^bytes raw]

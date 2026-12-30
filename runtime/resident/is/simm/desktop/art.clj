@@ -6,16 +6,11 @@
            [java.awt.geom Ellipse2D$Double Path2D$Double Rectangle2D$Double]
            [java.awt.image BufferedImage]
            [java.io ByteArrayInputStream ByteArrayOutputStream]
-           [java.security MessageDigest]
-           [java.util HexFormat]
            [javax.imageio ImageIO ImageReader]
            [javax.imageio.stream MemoryCacheImageInputStream MemoryCacheImageOutputStream]))
 
 (defn- check [ok message]
   (when-not ok (throw (ex-info message {:reason :invalid}))))
-
-(defn- digest [^bytes raw]
-  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") raw)))
 
 (defn- decode [^bytes raw pixels-left]
   (check (and (bytes? raw) (<= 1 (alength raw) assets/max-size)) "Supply up to 4 MiB of PNG, JPEG or simple WebP bytes")
@@ -36,7 +31,7 @@
             (let [w (.getWidth reader 0) h (.getHeight reader 0)]
               (check (and (<= 1 w 8192) (<= 1 h 8192) (<= (* w h) pixels-left))
                      "Images exceed 8192 per side or 8388608 input pixels together")
-              {:image (.read reader 0) :width w :height h :mime mime :bytes (alength raw) :sha256 (digest raw)}))
+              {:image (.read reader 0) :width w :height h :mime mime :bytes (alength raw) :sha256 (assets/sha256 raw)}))
           (catch clojure.lang.ExceptionInfo e (throw e))
           (catch Exception _ (check false "Cannot decode PNG, JPEG or simple WebP"))
           (finally (.dispose reader)))))))
@@ -128,7 +123,7 @@
       (check (ImageIO/write image "png" stream) "No PNG writer"))
     (check (<= (.size out) assets/max-size) "PNG exceeds the scene file limit")
     (let [png (.toByteArray out)]
-      (cond-> {:png png :width (.getWidth image) :height (.getHeight image) :sha256 (digest png)}
+      (cond-> {:png png :width (.getWidth image) :height (.getHeight image) :sha256 (assets/sha256 png)}
         (seq sources) (assoc :sources (update-vals sources #(dissoc % :image)))))))
 
 (defn- work! [n w h]

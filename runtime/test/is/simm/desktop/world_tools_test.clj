@@ -341,7 +341,7 @@
 
 (defn- render [rules code options]
   (let [ctx (sandbox/create-base-ctx)]
-    (world-tools/inject! ctx nil)
+    (library/inject! ctx nil)
     (sci/add-namespace! ctx 'draft {'rules rules 'code code 'options options})
     (sci/eval-string* ctx "(simmis.scene/render draft/rules draft/code draft/options)")))
 
@@ -381,7 +381,7 @@
 
 (deftest the-sandbox-receives-bytes-without-a-file-write
   (let [ctx (sandbox/create-base-ctx)
-        _ (world-tools/inject! ctx nil)
+        _ (library/inject! ctx nil)
         pixels (png true)]
     (with-redefs [world-tools/camera (atom (fn [_] {:png pixels}))]
       (let [source (str "(require '[simmis.scene :as scene])"
@@ -396,7 +396,7 @@
         jobs (atom [])
         calls (atom 0)
         run worlds/trial]
-    (world-tools/inject! ctx nil)
+    (library/inject! ctx nil)
     (with-redefs [worlds/trial (fn [rules opts] (swap! calls inc) (run rules opts))
                   world-tools/camera (atom (fn [job] (swap! jobs conj job) {:png (png true)}))]
       (let [program (str "(require '[simmis.library :as lib] '[simmis.simulation :as sim] '[simmis.camera :as cam])
@@ -408,14 +408,14 @@
             [source version unknown [a b]] value]
         (is (nil? error))
         (is (str/includes? source "(defn render"))
-        (is (= version (library/sha256 (.getBytes ^String source "UTF-8"))))
+        (is (= version (assets/sha256 (.getBytes ^String source "UTF-8"))))
         (is (nil? unknown))
         (is (= 1 @calls))
         (is (= ["front" "side"] (mapv :code @jobs)))
         (is (= (:frames (first @jobs)) (:frames (last @jobs))))
         (is (= 3 (count (:frame-sha256 a))))
         (is (= (:frame-sha256 a) (:frame-sha256 b)
-               (mapv #(library/sha256 (.getBytes ^String % "UTF-8")) (:frames (first @jobs)))))
+               (mapv #(assets/sha256 (.getBytes ^String % "UTF-8")) (:frames (first @jobs)))))
         (is (not= (:scene-sha256 a) (:scene-sha256 b)))
         (is (not (contains? a :rules)))))))
 

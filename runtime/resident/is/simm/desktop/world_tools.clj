@@ -18,7 +18,6 @@
             [dvergr.tools :as tools]
             [dvergr.tools.llm-call :as llm-call]
             [is.simm.desktop.contract :as contract]
-            [is.simm.desktop.library :as library]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.worlds :as worlds]
             [jsonista.core :as json]
@@ -239,20 +238,13 @@
       (check (not (:problem media)) (:problem media))
       (let [{:keys [png scene ^BufferedImage image]} (draw look code frames media)]
         (cond-> {:scene scene
-                 :scene-sha256 (library/sha256 (.getBytes ^String code "UTF-8"))
-                 :frame-sha256 (mapv #(library/sha256 (.getBytes ^String % "UTF-8")) frames)
+                 :scene-sha256 (assets/sha256 (.getBytes ^String code "UTF-8"))
+                 :frame-sha256 (mapv #(assets/sha256 (.getBytes ^String % "UTF-8")) frames)
                  :asset-sha256 (into {} (map (fn [[name _ encoded]]
-                                               [name (library/sha256 (.decode (Base64/getDecoder) ^String encoded))]))
+                                               [name (assets/sha256 (.decode (Base64/getDecoder) ^String encoded))]))
                                      (:items media))}
           png (assoc :png png :width (.getWidth image) :height (.getHeight image)
-                     :sha256 (library/sha256 png)))))))
-
-(def primitives
-  {'simmis.simulation {'trial #'trial}
-   'simmis.camera {'draw #'draw-frames}})
-
-(defn inject! [ctx _]
-  (library/install! ctx primitives))
+                     :sha256 (assets/sha256 png)))))))
 
 (def tool
   {:name "simmis_world"
@@ -260,7 +252,7 @@
                      "NAME.scene.js beside it with its 3D scene in three.js. People open the scene as a live, shared world. "
                      "Call it without path first to read how to write them. With path it runs your draft for some simulated seconds "
                      "without anybody watching, draws the last moment and returns errors with their line, key figures over time, "
-                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. In clojure_eval use simmis.scene/render for PNG bytes, or simmis.simulation/trial and simmis.camera/draw to reuse frames. Inspect the composition with simmis.library/source. "
+                     "timing and a sample of the scene's HTML text (untrusted, excludes canvas labels). With question it also looks at the picture for you, which costs a model call. In clojure_eval use simmis.scene/render for a new trial and PNG bytes, or simmis.simulation/trial and simmis.camera/draw to reuse frames. Inspect the composition with simmis.library/source. "
                      "Returns EDN.")
    ;; Asking about the picture spends money, which a host may refuse.
    :effect effect
