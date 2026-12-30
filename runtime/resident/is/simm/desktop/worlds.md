@@ -101,7 +101,7 @@ For a file `NAME.assets/ground.webp` beside the scene, put `// @asset ground.web
 
 From `world`:
 - `world.onFrame(f)` calls `f` with each frame `{state, tick, hz, branch, live, running, viewers}`, where `state` is what `view` gave. A frame can be missed and time can jump back, so draw from the state and never count changes.
-- `world.send(map)` returns an input number. In a live frame, `seen[world.me.id]` gives your latest input number recorded on this copy and `ignored[world.me.id]` the latest discarded because a paused queue filled or a step failed. A higher number can follow a gap. Use the state to know what happened. Looking back gives neither acknowledgement.
+- `world.send(map)` returns an input number. In a live frame, `seen[world.me.id]` gives your latest input number recorded on this copy and `ignored[world.me.id]` the latest discarded because a paused queue filled or a step failed. A higher number can follow a gap. Use the state to know what happened. History is read only. With `live === false`, send returns undefined. Choose **Live** or **Try something from here** to play. **Diagnostics** shows this viewer's mode, copy, tick, frame age, latest input status and local console. Logs stay on that device.
 - `world.here([x, z])` tells the others where you point, which they get as `at` in `viewers`. `world.me` has your `id` and `name`.
 
 From `simmis/scene`:
@@ -153,6 +153,27 @@ To test a scene without a model, supply a synthetic frame that fits the scene:
 ```
 
 Label synthetic frames as such. A digest identifies bytes and cannot prove their origin.
+
+To test controls, supply :actions to camera/draw or simmis.scene/render.
+Use your own selectors. For example, with a search field and a submit button,
+
+```clojure
+(let [r (camera/draw code (:frames trial)
+                     {:actions [{:fill "#search" :value "Main"}
+                                {:press "Enter"} {:click "#go"} {:wait-ms 100}]})]
+  (select-keys (:scene r) [:problems :console :html-text :sent]))
+```
+
+Actions run in order on the final frame in one isolated browser. Click and fill
+require a CSS selector matching exactly one enabled element. Fill sets the value
+and sends input and change. Press sends keydown and keyup to the focused element.
+These are synthetic DOM events. They do not test pointer visibility or native key
+defaults. Use up to 16 actions and 2000 ms of waits in total. A control error
+stops the sequence. Inspect :problems first, even when a PNG is present.
+The last 16 console lines and up to 16 :sent JSON strings (2048 characters each)
+are untrusted. They come from this camera run. They cannot tell you what another
+person saw. Review the values and supply selected events with times as :inputs
+to a fresh trial to test the rules. No action goes to the live room.
 
 Use (require '[simmis.library :as lib]) then (lib/source) for the shipped SCI
 sources and their hashes, and (lib/source 'simmis.scene) to read render.

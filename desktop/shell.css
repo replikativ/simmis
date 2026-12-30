@@ -1281,7 +1281,13 @@ simmis-sheet[inert] { opacity:.6; } simmis-sheet > p { padding:16px; color:var(-
 @media (min-width:1100px) {
   .scene-view:fullscreen .scene-bar:not(.expanded) { position:absolute; z-index:1; top:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:96%; border-radius:8px; background:var(--mono-bg-base); box-shadow:0 2px 10px #0003; }
 }
-.scene-view:fullscreen .scene-bar:not(.expanded) > :not(.scene-screen, .scene-issue) { display:none; }
+.scene-view:fullscreen .scene-bar:not(.expanded) > :not(.scene-screen, .scene-issue, .scene-history) { display:none; }
+.scene-history { font-weight:600; }
+.scene-diagnostics { min-width:0; }
+.scene-diagnostics[open] { flex-basis:100%; }
+.scene-diagnostics summary { cursor:pointer; }
+.scene-diagnostics p { margin:4px 0; }
+.scene-diagnostics pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:10em; overflow:auto; margin:0; user-select:text; }
 .scene-view:fullscreen .scene-bar:not(.expanded) .scene-screen { margin:auto; }
 .scene-bar > input[type=range] { flex:1 1 120px; min-width:80px; }
 .scene-bar select { max-width:100%; padding:4px; border:1px solid var(--mono-border); border-radius:5px; color:inherit; background:var(--mono-bg-base); }

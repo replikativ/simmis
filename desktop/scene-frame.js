@@ -9,6 +9,23 @@
     if (event.source !== parent || event.data?.type !== 'simmis:scene' || !event.ports[0]) return;
     const port = event.ports[0], listeners = new Set();
     let last = null, failed = false, sent = 0;
+    // Keep the most recent lines in this frame. The desktop asks for them
+    // only while the local inspector is open. Never publish them to the room.
+    const lines = [];
+    for (const level of ['debug', 'log', 'info', 'warn', 'error']) {
+      const original = console[level].bind(console);
+      console[level] = (...args) => {
+        original(...args);
+        const text = args.slice(0, 8).map(x => {
+          if (typeof x === 'function') return '[function]';
+          if (x === null || typeof x !== 'object') return String(x).slice(0, 240);
+          try { if (x instanceof Error) return String(x.message).slice(0, 240); } catch {}
+          return '[object]';
+        }).join(' ');
+        lines.push((level + ' · ' + text).slice(0, 256));
+        if (lines.length > 16) lines.shift();
+      };
+    }
     const fail = (error, line) => {
       if (failed) return;
       failed = true;
@@ -25,12 +42,39 @@
     });
     addEventListener('error', e => fail(e.error || e.message, e.lineno));
     addEventListener('unhandledrejection', e => fail(e.reason));
+    // Synthetic actions target this scene's own DOM, after the camera has
+    // supplied its frames. No evaluator or access to the desktop document.
+    function act(action) {
+      if (action.press) {
+        const target = document.activeElement || document.body;
+        for (const type of ['keydown', 'keyup']) {
+          target.dispatchEvent(new KeyboardEvent(type, {key: action.press, bubbles: true, cancelable: true}));
+        }
+        return;
+      }
+      const nodes = document.querySelectorAll(action.click || action.fill);
+      if (nodes.length !== 1) throw Error('Expected one control, found ' + nodes.length);
+      const el = nodes[0];
+      if (el.matches(':disabled')) throw Error('Control is disabled');
+      el.focus();
+      if (action.click) el.click();
+      else {
+        if (!el.matches('input:not([type=file]), textarea, select')) throw Error('Expected a field');
+        el.value = action.value;
+        for (const type of ['input', 'change']) el.dispatchEvent(new Event(type, {bubbles: true}));
+      }
+    }
     port.onmessage = ({data}) => {
       if (data.type === 'ping') {
         // Only the camera asks for a sample, once the last frame has settled.
         const pong = {type: 'pong'};
         if (data.readText) pong.text = (document.body?.innerText || '').slice(0, 1025);
+        if (data.diagnostics) pong.lines = lines;
         port.postMessage(pong);
+      }
+      if (data.type === 'act' && event.data.camera) {
+        try { act(data.action); }
+        catch (error) { fail('Action ' + data.index + ' · ' + error.message); }
       }
       if (data.type === 'frame') { last = data.frame; listeners.forEach(f => f(last)); }
       if (data.type === 'look') dispatchEvent(new CustomEvent('simmis:look', {detail: data}));
@@ -53,7 +97,14 @@
       get frame() { return last; },
       onFrame(f) { listeners.add(f); if (last) f(last); return () => listeners.delete(f); },
       // Live frames report the latest saved input in seen[me.id] and the latest discarded one in ignored[me.id].
-      send(input) { port.postMessage({type: 'input', value: input, n: ++sent}); return sent; },
+      send(input) {
+        if (last?.live === false) {
+          console.warn('Viewing history. Return to Live or make a copy before sending input.');
+          return;
+        }
+        port.postMessage({type: 'input', value: input, n: ++sent});
+        return sent;
+      },
       here(at) { port.postMessage({type: 'presence', value: at}); }
     };
     const url = URL.createObjectURL(new Blob([event.data.code], {type: 'text/javascript'}));

@@ -59,30 +59,41 @@
   "The part of the desktop that a scene talks to."
   "<!doctype html><meta charset=utf-8><style>html,body{margin:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%}</style>
 <script type=application/json id=job>JOB</script><iframe sandbox=allow-scripts></iframe><script>
-const {code, frames, look, assets} = JSON.parse(document.getElementById('job').textContent);
+const {code, frames, look, assets, actions} = JSON.parse(document.getElementById('job').textContent);
 const frame = document.querySelector('iframe'), {port1: port, port2} = new MessageChannel(), wait = ms => new Promise(r => setTimeout(r, ms));
-let began, answered;
+let began, answered, failed = false;
 const begin = new Promise(r => began = r);
 port.onmessage = ({data}) => {
-  if (data.type === 'failed') { report(data.message); began(); }
+  if (data.type === 'failed') { failed = true; report(data.message); began(); }
+  if (data.type === 'input' && actions) {
+    try { sceneInput(JSON.stringify(data.value)); }
+    catch { report('Cannot encode scene input as JSON'); }
+  }
   if (data.type === 'started') began();
   if (data.type === 'pong') answered(data.text);
 };
 const settle = (readText = false) => new Promise(r => { answered = r; port.postMessage({type: 'ping', readText}); });
 frame.onload = async () => {
-  frame.contentWindow.postMessage({type: 'simmis:scene', code, assets, me: {id: 'agent', name: 'Agent'}}, '*', [port2]);
+  frame.contentWindow.postMessage({type: 'simmis:scene', camera: true, code, assets, me: {id: 'agent', name: 'Agent'}}, '*', [port2]);
   await begin;
   for (const f of frames) { port.postMessage({type: 'frame', frame: f}); await wait(100); await settle(); }
   port.postMessage({type: 'look', ...look});
   await settle(); await wait(200);
+  for (const [i, action] of (actions || []).entries()) {
+    if (failed) break;
+    if ('wait-ms' in action) await wait(action['wait-ms']);
+    else port.postMessage({type: 'act', action, index: i + 1});
+    await settle();
+  }
+  if (actions) await wait(100);
   const text = await settle(true);
   sceneReady(typeof text === 'string' ? text : '');
 };
 frame.src = '/scene.html';
 </script>")
 
-(defn- job-page ^bytes [{:keys [code frames from at views assets]}]
-  (let [job (json/write-value-as-string {:code code :frames "FRAMES" :look {:from from :at at :views views} :assets (:items assets)})
+(defn- job-page ^bytes [{:keys [code frames from at views assets actions]}]
+  (let [job (json/write-value-as-string {:code code :frames "FRAMES" :look {:from from :at at :views views} :assets (:items assets) :actions actions})
         ;; The frames are JSON already.
         job (str/replace-first job "\"FRAMES\"" (str "[" (str/join "," frames) "]"))]
     (.getBytes (str/replace-first stage "JOB" (str/replace job "<" "\\u003c")) "UTF-8")))
@@ -116,18 +127,24 @@ frame.src = '/scene.html';
   (let [said #(str/replace % #" \(line \d+(?:, column \d+)?\)$" "")]
     (vec (remove (fn [p] (some #(and (not= % p) (str/includes? % (said p)) (> (count %) (count p))) problems)) problems))))
 
-(defn- html-sample [^String text]
+(defn- sample [^String text limit]
   ;; The scene is untrusted. Enforce the limit here too, without cutting a surrogate pair.
-  (if (> (count text) 1024)
-    (str (subs text 0 (if (Character/isHighSurrogate (.charAt text 1022)) 1022 1023)) "…")
+  (if (> (count text) limit)
+    (let [end (dec limit)]
+      (str (subs text 0 (if (Character/isHighSurrogate (.charAt text (dec end))) (dec end) end)) "…"))
     text))
 
 (defn- drive!
   "Steer one browser until the scene is drawn. `load` gives the files of a page."
   [^Process process load job]
   (let [out (.getOutputStream process) ids (atom 0) waiting (atom {})
-        problems (atom []) ready (promise)
-        problem! #(swap! problems (fn [ps] (let [p (without-origin %)] (if (or (some #{p} ps) (>= (count ps) 12)) ps (conj ps p)))))
+        problems (atom []) ready (promise) lines (atom []) sent (atom [])
+        problem! (fn [text]
+                   (let [p (sample (without-origin text) 1024)]
+                     (swap! problems #(if (or (some #{p} %) (>= (count %) 12)) % (conj % p)))))
+        diagnostics #(cond-> {:problems (once @problems)}
+                       (seq @lines) (assoc :console @lines)
+                       (:actions job) (assoc :sent @sent))
         send! (fn [session method params]
                 (let [id (swap! ids inc) answer (promise)]
                   (swap! waiting assoc id answer)
@@ -155,16 +172,25 @@ frame.src = '/scene.html';
                       (when answer (deliver answer message)))
                     (case method
                       "Fetch.requestPaused" (give sessionId params)
-                      "Runtime.consoleAPICalled" (when (#{"error" "warning" "assert"} (:type params))
-                                                   (problem! (console-text params)))
+                      "Runtime.consoleAPICalled"
+                      (let [level (:type params)
+                            line (without-origin (console-text params))]
+                        (when (#{"error" "warning" "assert"} level) (problem! line))
+                        (swap! lines #(vec (take-last 16 (conj % (sample (str level " · " line) 256))))))
                       "Runtime.exceptionThrown" (let [{:keys [text exception] :as details} (:exceptionDetails params)]
                                                   (problem! (str (or (first (some-> (:description exception) str/split-lines)) text) (where details))))
                       ;; What `give` refused it told already, with its address.
                       "Log.entryAdded" (let [{:keys [level text]} (:entry params)]
                                          (when (and (= "error" level) (not (str/includes? text "ERR_BLOCKED_BY_CLIENT"))) (problem! text)))
-                      "Runtime.bindingCalled" (if (= "sceneReady" (:name params))
-                                                  (deliver ready (:payload params))
-                                                  (problem! (:payload params)))
+                      "Runtime.bindingCalled"
+                      (let [text (:payload params)]
+                        (case (:name params)
+                          "sceneReady" (deliver ready text)
+                          "sceneInput" (when (:actions job)
+                                         (if (and (< (count @sent) 16) (<= (count text) 2048))
+                                           (swap! sent conj text)
+                                           (problem! "Scene input omitted (16 inputs, 2048 characters each)")))
+                          (problem! text)))
                       nil)))
         until (+ (System/currentTimeMillis) (long patience-ms))
         wait! (fn [answer]
@@ -182,18 +208,20 @@ frame.src = '/scene.html';
         (doseq [[method params] [["Emulation.setDeviceMetricsOverride" (assoc size :deviceScaleFactor 1 :mobile false)]
                                  ["Fetch.enable" {:patterns [{:urlPattern "*"}]}]
                                  ["Runtime.enable" {}] ["Log.enable" {}] ["Page.enable" {}]
-                                 ["Runtime.addBinding" {:name "report"}] ["Runtime.addBinding" {:name "sceneReady"}]]]
+                                 ["Runtime.addBinding" {:name "report"}] ["Runtime.addBinding" {:name "sceneReady"}]
+                                 ["Runtime.addBinding" {:name "sceneInput"}]]]
           (wait! (send! session method params)))
         (send! session "Page.navigate" {:url (str origin "/")})
         (let [text (wait! ready)]
           (when (= ::gone text) (throw (ex-info "The browser ended. The scene may need too much memory." {})))
           (let [{:keys [data]} (wait! (send! session "Page.captureScreenshot" {:format "png"}))]
-            (cond-> {:png (.decode (Base64/getDecoder) ^String data) :problems (once @problems)}
-              (not (str/blank? text)) (assoc :html-text (html-sample text))))))
+            (cond-> (assoc (diagnostics) :png (.decode (Base64/getDecoder) ^String data))
+              (not (str/blank? text)) (assoc :html-text (sample text 1024))))))
       (catch clojure.lang.ExceptionInfo e
-        {:problems (conj (once @problems) (if (::late (ex-data e))
-                                     (str "The scene was not drawn within " (quot patience-ms 1000) " seconds. Does it loop without end, or draw too much?")
-                                     (ex-message e)))})
+        (update (diagnostics) :problems conj
+                (if (::late (ex-data e))
+                  (str "The scene was not drawn within " (quot patience-ms 1000) " seconds. Does it loop without end, or draw too much?")
+                  (ex-message e))))
       (finally (.interrupt ^Thread reader)))))
 
 (def ^:private one-at-a-time (Semaphore. 1 true))

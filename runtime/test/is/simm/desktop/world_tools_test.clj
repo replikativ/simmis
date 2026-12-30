@@ -435,13 +435,33 @@
       (is (bytes? (:png (world-tools/draw-frames "code" [frame] {}))))
       (is (= [[frame]] (mapv :frames @jobs))))))
 
+(deftest scene-actions-are-bounded-and-composable
+  (let [actions [{:click "#send"} {:wait-ms 100}]
+        calls (atom [])
+        sent ["{\"type\":\"send\"}"]]
+    (with-redefs [world-tools/camera (atom (fn [job] (swap! calls conj job) {:console ["loaded"] :sent sent}))]
+      (doseq [bad [nil {:click "#go"} [{:click ""}] [{:press :enter}] [{:wait-ms -1}]
+                   [{:click "#go" :press "x"}] [{:fill "input"}] [{:eval "alert()"}]
+                   [{:wait-ms 1000} {:wait-ms 1001}] (vec (repeat 17 {:click "#go"}))]]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (world-tools/draw-frames "code" ["{\"state\":{},\"tick\":0}"] {:actions bad}))))
+      (is (empty? @calls))
+      (let [result (render (example "clojure") "code" {:seconds 1 :actions actions})]
+        (is (= [actions] (mapv :actions @calls)))
+        (is (= sent (get-in result [:scene :sent])))
+        (is (= ["loaded"] (get-in result [:scene :console])))))))
+
 (deftest the-short-docs-show-how-to-draw-without-a-model
   (let [ctx (sandbox/create-base-ctx)
         _ (library/inject! ctx nil)
         ;; sandbox/doc shows only the first line of a function's docstring.
         text (sandbox/ns-doc-md ctx 'simmis.scene)
-        sample (re-find #"\(simmis.camera/draw code \[.*?\] \{\}\)" text)]
+        sample (re-find #"\(simmis.camera/draw code \[.*?\] \{\}\)" text)
+        click (re-find #"\(simmis.camera/draw code \[.*?\] \{:actions .*?\}\)"
+                       (sandbox/ns-doc-md ctx 'simmis.camera))]
     (is (str/includes? text "simmis.library/source"))
     (is (some? sample))
+    (is (some? click))
     (with-redefs [world-tools/camera (atom (fn [_] {:png (png true)}))]
-      (is (= 200 (:value (sandbox/eval-code ctx (str "(def code \"scene\") (:width " sample ")"))))))))
+      (is (= 200 (:value (sandbox/eval-code ctx (str "(def code \"scene\") (:width " sample ")")))))
+      (is (= [{:click "#go"}] (:value (sandbox/eval-code ctx (str "(:actions " click ")"))))))))

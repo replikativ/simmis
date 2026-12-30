@@ -32,7 +32,7 @@
 (def tool-key :simmis-world)
 (def tool-keys #{tool-key :simmis-simulation})
 
-(defonce ^{:doc "A function of `{:code :frames :from :at :views}` that returns `{:png bytes :problems [text]}` with optional `:html-text`, or nil."}
+(defonce ^{:doc "A function of scene code, frames, assets, viewpoint and optional actions. Returns PNG bytes and diagnostics, or nil."}
   camera (atom nil))
 
 (def ^:private guide (delay (slurp (io/resource "is/simm/desktop/worlds.md"))))
@@ -85,13 +85,15 @@
         (catch java.util.concurrent.CancellationException e (throw e))
         (catch Exception e {:unseen (ex-message e) :refused? @refused})))))
 
-(defn- draw [{:keys [from at views]} code frames media]
+(defn- draw [options code frames media]
   (if-let [take-picture @camera]
     (try
-      (let [{:keys [png problems html-text]} (take-picture {:code code :frames frames :from from :at at :views views :assets media})
+      (let [{:keys [png problems html-text console sent]} (take-picture (assoc options :code code :frames frames :assets media))
             image (when png (ImageIO/read (ByteArrayInputStream. png)))]
         {:png png :image image
          :scene (cond-> {:problems (vec problems)}
+                  (seq console) (assoc :console console)
+                  sent (assoc :sent sent)
                   html-text (assoc :html-text html-text)
                   (nil? png) (assoc :drawn? false)
                   png (assoc :drawn? (not (one-colour? image))))})
@@ -218,22 +220,38 @@
            (and (map? f) (contains? f "state") (nat-int? (get f "tick"))))
          (catch Exception _ false))))
 
+(defn- action? [a]
+  (let [label? #(and (string? %) (<= 1 (count %) 256) (not (str/blank? %)))]
+    (and (map? a)
+         (case (set (keys a))
+           #{:click} (label? (:click a))
+           #{:fill :value} (and (label? (:fill a)) (string? (:value a)) (<= (count (:value a)) 1024))
+           #{:press} (or (= " " (:press a)) (label? (:press a)))
+           #{:wait-ms} (nat-int? (:wait-ms a))
+           false))))
+
 (defn draw-frames
-  "Draw scene source against 1–3 public JSON frame strings (tick and state, up to 1048576 characters each). Options: :assets (name to bytes), :from or :views, :at. Returns :png bytes or :scene diagnostics. No simulation or model call."
+  "Draw 1–3 JSON frame strings. Try (simmis.camera/draw code [\"{\\\"tick\\\":0,\\\"state\\\":{}}\"] {:actions [{:click \"#go\"}]}) and inspect :scene for :problems, :console and :sent JSON strings. No simulation or model call.
+   Frames need tick and state, up to 1048576 characters each. Other options are :assets (name to bytes), :from or :views, :at."
   [code frames options]
   (host/refuse-in-body! "simmis.camera/draw" {})
   (check (source-text? code) "Supply scene text of up to 1048576 characters")
   (check (and (vector? frames) (<= 1 (count frames) 3) (every? public-frame? frames))
          "Give 1–3 JSON frame strings with tick and state, up to 1048576 characters each")
-  (check (and (map? options) (every? #{:assets :from :at :views} (keys options)))
-         "Use :assets, :from, :at or :views for a picture")
+  (check (and (map? options) (every? #{:assets :from :at :views :actions} (keys options)))
+         "Use :assets, :from, :at, :views or :actions for a picture")
+  (when (contains? options :actions)
+    (let [actions (:actions options)]
+      (check (and (vector? actions) (<= (count actions) 16) (every? action? actions)
+                  (<= (reduce +' 0 (keep :wait-ms actions)) 2000))
+             "Give up to 16 actions with :click, :fill and :value, :press or :wait-ms (2000 ms total)")))
   (check (every? #(or (nil? %) (vector? %)) ((juxt :from :at :views) options))
          "Give camera positions as vectors")
   (let [assets (:assets options)]
     (check (or (nil? assets) (and (map? assets) (<= (count assets) 32)
                                  (every? string? (keys assets)) (every? bytes? (vals assets))))
            "Give up to 32 asset names with their bytes")
-    (let [look (camera-options options)
+    (let [look (merge (camera-options options) (select-keys options [:actions]))
           media (assets/bundle nil code #(get assets %))]
       (check (not (:problem media)) (:problem media))
       (let [{:keys [png scene ^BufferedImage image]} (draw look code frames media)]
@@ -243,6 +261,7 @@
                  :asset-sha256 (into {} (map (fn [[name _ encoded]]
                                                [name (assets/sha256 (.decode (Base64/getDecoder) ^String encoded))]))
                                      (:items media))}
+          (:actions options) (assoc :actions (:actions options))
           png (assoc :png png :width (.getWidth image) :height (.getHeight image)
                      :sha256 (assets/sha256 png)))))))
 
