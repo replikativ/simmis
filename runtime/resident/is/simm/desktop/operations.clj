@@ -340,9 +340,9 @@
   (when-let [{:keys [state] :as desk} (room-host host room)]
     (when (can? desk actor :read)
       (let [s @state]
-        (for [{:keys [id handle active route removed answers]} (sort-by :handle (map #(agents/effective s %) (vals (:roster s))))
+        (for [{:keys [id handle name active route removed answers]} (sort-by :handle (map #(agents/effective s %) (vals (:roster s))))
               :when (and active route (not removed))]
-          {:id id :handle handle :answers answers :asks? (access/asks? desk actor id)})))))
+          {:id id :handle handle :name name :answers answers :asks? (access/asks? desk actor id)})))))
 
 (defn discuss-conversation!
   "Desktop only. The host supplies the current source check, never a

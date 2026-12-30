@@ -115,9 +115,16 @@
 (defn- by-name
   "The assistant whose name a message begins with, as in “Hey Vár, …”, and the message with its handle instead."
   [known text]
-  (when-let [[_ greeting word] (re-find #"(?iu)^((?:(?:hey|hi|hello|hallo|ok|okay)[\s,]+)?)([\p{L}\p{N}-]+)" (or text ""))]
-    (when-let [{:keys [handle] :as agent} (some #(when (= (plainly word) (plainly (subs (:handle %) 1))) %) known)]
-      [agent (str greeting handle (subs text (+ (count greeting) (count word))))])))
+  (let [text (or text "") words #(re-seq #"[\p{L}\p{M}\p{N}-]+" (plainly %))
+        greeting (or (re-find #"(?iu)^(?:hey|hi|hello|hallo|ok|okay)[\s,]+" text) "")
+        after (subs text (count greeting))]
+    (first (for [{:keys [handle name] :as agent} known
+                 called [(subs handle 1) name]
+                 :let [n (count (words called))
+                       ;; As many words as the name has
+                       begin (when (pos? n) (re-find (re-pattern (str "^[\\p{L}\\p{M}\\p{N}-]+(?:\\s+[\\p{L}\\p{M}\\p{N}-]+){" (dec n) "}")) after))]
+                 :when (and begin (= (words begin) (words called)))]
+             [agent (str greeting handle (subs after (count begin)))]))))
 
 (defn unknown-asker
   "Whoever speaks to the assistant and is not known gets told each time what is missing."
@@ -279,7 +286,9 @@
                       (when (re-find (re-pattern (str "(?i)(^|[\\s(])" (java.util.regex.Pattern/quote handle) "(?![a-z0-9-])")) text) a)) known)
         agent (or named (some #(when (= answered (:id %)) %) known)
                   (when (re-find (mention s) text) (first known)))
-        taker (when-not (or agent to (str/includes? text "@") (str/blank? text)) (session/takes (filter :asks? known) text))]
+        ;; A question stays one with a file below it.
+        words (str/trim (str/replace text file-link ""))
+        taker (when-not (or agent to (str/includes? words "@") (str/blank? words)) (session/takes (filter :asks? known) words))]
     {:agent (or agent taker) :unaddressed? (boolean taker)
      :nobody? (boolean (and (not agent) (re-find (mention s) text)))
      :text (if-not agent text

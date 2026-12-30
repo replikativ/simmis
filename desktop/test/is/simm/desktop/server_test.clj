@@ -2857,7 +2857,7 @@
               (testing "what arrives while the bot is being disconnected is not kept, though the history can be read"
                 (let [receive (fn [s]
                                 (telegram/receive! {:external (assoc @external :bot 3377 :handle "@FoundersBot" :state (atom s) :write! identity)
-                                                    :fence (Object.) :organization @organization :notify! (fn [])}
+                                                    :fence (Object.) :organization @organization :lookup (constantly nil) :notify! (fn [])}
                                                    (message "Sam" "Too late")))]
                   (is (true? (receive (state))))
                   (is (nil? (receive (dissoc (state) :online?))))))
@@ -2888,6 +2888,13 @@
                                  (update :create #(comp capture %))
                                  (update :saved #(mapv capture %)))))}))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest an-assistant-is-called-by-its-name
+  (let [known [{:handle "@var" :name "Vár"} {:handle "@research" :name "Mira Holm"}]
+        said (comp second (partial #'telegram-bridge/by-name known))]
+    (is (= ["@var, hi" "Hey @var hi" "@research, what is due?" "@research: go" "@var"]
+           (map said ["Vár, hi" "Hey var hi" "Mira Holm, what is due?" "research: go" "VAR"])))
+    (is (every? nil? (map said ["Various things" "Mira, hello" "Who is Vár?" "" nil "var-iable"])))))
 
 (deftest a-room-and-its-telegram-group-are-one
   (let [root (.toFile (Files/createTempDirectory "mirror-test" (make-array FileAttribute 0)))
@@ -3134,6 +3141,10 @@
                     (setting "questions")
                     (asks "Who has the key?" "Who has the key?")
                     (quiet "I have it")
+                    (reset! heard {(seq sound) "Who brings the ladder?"})
+                    (let [n (count (filter #(str/includes? % "Local rehearsal") (texts)))]
+                      (say! (message "Ada" nil {:voice {:duration 2 :file_size 90 :file_id "voice"}}))
+                      (wait #(= (inc n) (count (filter (fn [text] (str/includes? text "Local rehearsal")) (texts))))))
                     (setting "decides")
                     (asks "Then we are done" "Then we are done")
                     (quiet "@Kim are you there?")
@@ -3197,7 +3208,7 @@
                   (wait #(empty? (:forget (state))))
                   (is (= [] (:kept (state))))
                   (let [conn ((:file-conn @hosted) (:memory (first @forgotten)))]
-                    (is (= 4 (count @forgotten)))
+                    (is (= 5 (count @forgotten)))
                     (let [left (filter #(str/starts-with? % "Telegram/") (map :path (:files (files/tree conn))))]
                       (is (= 1 (count left)) "a later file of the same name is not theirs")
                       (is (str/ends-with? (first left) "Our  plan 2.md")))

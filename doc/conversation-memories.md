@@ -651,8 +651,9 @@ Write something in the group. In the room, click **This is me** below your messa
 group, so that a mistake is noticed: whoever was linked by somebody else sends `/unlink@YourBot`. Until you
 are linked, the bot answers your questions in the group with a link to the room. From then on what you write in
 the group appears in the room under your name, like a post you wrote there. The
-assistants of the room read it, and you can ask them from the group: write `@var` or
-the name of the bot, which means the first assistant, or answer one of its messages. Who
+assistants of the room read it, and you can ask them from the group: begin with a name, as in “Vár, what is due?”,
+write `@var` or the name of the bot, which means the first assistant, or answer one of its messages. What names nobody
+reaches an assistant if its [**Answers** setting](room-agents.md#decide-who-may-ask-and-when-an-agent-answers) says so. Who
 may ask and who pays is the same as [in the room](room-agents.md). Everybody
 in the group reads the answer.
 
@@ -660,9 +661,6 @@ Messages of people without a link are only shown. No assistant is given them.
 
 #### Leave or erase
 
-- Ask an assistant by its name, as in “Vár, what is due?”, or by answering it. It needs no `@`.
-  To have it answer what names nobody, too, set **Answers** in
-  [Room settings](room-agents.md#who-can-ask-an-agent).
 - Send `/forget@YourBot` in the group to remove your messages from Simmis and to be left
   out from then on. `/join@YourBot` ends that. It also deletes what you
   wrote from Telegram as a linked person, as far as the last thousand messages reach.
