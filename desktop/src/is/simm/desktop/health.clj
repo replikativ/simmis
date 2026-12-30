@@ -198,8 +198,7 @@
   (metrics/describe! :simmis_operation_failures_total {:type :counter :help "Failures by operation and bounded reason"})
   (metrics/describe! :simmis_connector_operations_total {:type :counter :help "Connector attempts by stage and outcome"})
   (metrics/describe! :simmis_connector_operation_seconds
-                     {:type :histogram :help "Connector operation time including approval and provider waits"
-                      :buckets [0.1 0.25 0.5 1 2.5 5 10 30 60 120 300]})
+                     {:type :histogram :help "Connector operation time including approval and provider waits"})
   (metrics/describe! :simmis_run_stage_seconds {:type :histogram :help "Top-level model Run stage duration including failed calls"})
   (metrics/describe! :simmis_runs_total {:type :counter :help "Execution outcomes before publication and settlement"})
   (metrics/describe! :simmis_log_total {:type :counter :help "Warnings and errors in the log, by kind"})

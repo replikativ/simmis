@@ -280,7 +280,10 @@ Compare rates for `simmis_connector_operations_total` by `stage` and
 `outcome` with the `simmis_connector_operation_seconds` histogram by stage.
 For example, compare connection starts (`connect`) with successful returns
 (`callback`), then look for failures during `mirror-browse`, `mirror-select`,
-`mirror-refresh` and `mirror-scheduled`. For `mirror-publish`, separate
+`mirror-refresh` and `mirror-scheduled`. Include `busy` and `denied`
+when looking for blocked attempts. Check `connection-check`,
+`mirror-schedule-start` and `mirror-schedule-stop` for setup problems.
+For `mirror-publish`, separate
 verified success (`synced`) from `conflict`, `unverified` and `awaiting-upload`.
 Duration includes time spent waiting for approval and provider responses.
 

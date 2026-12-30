@@ -11,9 +11,11 @@
             [is.simm.desktop.drive-import :as drive]
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
+            [replikativ.metrics :as metrics]
             [is.simm.desktop.mirror-store :as mirror]
             [is.simm.desktop.file-mirror :as file-mirror]
             [is.simm.desktop.mirror-sync :as mirror-sync]
+            [is.simm.desktop.ui.feedback :as feedback]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
             [is.simm.desktop.graph-connection :as graph-connection]
@@ -281,6 +283,23 @@
 (defn- mirror-host [root]
   {:fence (Object.) :organization-id (random-uuid) :private-root root
    :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")})
+
+(deftest mirror-admission-counts-attempts-once
+  (let [root (.toFile (Files/createTempDirectory "admission" (make-array FileAttribute 0)))
+        item {:id "mine" :revision "grant" :target {:person "owner"}}
+        service (file-mirror/service (assoc (mirror-host root) :external-accounts
+                                            {:picker true :selections (constantly [item])}))
+        refresh #((:change! service) % (constantly true) (select-keys item [:id :revision]))
+        attempts #(get-in (metrics/snapshot) [:simmis_connector_operations_total :series
+                                               {:stage :mirror-refresh :outcome %}] 0)
+        busy (attempts :busy)
+        denied (attempts :denied)]
+    (try
+      (is (= {:error :busy} ((:exclusive! service) "mine" #(refresh "owner"))))
+      (is (= {:error :denied} (refresh "other")))
+      (is (= (inc busy) (attempts :busy)))
+      (is (= (inc denied) (attempts :denied)))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (deftest a-private-mirror-publishes-a-complete-revision
   (with-provider "drive"
@@ -1310,11 +1329,13 @@
                  (fn [item valid?] (when (valid?) (swap! calls conj (:id item)) {:head "published"}))))
         approve #((:change! sync) owner (constantly true) {:action :schedule :id % :revision "grant"})
         status #((:status sync) owner (first items))
+        warning #(feedback/mirror-message {:schedule (status)})
         tick (:tick! sync)]
     (is (:changed (approve "a")))
     (reset! fault :offline)
     (tick)
     (is (:unavailable? (status)))
+    (is (str/starts-with? (warning) "Schedules paused"))
     (is (:error (approve "b")))
     (reset! fault :before)
     (swap! clock + 30000)
@@ -1342,7 +1363,8 @@
       (doseq [run @queue] (run))
       (tick)
       (is (= ["a" "b" "c"] (sort @calls)))
-      (is (nil? (:storage-error? (status)))))))
+      (is (nil? (:storage-error? (status))))
+    (is (nil? (warning)))))
 
 (deftest resumable-private-mirrors-check-every-reused-revision
   (let [root (.toFile (Files/createTempDirectory "resume" (make-array FileAttribute 0)))

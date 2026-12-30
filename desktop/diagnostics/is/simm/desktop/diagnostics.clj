@@ -15,8 +15,12 @@
                       :levels #{:warn :error :fatal}
                       :fields {:stage #{:restore :prepare :hire :checkpoint :request :reply :post :acknowledge
                                         :provider :tool :execute :record :publish :settle :evaluate :proposal :discard :schedule
-                                        :connect :callback :mirror-browse :mirror-select :mirror-preview :mirror-refresh
+                                        :connect :callback :connection-check :disconnect
+                                        :mirror-remove :mirror-export :mirror-copy
+                                        :mirror-schedule-start :mirror-schedule-stop
+                                        :mirror-browse :mirror-select :mirror-preview :mirror-refresh
                                         :mirror-scheduled :mirror-propose :mirror-publish :mirror-manual :mirror-resolve
+                                        :mirror-schedule-read :mirror-schedule-write
                                         :mirror-upload :mirror-verify :mirror-status :mirror-download}
                                :reason #{:stale :denied :missing :conflict :busy :limit :timeout :io :unknown}
                                :exception #{"java.io.IOException" "java.net.SocketTimeoutException"

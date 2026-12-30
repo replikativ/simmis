@@ -141,6 +141,22 @@
                       (swap! index update actor dissoc (key-of item)))
                     (when wake! (wake! actor)))}))
 
+(defn- stage [{:keys [action head stop]}]
+  (case action
+    nil (if head :mirror-preview :mirror-refresh)
+    :browse :mirror-browse
+    :save :mirror-select
+    :schedule (if stop :mirror-schedule-stop :mirror-schedule-start)
+    :merge-proposal :mirror-publish
+    :merge-manual :mirror-manual
+    :keep-provider :mirror-resolve
+    :download :mirror-download
+    :propose :mirror-propose
+    :forget :mirror-remove
+    :export-proposal :mirror-export
+    :copy-draft :mirror-copy
+    nil))
+
 (defn service [{:keys [external-accounts] :as host}]
   (when (:picker external-accounts)
     (let [{:keys [prepare! lookup invalidate!]} (summaries host)
@@ -207,21 +223,17 @@
                      :share ((:approve! shared) actor live? item data)
                      (use! actor live? item data false)))
           tracked (fn [host actor live? item data]
-                    (try (let [stage (case (:action data)
-                                       nil (if (:head data) :mirror-preview :mirror-refresh)
-                                       :merge-proposal :mirror-publish
-                                       :merge-manual :mirror-manual
-                                       :keep-provider :mirror-resolve
-                                       :download :mirror-download
-                                       :propose :mirror-propose
-                                       nil)
-                               call #(action host actor live? item data)]
-                           (if stage (activity/measure! stage call) (call)))
-                         (finally
-                           ;; Even a lost response can follow a durable local merge.
-                           (when (or (#{:merge-proposal :merge-manual :keep-provider :forget} (:action data))
-                                     (and (nil? (:action data)) (nil? (:head data))))
-                             (invalidate! actor item)))))
+                    (try
+                      (action host actor live? item data)
+                      (catch Exception e
+                        ;; File source admission converts exceptions into safe replies.
+                        (when-let [operation (stage data)] (incident/report! operation nil e))
+                        (throw e))
+                      (finally
+                        ;; Even a lost response can follow a durable local merge.
+                        (when (#{:mirror-publish :mirror-manual :mirror-resolve :mirror-remove :mirror-refresh}
+                                (stage data))
+                          (invalidate! actor item)))))
           describe (fn [_ actor {:keys [target] :as item}]
                      (let [counts (lookup actor item)]
                        (cond-> {}
@@ -232,11 +244,23 @@
           service (sources/service host (:selections external-accounts) describe tracked)
           schedule (sync/service host #(System/currentTimeMillis)
                      (fn [item live?]
-                       ((:exclusive! service) (:id item)
-                        #(let [actor (get-in item [:target :person])]
-                           (try (activity/measure! :mirror-scheduled
-                                  (fn [] (use! actor live? item (select-keys item [:id :revision]) true)))
-                                (finally (invalidate! actor item)))))))]
+                       (let [actor (get-in item [:target :person])
+                             refresh! (fn []
+                                        (try (use! actor live? item (select-keys item [:id :revision]) true)
+                                             (catch Exception e
+                                               (incident/report! :mirror-scheduled nil e)
+                                               (throw e))
+                                             (finally (invalidate! actor item))))]
+                         (activity/measure! :mirror-scheduled #((:exclusive! service) (:id item) refresh!)))))
+          change (fn [actor live? data]
+                   (case (:action data)
+                     (:browse :save) (choose! host pages actor live? data)
+                     :room-read (if-let [id ((:selection-id shared) (:id data))]
+                                  ((:exclusive! service) id #((:read! shared) actor live? data))
+                                  {:error :unavailable})
+                     :schedule ((:change! schedule) actor live? data)
+                     :withdraw ((:remove! shared) actor live? data)
+                     ((:change! service) actor live? data)))]
       (assoc service
              :prepare! prepare!
              :sync schedule
@@ -249,15 +273,9 @@
              :account-changed! (:account-changed! shared)
              :change! (fn [actor live? data]
                         (try
-                          (case (:action data)
-                            (:browse :save) (activity/measure! (if (= :save (:action data)) :mirror-select :mirror-browse)
-                                              #(choose! host pages actor live? data))
-                            :room-read (if-let [id ((:selection-id shared) (:id data))]
-                                         ((:exclusive! service) id #((:read! shared) actor live? data))
-                                         {:error :unavailable})
-                            :schedule ((:change! schedule) actor live? data)
-                            :withdraw ((:remove! shared) actor live? data)
-                            ((:change! service) actor live? data))
+                          (if-let [operation (stage data)]
+                            (activity/measure! operation #(change actor live? data))
+                            (change actor live? data))
                           (catch Exception _ {:error :unavailable})))
              :current? (fn [actor {:keys [id revision]} {:keys [page head shared-view] :as reply}]
                          (cond

@@ -8,6 +8,7 @@
       (pos? (or conflict 0)) "File conflict. Refresh to review both versions where available."
       (pos? (or unverified 0)) "Upload unverified. Refresh to check the provider without uploading again."
       (pos? (or awaiting-upload 0)) "Awaiting manual upload. Refresh to download your version or verify an upload."
+      (:unavailable? schedule) "Schedules paused. Check the schedule again when storage recovers."
       (:storage-error? schedule) "Schedule changes could not be confirmed. Check the schedule."
       (>= (:failures schedule 0) 2) "Scheduled refresh keeps failing. Check the connection.")))
 

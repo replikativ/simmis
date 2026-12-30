@@ -1,7 +1,8 @@
 (ns is.simm.desktop.mirror-sync
   "Standing approval for one private mirror. Persist only opaque identifiers,
    deadlines and progress. Resolve the current selection again at each run."
-  (:require [is.simm.desktop.private-store :as private]
+  (:require [is.simm.desktop.incident :as incident]
+            [is.simm.desktop.private-store :as private]
             [is.simm.desktop.trusted-review :as review])
   (:import [java.util.concurrent ExecutorService]))
 
@@ -27,7 +28,9 @@
                     (reset! tasks saved)
                     (swap! failures select-keys (keys saved))
                     (doseq [actor (when (pos? @retry-at) (set (map :owner (vals saved))))] (wake! actor)))
-                  (catch Exception _ (reset! retry-at (+ (now) 30000))))))
+                  (catch Exception e
+                    (incident/report! :mirror-schedule-read nil e)
+                    (reset! retry-at (+ (now) 30000))))))
             (save! [id value]
               (when-not @tasks (throw (ex-info "Schedule storage unavailable" {})))
               (let [updated (if value (assoc @tasks id value) (dissoc @tasks id))]
@@ -36,6 +39,7 @@
                   (reset! tasks updated)
                   (swap! failures dissoc id)
                   (catch Exception e
+                    (incident/report! :mirror-schedule-write nil e)
                     ;; A failure can occur either side of the atomic rename.
                     ;; Block every writer until the durable roster is known.
                     (let [actor (:owner (or value (get @tasks id)))]

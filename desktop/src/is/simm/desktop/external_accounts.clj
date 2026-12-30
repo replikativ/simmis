@@ -274,8 +274,10 @@
        :selections #(call % :selections %)
        :change! (fn [actor live? data]
                   (let [change #(or (call actor :change! actor live? data) {:error :denied})]
-                    (if (= :connect (:action data))
-                      (activity/measure! :connect change)
+                    (case (:action data)
+                      :connect (activity/measure! :connect change)
+                      :check (activity/measure! :connection-check change)
+                      :remove (activity/measure! :disconnect change)
                       (change))))
        :finish! (fn [path cookie query]
                   (:connected?
