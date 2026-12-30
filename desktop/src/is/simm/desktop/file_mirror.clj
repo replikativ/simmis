@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
             [is.simm.desktop.mirror-store :as store]
+            [is.simm.desktop.room-mirrors :as rooms]
             [is.simm.desktop.trusted-review :as review]))
 
 (defn- check [ok]
@@ -97,28 +98,38 @@
   (when (:picker external-accounts)
     (let [heads (atom {})
           pages (atom [])
+          shared (rooms/service host heads)
           action (fn [host actor live? item data]
-                   ;; Serialize changes to the observed head with the final
-                   ;; delivery check, even if another tab starts a refresh.
-                   (let [id (:id item)]
-                     (locking (:fence host) (swap! heads dissoc id))
-                     (let [reply (if (= :forget (:action data))
-                                   (forget! host actor live? item data)
-                                   (change! host actor live? item data))]
-                       (when-let [head (:head reply)]
-                         (locking (:fence host) (swap! heads assoc id head)))
-                       reply)))
+                   (case (:action data)
+                     :review-share ((:prepare! shared) actor live? item data)
+                     :share ((:approve! shared) actor live? item data)
+                     ;; Invalidate replies while replacing the observed head.
+                     (let [id (:id item)]
+                       (locking (:fence host) (swap! heads dissoc id))
+                       (let [reply (if (= :forget (:action data))
+                                     (forget! host actor live? item data)
+                                     (change! host actor live? item data))]
+                         (locking (:fence host)
+                           (when-let [head (:head reply)] (swap! heads assoc id head))
+                           (when (or (:changed reply) (:head reply))
+                             ((:changed! shared) item (:head reply))))
+                         reply))))
           describe (fn [_ actor _] (if (contains? (:reviewers host) actor) {} {:password? true}))
           service (sources/service host (:selections external-accounts) describe action)]
       (assoc service
+             :rooms (:rooms shared)
              :change! (fn [actor live? data]
-                        (if (#{:browse :save} (:action data))
-                          (try (choose! host pages actor live? data)
-                               (catch Exception _ {:error :unavailable}))
-                          ((:change! service) actor live? data)))
-             :current? (fn [actor {:keys [id revision]} {:keys [page head]}]
-                         (if page
-                           ((:picker external-accounts) actor id revision)
-                           (and (= head (get @heads id))
-                                (some #(and (= id (:id %)) (= revision (:revision %)))
-                                      ((:settings service) actor)))))))))
+                        (try
+                          (case (:action data)
+                            (:browse :save) (choose! host pages actor live? data)
+                            :room-read ((:exclusive! service) #((:read! shared) actor live? data))
+                            :withdraw ((:remove! shared) actor live? data)
+                            ((:change! service) actor live? data))
+                          (catch Exception _ {:error :unavailable})))
+             :current? (fn [actor {:keys [id revision]} {:keys [page head shared-view]}]
+                         (cond
+                           shared-view ((:current? shared) actor shared-view)
+                           page ((:picker external-accounts) actor id revision)
+                           :else (and (= head (get @heads id))
+                                      (some #(and (= id (:id %)) (= revision (:revision %)))
+                                            ((:settings service) actor)))))))))

@@ -360,6 +360,7 @@
         mailbox (mail/settings host actor)
         calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
         accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
+        room-mirrors (when-let [rooms (get-in host [:mirrors :rooms])] (rooms actor))
         mirrors (when-let [settings (get-in host [:mirrors :settings])] (settings actor))
         imports (when-let [settings (get-in host [:imports :settings])] (settings actor))
         connection (connections/settings host actor (:directory roster))
@@ -412,6 +413,7 @@
       (:build host) (assoc :build (:build host))
       calendars (assoc-in [:settings :calendars] calendars)
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
+      room-mirrors (assoc-in [:settings :room-mirrors] room-mirrors)
       mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
       imports (assoc-in [:settings :personal :file-imports] imports)
       mailbox (assoc-in [:settings :personal :mail] mailbox)
@@ -582,7 +584,7 @@
                                   :changed :ok)
                                 :expired)
                               (cond (not (active host token)) :expired
-                                    (and (= uri "/file-mirror") (or (:page result) (:head result))
+                                    (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
                                          (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
                                     (and @cut (not= @cut (version))) :changed
                                     :else :ok)))
@@ -949,9 +951,16 @@
 (defn serve! [{:keys [streams room-calendars] :as host} port ready!]
   (let [wake! #(run! channel/invalidate! (vals @streams))
         calendar-owners (set (keep #(get-in % [:connection :person]) (vals room-calendars)))
+        links (atom {})
+        wake-person! #(some-> (get @streams %) channel/invalidate!)
         changed! (fn [actor]
-                   (if (calendar-owners actor) (wake!) (some-> (get @streams actor) channel/invalidate!)))
-        host (assoc host :reviewing (atom #{}))
+                   (if (calendar-owners actor)
+                     (wake!)
+                     (do (wake-person! actor)
+                         (doseq [{:keys [owner audience]} (vals @links) :when (= actor owner)
+                                 reader (:readers audience)]
+                           (wake-person! (str reader))))))
+        host (assoc host :reviewing (atom #{}) :mirror-links links :wake! wake-person!)
         host (assoc host :external-accounts
                     (external/service (assoc host :wake! changed!)
                                       (:private-root host) (:credential-key host) (:account-offers host)))

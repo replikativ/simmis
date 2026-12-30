@@ -57,6 +57,21 @@ async function run() {
     await confirm('Refresh private mirror');
     await button('Plans / meeting.txt').click();
     await page.getByText('one', {exact:true}).waitFor();
+    if (process.argv[3] === 'hosted') {
+      await page.getByLabel('Room for this version').selectOption({label:'Operations'});
+      await button('Review room access').click();
+      await page.getByText(/Share “Quarterly plans” with Operations/).waitFor();
+      await confirm('Share this version');
+      await page.getByText(/Shared. Open the room/).waitFor();
+      await page.getByRole('link', {name:'Operations', exact:true}).click();
+      await button('Room settings').first().click();
+      await button('Open shared mirror 1').click();
+      await button('Plans / meeting.txt').click();
+      await page.getByText('one', {exact:true}).waitFor();
+      page.once('dialog', dialog => dialog.accept());
+      await button('Withdraw access').click();
+      await button('Open shared mirror 1').waitFor({state:'detached'});
+    }
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

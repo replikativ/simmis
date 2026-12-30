@@ -796,6 +796,8 @@
                   (reset! fail nil)
                   (is (:page (post "/file-mirror" ada request)))
                   (is (= ["ok" "start" "start" "replacement"] @renewed)))
+                (is (:receipt (post "/command" ada {:op :create-room :title "Operations"
+                                                     :command (str (random-uuid))})))
                 (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "hosted")]
                   (is (zero? exit) err))
                 (let [mirror (first (:file-mirrors (settings post ada)))
@@ -1051,3 +1053,100 @@
           (let [second-copy (refresh)]
             (is (not= (:head first-copy) (:head second-copy)))
             (is (= "two" (:text (read! second-copy))))))))))
+
+(deftest sharing-a-checked-mirror-with-one-room
+  (with-provider "dropbox"
+    (fn [_ advance! port _]
+      (let [answer (atom :id)
+            source (surrogate port "dropbox" (atom 0))]
+        (#'server/with-server
+          (fn [post desktop-port]
+            (let [ada (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                  command #(post "/command" ada (merge {:command (str (random-uuid))} %))
+                  invite (command {:op :add-person :role "admin" :name "Eve" :email "other@example.invalid"})
+                  eve (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
+                  room (get-in (command {:op :create-room :title "Sales"}) [:receipt :id])
+                  member #(command {:op % :room room :person (get-in invite [:receipt :id])})
+                  settings #(get-in (post "/observe" % {}) [:settings])
+                  offers #(get-in (settings %) [:room-mirrors room])
+                  account #(first (get-in (settings ada) [:personal :external-accounts]))
+                  request #(#'server/proxy-request desktop-port "/connections"
+                             (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada) %)
+                  [headers body] (request {:action :connect :id (:id (account)) :address "ada@example.invalid"})
+                  cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                  state (second (re-find #"state=([a-f0-9-]+)" (:url (edn/read-string body))))
+                  send! #(post "/file-mirror" ada %)]
+              (is (str/includes? (first (#'server/proxy-request desktop-port (str "/connections/callback/dropbox?state=" state)
+                                          (str "Cookie: " cookie) nil)) "/connections/connected"))
+              (is (:changed (choose! send! (account) [0] "Quarterly")))
+              (let [target (select-keys (first (get-in (settings ada) [:personal :file-mirrors])) [:id :revision])
+                    refresh #(send! target)
+                    version (refresh)
+                    review #(send! (assoc target :action :review-share :head (:head %) :room room))
+                    share #(send! (assoc target :action :share :review (:review %)))
+                    open #(post "/file-mirror" eve {:id % :action :room-read :room room :index 0})
+                    before (review version)]
+                (is (seq (:review before)))
+                (is (:receipt (member :add-member)))
+                (is (:error (share before)) "Changing the audience invalidates the review")
+                (let [plan (review version)]
+                  (is (= 2 (count (get-in plan [:display :readers]))))
+                  (is (= ["plan.txt"] (mapv :name (get-in plan [:display :files]))))
+                  (reset! answer (constantly ""))
+                  (is (= :declined (:error (share plan))))
+                  (reset! answer :id)
+                  (is (:error (share plan))))
+                (let [id (:shared (share (review version)))
+                      stop {:id id :room room :action :withdraw}
+                      preview (open id)]
+                  (is (string? id))
+                  (is (= [{:id id :owner? false}] (offers eve)))
+                  (is (not (re-find #"plan.txt|Quarterly" (pr-str (settings eve)))))
+                  (is (= "one" (:text preview)))
+                  (is (not (re-find #"id:plan|ada@example.invalid|:head|:revision" (pr-str preview))))
+                  (is (:error (post "/file-mirror" eve stop)))
+                  (is (:error (post "/file-mirror" eve {:id id :room room :action :room-read :index 1})))
+                  (is (:error (post "/file-mirror" eve {:id id :room (str (random-uuid)) :action :room-read})))
+                  ;; Withdrawal also cuts off a preview already encoded for delivery.
+                  (let [encoded (promise) release (promise) encode @#'desktop/encode]
+                    (with-redefs [desktop/encode
+                                  (fn [exchange result]
+                                    (let [out (encode exchange result)]
+                                      (when (= id (:shared-view result))
+                                        (deliver encoded true)
+                                        (deref release 30000 nil))
+                                      out))]
+                      (let [pending (future (open id))]
+                        (try
+                          (is (true? (deref encoded 15000 false)))
+                          (is (:changed (send! stop)))
+                          (finally (deliver release true)))
+                        (is (= :changed (:error (deref pending 10000 nil)))))))
+                  (is (:error (open id)))
+                  (is (nil? (offers eve))))
+                (let [id (:shared (share (review version)))]
+                  (is (string? id))
+                  (is (:receipt (member :remove-member)))
+                  (is (:receipt (member :add-member)))
+                  (is (:error (open id)))
+                  (is (nil? (offers eve))))
+                (let [id (:shared (share (review version)))]
+                  (is (= "one" (:text (open id))))
+                  (advance!)
+                  (is (:error (open id)))
+                  (let [moved (refresh)]
+                    (is (not= (:head moved) (:head version)))
+                    (is (nil? (offers eve)))
+                    (is (:error (open id)))
+                    (let [new-id (:shared (share (review moved)))]
+                      (is (= "one" (:text (open new-id))))
+                      (is (:changed (edn/read-string (second (request (assoc (select-keys (account) [:id :revision])
+                                                                             :action :remove))))))
+                      (is (nil? (offers eve)))
+                      (is (:error (open new-id)))))))))
+          {:origin "https://desk.invalid" :authority "desk.invalid"
+           :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+           :organization-id (random-uuid) :review-setup (#'server/paired answer)
+           :account-setup (fn [conn]
+                            [(fixture-account (str (:id (org/account @conn "ada@example.invalid")))
+                                              "dropbox" source)])})))))

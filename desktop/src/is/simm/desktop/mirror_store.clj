@@ -112,22 +112,27 @@
           {:head (str revision) :updated? (boolean (:commit plan))
            :files (listing rows)})))))
 
-(defn preview
-  "Only the current revision. Require the same source selection now, even
-   for a cached file. No external URLs, rich content or historical reads."
-  [host binding scan! live! revision id]
+(defn inspect
+  "Read the current listing or one preview after checking the source.
+   The caller chooses a row by private ID or by position in a shared view."
+  [host binding scan! live! revision choose]
   (with-store host binding
     (fn [{:keys [head cursor rows read!]}]
       (live!)
-      (let [row (some #(when (= id (:id %)) %) rows)]
-        (check (and head (= revision (str head)) row (not (:skipped row))))
-        (let [{current :rows finish! :finish! verify! :verify!} (scan! cursor)]
-          (check (= rows (inventory current)))
-          (let [data (read! (path id))
-                text (files/decode data)]
-            (check (finish!))
-            (when verify! (verify! row))
-            (locking (:fence host)
-              (live!)
-              (cond-> {:head revision :files (listing rows) :name (:name row) :size (alength ^bytes data)}
-                text (assoc :text (subs text 0 (min 8192 (count text))))))))))))
+      (check (and head (= revision (str head))))
+      (let [row (when choose (choose rows))
+            _ (when choose (check (and row (not (:skipped row)))))
+            {current :rows finish! :finish! verify! :verify!} (scan! cursor)]
+        (check (= rows (inventory current)))
+        (let [data (when row (read! (path (:id row))))
+              text (when data (files/decode data))]
+          (check (finish!))
+          (when (and row verify!) (verify! row))
+          (locking (:fence host)
+            (live!)
+            (cond-> {:head revision :files (listing rows)}
+              row (assoc :name (:name row) :size (alength ^bytes data))
+              text (assoc :text (subs text 0 (min 8192 (count text)))))))))))
+
+(defn preview [host binding scan! live! revision id]
+  (inspect host binding scan! live! revision #(some (fn [row] (when (= id (:id row)) row)) %)))

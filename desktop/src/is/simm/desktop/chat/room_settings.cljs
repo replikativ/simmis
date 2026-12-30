@@ -191,6 +191,37 @@
                          (when (not= tab pane) (dispatch! [:layout :open tab]))
                          (dispatch! [:source tab {:op :program}]))))))))
 
+(defn- room-mirrors [room {:keys [room-mirrors room-mirror-reply]} dispatch!]
+  (when (seq room-mirrors)
+    (el/div {:class "memory-links"}
+      (el/h3 {} "Shared file mirrors")
+      (el/p {} "Opening a version checks the source. Previews close after one minute.")
+      (mapv
+        (fn [n {:keys [id owner?]}]
+          (let [reply (when (= id (:selection room-mirror-reply)) room-mirror-reply)
+                send! #(dispatch! [:file-mirror (assoc % :room room :id id)])]
+            (el/div {:key id}
+              (el/button {:disabled (boolean (:pending room-mirror-reply))
+                          :on-click #(send! {:action :room-read})}
+                (str "Open shared mirror " (inc n)))
+              (when owner?
+                (el/button {:on-click #(when (js/confirm "Withdraw this version from the room?")
+                                         (send! {:action :withdraw}))}
+                  "Withdraw access"))
+              (when (:pending reply) (el/p {:role "status"} "Checking access…"))
+              (when (:error reply) (el/p {:role "alert"} "This version is unavailable."))
+              (when (:shared-view reply)
+                (el/div {}
+                  (el/strong {} (:label reply))
+                  (when (:name reply)
+                    (el/div {}
+                      (el/p {} (str (:name reply) " · " (:size reply) " bytes"))
+                      (el/pre {} (or (:text reply) "No plain text preview."))))
+                  (mapv (fn [index {:keys [name folders]}]
+                          (el/button {:key index :on-click #(send! {:action :room-read :index index})}
+                            (str/join " / " (conj folders name)))) (range) (:files reply)))))))
+        (range) room-mirrors))))
+
 (defn- team-calendar [room {:keys [calendar calendar-reply]} dispatch!]
   (when-let [{:keys [provider address calendar titles? room-calls? revision sharing observed needs-terminal?]} calendar]
     (el/div {:class "memory-links"}
@@ -240,6 +271,7 @@
                         (str " " label " · anyone in a call can turn it off"))))
                   [["transcript" (:captions? info) (:offer-captions? info) "Write down what is said"]
                    ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
+      (room-mirrors id state dispatch!)
       (team-calendar id state dispatch!)
       (external/settings state (navigation/room-info directory id) dispatch!)
       (when (:manage-agents? workspace)

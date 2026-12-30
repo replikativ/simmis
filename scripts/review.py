@@ -70,6 +70,13 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "share-mirror-v1":
+        for name in ("room", "room-id", "readers", "account", "label", "head"):
+            field(name, review[name])
+        for row in review["files"]:
+            field("File", row)
+        print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
+        return "Type SHARE to allow this room to read these files", "SHARE"
     if review["action"] == "file-mirror-v1":
         for name in ("provider", "address", "label", "selection"):
             field(name, review[name])

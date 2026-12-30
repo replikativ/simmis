@@ -678,7 +678,7 @@
   (check (levels level) :invalid)
   (attach db id [:system/id memory] level (attachment db id memory)))
 
-(defmethod change :attach-conversation [db actor {:keys [command room] :as request}]
+(defn- attach-selection [db actor {:keys [command room] :as request} kind]
   ;; Host only. The command ID names a new selection. Never record source
   ;; identifiers, reader lists or any mail in the organization command log.
   (check (= #{:op :command :room} (set (keys request))) :invalid)
@@ -686,8 +686,14 @@
   (check (not (home? db room)) :private)
   (check (not (d/entity db [:system/id command])) :conflict)
   (update (attach db room "selection" :read nil) :tx conj
-          {:db/id "selection" :system/id command :system/type :conversation-selection
+          {:db/id "selection" :system/id command :system/type kind
            :system/owner [:party/id actor] :system/created (java.util.Date.)}))
+
+(defmethod change :attach-conversation [db actor request]
+  (attach-selection db actor request :conversation-selection))
+
+(defmethod change :attach-mirror [db actor request]
+  (attach-selection db actor request :mirror-selection))
 
 (defmethod change :detach [db actor {id :room memory :memory}]
   (check (or (can? db actor :manage [:memory memory]) (can? db actor :manage [:room id])) :denied)
@@ -1031,20 +1037,14 @@
   [db room-id selection]
   (= :conversation-selection (:system/type (:grant/system (attachment db room-id selection)))))
 
-(defn conversation-path
-  "The one read path of a controlled selection. Only the source reader
-   supplies the retained audience and checks the source before disclosure.
-   A standing audience follows the members of the room. Only a caller whose
-   people were told so may ask for it."
-  [db reader selection {:keys [room owner policy] :as audience} & [{:keys [standing?]}]]
-  (check (= (if standing? :members :fixed) policy) :denied)
+(defn- selection-path [db reader selection {:keys [room owner] :as audience} kind interface]
   (recheck-audience! db reader room audience)
   (let [g (attachment db room selection)
         m (:grant/system g)
-        target [(str selection) :conversations]
+        target [(str selection) interface]
         rights (grant-rights g reader)
         organization (str (id db))]
-    (check (and (= :conversation-selection (:system/type m))
+    (check (and (= kind (:system/type m))
                 (owns? m :system/owner owner) (= #{:read} rights)) :denied)
     (memory/admit {:organization organization
                    :rooms {(str room) {:links {target {:generation (:simmis.grant/generation g)
@@ -1052,6 +1052,22 @@
                   {:organization organization :actor (str reader)
                    :grants {[(str room) target] (assoc (room-version db reader room) :rights rights)}}
                   (str room) target :read)))
+
+(defn conversation-path
+  "The one read path of a controlled selection. Only the source reader
+   supplies the retained audience and checks the source before disclosure.
+   A standing audience follows the members of the room. Only a caller whose
+   people were told so may ask for it."
+  [db reader selection {:keys [room owner policy] :as audience} & [{:keys [standing?]}]]
+  (check (= (if standing? :members :fixed) policy) :denied)
+  (selection-path db reader selection audience :conversation-selection :conversations))
+
+(defn mirror-path
+  "A reviewed mirror is a distinct read-only target. Its provider and
+   approved revision must still be checked by the source reader."
+  [db reader selection audience]
+  (check (= :fixed (:policy audience)) :denied)
+  (selection-path db reader selection audience :mirror-selection :mirror))
 
 (defn open!
   "The organization of the current Dvergr home."
