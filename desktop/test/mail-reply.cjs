@@ -19,10 +19,10 @@ async function run() {
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     await page.getByRole('link', {name:'personal@example.invalid · INBOX', exact:true}).click();
-    await page.locator('.mail-row').filter({hasText:'Later'}).click();
+    const stale = process.argv[3] === 'stale';
+    await page.locator('.mail-row').filter({hasText:stale ? 'Schedule' : 'Later'}).click();
     const message = page.locator('.mail-letter').filter({hasText:'Private agenda'});
     const button = name => message.getByRole('button', {name, exact:true});
-    const stale = process.argv[3] === 'stale';
     const delivery = stale || process.argv[3] === 'delivery';
     await button(delivery ? 'Draft a private reply' : 'Try a private reply').click();
     const to = message.getByLabel('To', {exact:true});

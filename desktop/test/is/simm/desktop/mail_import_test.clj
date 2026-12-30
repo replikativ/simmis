@@ -486,6 +486,12 @@
     (doseq [change [{:subject "Edited"} {:thread "other"} {:text "Different body"}]]
       (is (thrown? Exception (mi/reply-headers offer fetch (merge expected change)))))
     (is (thrown? Exception (mi/reply-headers (assoc offer :folder "SENT") fetch expected)))
+    (let [unavailable (fn [path params limit]
+                        (if (= path "/gmail/v1/users/me/threads/t")
+                          (throw (java.net.SocketTimeoutException.))
+                          (fetch path params limit)))]
+      (is (= :thread-changed (try (mi/reply-headers offer unavailable expected)
+                                 (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))
     (doseq [invalid [(assoc @thread :id "wrong")
                      {:id "t" :messages [earlier]}
                      {:id "t" :messages [target target]}

@@ -19,6 +19,8 @@
 (def owner "personal@example.invalid")
 (def customer "sam@example.invalid")
 
+(def ^:dynamic *origin* nil)
+
 (defn- with-gmail [port run]
   (let [origin (str "http://127.0.0.1:" (parse-long port))
         fixed @#'google/fixed-reader]
@@ -36,7 +38,7 @@
                         (json/write-value-as-bytes {:sub (token!) :email (token!) :email_verified true}))))
                   send/gmail-connection
                   #(.openConnection (.toURL (URI. (str origin "/gmail/v1/users/me/messages/send"))))]
-      (run))))
+      (binding [*origin* origin] (run)))))
 
 (defn- through-desktop! [file source correct!]
   (let [reviews (atom [])]
@@ -51,7 +53,6 @@
             (exercise "delivery")
             (let [accepted (:delivery (item))]
               (is (= :accepted (:outcome accepted)))
-              (correct!)
               (exercise "stale")
               (is (= accepted (:delivery (item)))))
             (is (= (repeat 2 ["mail-send-v1" owner customer "Final text"])
@@ -62,21 +63,24 @@
                                 :delivery {:via :gmail :credential-file "/send"})]})
        :mail-root (.getParentFile file) :organization-id (random-uuid)
        :mail-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
-       :review-setup (#'server/paired (atom (fn [{:keys [review id]}] (swap! reviews conj review) id)))})))
+       :review-setup (#'server/paired
+                       (atom (fn [{:keys [review id]}]
+                               (swap! reviews conj review)
+                               (when (= "Schedule" (:subject review)) (correct!))
+                               id)))})))
 
 (defn- source [snapshot]
   (select-keys snapshot [:provider :google-account :address :folder]))
 
-(defn- correct! []
-  (let [other (google/gmail-token-reader customer)
-        received (importer/gmail other customer "INBOX")
-        reply (fmt/text-message (first (:messages received)))
-        headers (importer/reply-headers (source received) other reply)
-        correction (send/message (javax.mail.Session/getInstance (java.util.Properties.))
-                                 {:from customer :to owner :subject "Re: Later" :text "Thursday instead"}
-                                 headers)]
-    (is (= ["Final text"] (mapv (comp str/trim :text) (:messages received))))
-    (is (#'send/gmail! customer (:thread reply) correction))))
+(defn- correction! [origin target]
+  ;; Deliver to the second thread while the sender is reading the terminal.
+  ;; No previous outgoing message in that thread can account for rejection.
+  (let [{:keys [exit err]} (shell/sh "curl" "--noproxy" "*" "-fsS" "--max-time" "5"
+                                    "-H" "Content-Type: application/json" "-d"
+                                    (json/write-value-as-string {:from customer :inReplyTo (:id target)
+                                                                 :text "Thursday instead"})
+                                    (str origin "/_mock/users/" owner "/messages"))]
+    (is (zero? exit) err)))
 
 (deftest gmail-reply-and-later-correction
   (let [root (.toFile (Files/createTempDirectory "gmail" (make-array FileAttribute 0)))
@@ -84,19 +88,19 @@
         fetch (google/gmail-token-reader owner)
         inbox #(importer/gmail fetch owner "INBOX")
         copy (inbox)
-        target (fmt/text-message (first (:messages copy)))
+        target (fmt/text-message (first (filter #(= "Schedule" (:subject %)) (:messages copy))))
         verify #(importer/verify-gmail fetch (constantly true) (source copy) [(:id target)] %)
         before (verify nil)]
     (try
       (importer/publish! copy file)
-      (through-desktop! file (source copy) correct!)
-      (is (= 1 (count (:messages (importer/gmail (google/gmail-token-reader customer) customer "INBOX")))))
+      (through-desktop! file (source copy) (partial correction! *origin* target))
+      (is (= ["Final text"] (mapv (comp str/trim :text)
+                                  (:messages (importer/gmail (google/gmail-token-reader customer) customer "INBOX")))))
       (let [after (verify (:cursor before))
-            latest (:messages (inbox))]
+            latest (filter #(= (:thread target) (:thread %)) (:messages (inbox)))]
         (is (not= (:cursor before) (:cursor after)))
         (is (= (:messages before) (:messages after)))
         (is (= ["Thursday instead" "Private agenda"] (mapv (comp str/trim :text) latest)))
-        (is (= #{(:thread target)} (set (map :thread latest))))
         (is (thrown? clojure.lang.ExceptionInfo (importer/reply-headers (source copy) fetch target))))
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 

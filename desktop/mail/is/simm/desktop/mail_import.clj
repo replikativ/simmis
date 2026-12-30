@@ -398,8 +398,11 @@
    mail outside its label or window. Never add these IDs to that selection."
   [fetch {:keys [thread date] target :id}]
   (let [{:keys [id messages]}
-        (google/request fetch (str me "threads/" thread)
-                        {:format "full" :fields "id,messages(id,threadId,internalDate)"})
+        (try
+          (google/request fetch (str me "threads/" thread)
+                          {:format "full" :fields "id,messages(id,threadId,internalDate)"})
+          ;; This read precedes the claim. Even a timeout here is a known non-send.
+          (catch Exception _ (google/check false :thread-changed)))
         ids (when (vector? messages) (set (map :id messages)))]
     ;; Gmail orders the inbox by internalDate. Do not rely on array order,
     ;; a sender's Date header, or an arbitrary tie-break between messages.
