@@ -5,13 +5,15 @@ and verification requirements before using real accounts.
 
 ## A calendar for a room
 
-Dedicate a secondary team calendar to one room. Everyone who can read that room,
+A room can show several secondary team calendars. Everyone who can read that room,
 including future members and full-account integrations, can see the projection.
 Use a dedicated identity. [Calendar permissions](https://developers.google.com/workspace/calendar/api/auth)
 such as `calendar.events.readonly` can cover more than the selected calendar.
 
 Set the desktop host environment variable `SIMMIS_ROOM_CALENDARS` to an EDN map.
-Replace the room UUID, calendar ID and connection details with real values.
+Each room UUID maps public labels to calendar settings. Readers see these
+labels. Keep private identifiers out of them. Replace the example IDs and
+connection details with real values.
 Restart to change or remove a selection. Unset the variable to disable all polling.
 
 ### Share through a connected account
@@ -22,20 +24,23 @@ adapter accepts secondary calendar IDs ending in `@group.calendar.google.com`.
 
 ```clojure
 {"5253e211-a4b4-4788-a428-52d078c0a4a5"
- {:calendar "team-calendar-id@group.calendar.google.com"
-  :connection {:person "00000000-0000-0000-0000-000000000001"
-               :provider :google :address "ada@example.invalid"}
-  :titles? false
-  :room-calls? true}}
+ {"Planning" {:calendar "team-calendar-id@group.calendar.google.com"
+              :connection {:person "00000000-0000-0000-0000-000000000001"
+                           :provider :google :address "ada@example.invalid"}
+              :titles? true
+              :room-calls? true}
+  "On call" {:calendar "rota-id@group.calendar.google.com"
+             :connection {:person "00000000-0000-0000-0000-000000000001"
+                          :provider :google :address "ada@example.invalid"}}}}
 ```
 
 Connect in **Personal settings → Connections → External accounts**. No events
 are shared yet. In **Room settings → Team calendar**, choose **Share calendar
-in Timelines**. Check the account, calendar, fields and audience on the paired
+in Timelines** for each calendar. Check its account, calendar, public label, fields and audience on the paired
 terminal. Type `SHARE` only if everyone who can read the room now or later
 should see the schedule.
 
-Sharing continues after sign-out. **Stop sharing calendar** ends it without
+Sharing continues after sign-out. **Stop sharing calendar** ends that share without
 disconnecting the account. Changing owners, removing or replacing the permission,
 or restarting the host also ends sharing. A new approval is then required.
 
@@ -49,7 +54,7 @@ copies and rotate it externally. The same file precautions apply to Drive below.
 
 ### Read the schedule
 
-Open **Timelines → Calendar**. Week and Month show counts and open a day. The
+Open **Timelines** and choose all rooms, a subset or one room. Week and Month show counts and open a day. The
 host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
 for 31 past days, today and 90 future days. The grid uses UTC. Timed events also
 show local time when it differs. An [event](https://developers.google.com/workspace/calendar/api/v3/reference/events)

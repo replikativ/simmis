@@ -27,7 +27,7 @@ Four things describe a business, and everything else is a view of them:
 | Page | how people see it | the tool with its loans and a button |
 
 An action computes a change and does not make it. So the same action works for real, in a proposal and in
-a simulation. These four principles keep the whole simple:
+a simulation. These principles keep the whole simple:
 
 * **P1** Operations in Clojure are the contract. The browser, MCP and Git are ways to use them and
   allow nothing more. No test: `operations/invoke!`
@@ -36,11 +36,21 @@ a simulation. These four principles keep the whole simple:
 * **P3** Forks and worlds are how Simmis works inside. People see proposals, drafts and
   copies. No test.
 * **P4** What nobody has set up is not shown, and has a safe default: the owner decides, and agents ask. No test.
+* **P5** Perspectives are global by default. Opening one from the sidebar starts
+  with everything the signed-in person may see for that purpose. A room is an
+  optional filter. A shortcut in a room may open the same perspective scoped to
+  that room. Show the scope and give people a way back to the global view.
+  Switching tabs preserves an explicit selection. Selecting several rooms changes
+  only the person's view. It gives no room, agent or integration any new access.
+  `session_test/history-is-visible-and-path-scoped`, `workspace_google_test/team-calendar-follows-changes`
+  **Gap** Accounting lists the available books but still opens the first book's
+  report. Books with different units must not be silently added together.
 
 ## Words
 
 | Word | Meaning |
 |---|---|
+| Perspective | A system-wide view of the work a person can see, optionally filtered to one or more rooms |
 | Instance | One running Simmis with its people, rooms and admins |
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
@@ -133,8 +143,14 @@ added there.
   Sunday week, month and year use the same UTC interval for recorded messages,
   published journal pages and authorized scheduled checks. Weeks use daily pages.
   `temporal_test/weeks-cross-month-and-year-boundaries`, `upkeep_test/scheduled-wiki-uses-published-neighborhood`
-  An operator may dedicate a team calendar to one room. Current readers of that room
-  can see its schedule. A stale or failed refresh serves no events. An event never issues a
+  Timelines opens across readable rooms (P5). The calendar combines their
+  events, visible checks and a bounded page of messages. Each item keeps its
+  room identity. Open a room for its journal and message paging.
+  `room_calendar_test/only-selected-readable-rooms-compose`
+  A room may have several named calendars. Current readers see each shared
+  label and its schedule. Approval, refresh and removal are independent per
+  calendar. A stale or failed source serves no events and makes the combined
+  schedule incomplete. An event never issues a
   meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.
@@ -144,7 +160,7 @@ added there.
   `room_calendar_test/busy-weeks-stay-bounded`
   With a personal connection (R16), only its owner who also owns the room can
   start sharing the offered team calendar. A separate terminal decision covers
-  the calendar, visible fields and all current and future room readers.
+  the calendar, public label, visible fields and all current and future room readers.
   Stop sharing, a change of owner or permission, or a host restart ends it.
   An old refresh cannot publish after sharing ends.
   `server_test/a-room-calendar-needs-its-own-decision`

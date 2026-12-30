@@ -14,25 +14,48 @@ async function run() {
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     const button = name => page.getByRole('button', {name, exact:true});
+    const design = page.locator('.memory-links').filter({has:page.getByRole('heading', {name:'Team calendar · Design team'})});
+    const share = design.getByRole('button', {name:'Share calendar in Timelines'});
     const settings = async () => {
       await page.getByRole('link', {name:'Operations', exact:true}).click();
       await button('Room settings').first().click();
     };
     if (target === 'review') {
       await settings();
-      await button('Share calendar in Timelines').click();
+      await page.getByRole('heading', {name:'Team calendar · Support'}).waitFor();
+      await share.click();
       await button('Stop sharing calendar').waitFor();
     }
     await page.getByRole('link', {name:'Timelines', exact:true}).click();
     const rooms = page.getByLabel('History room', {exact:true});
-    await rooms.selectOption(room);
-    await page.getByLabel('Calendar date (UTC)', {exact:true}).fill(day);
     const calendar = page.locator('.room-calendar');
+    const date = page.getByLabel('Calendar date (UTC)', {exact:true});
+    assert.equal(await rooms.inputValue(), 'all');
+    if (target !== 'review') {
+      await date.fill(day);
+      const agenda = calendar.locator('.calendar-agenda');
+      await agenda.getByText('Planning', {exact:true}).waitFor();
+      await page.locator('.calendar-filter summary').click();
+      const operations = page.getByRole('checkbox', {name:'Operations', exact:true});
+      await operations.uncheck();
+      await agenda.waitFor({state:'detached'});
+      await operations.check();
+      await agenda.getByRole('button', {name:'Operations', exact:true}).first().click();
+      await page.getByLabel('Timeline source').waitFor();
+      assert.equal(await rooms.inputValue(), room);
+      assert.equal(await date.inputValue(), day);
+      await page.getByRole('link', {name:'Timelines', exact:true}).click();
+      await page.locator('.calendar-filter').waitFor();
+      assert.equal(await rooms.inputValue(), 'all');
+    }
+    await rooms.selectOption(room);
+    await page.getByLabel('Timeline source').waitFor();
+    await date.fill(day);
     if (target === 'review') {
       await calendar.getByText('Design', {exact:true}).waitFor();
       await settings();
       await button('Stop sharing calendar').click();
-      await button('Share calendar in Timelines').waitFor();
+      await share.waitFor();
       assert.deepEqual(errors, []);
       return;
     }
@@ -94,6 +117,11 @@ async function run() {
     assert.equal(await period.inputValue(), 'week');
     assert.equal(await agenda.count(), 0);
     assert.equal(await calendar.getByText('Planning').count(), 0);
+    await page.setViewportSize({width:1280, height:900});
+    await page.getByRole('link', {name:'Operations', exact:true}).click();
+    await button('Open room calendar').click();
+    await calendar.getByText('Recorded messages', {exact:true}).waitFor();
+    assert.equal(await rooms.inputValue(), room);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

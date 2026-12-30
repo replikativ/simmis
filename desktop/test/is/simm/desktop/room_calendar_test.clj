@@ -84,3 +84,25 @@
         result (calendar/project snapshot week from)]
     (is (:partial? result))
     (is (= 200 (count (:events result))))))
+
+(deftest only-selected-readable-rooms-compose
+  (let [calls (atom [])
+        read-room (fn [{:keys [room]}]
+                    (swap! calls conj room)
+                    {:rows [{:id "post" :time 1}] :planned [{:id "check" :time 2}]
+                     :schedule (if (= room "lost")
+                                 {:unavailable? true}
+                                 {:observed 100 :remaining-ms (if (= room "a") 12 30)
+                                  :events [{:id "same" :from 2 :until 3}]})})
+        view #(calendar/overview read-room ["a" "b" "lost"] {:rooms % :date "2026-04-01"})]
+    (is (:error (view ["a" "hidden"])))
+    (is (:error (view ["a" "a"])))
+    (is (empty? @calls))
+    (let [{:keys [schedule rows planned]} (view ["a" "b" "lost"])]
+      (is (= ["a" "b" "lost"] (mapv :room rows) (mapv :room planned)))
+      (is (= 12 (:remaining-ms schedule)))
+      (is (:partial? schedule))
+      (is (= #{"a" "b"} (set (map :room (:events schedule)))))
+      (is (= 2 (count (distinct (map :id (:events schedule)))))))
+    (is (empty? (:rows (view []))))
+    (is (= ["b"] (mapv :room (:rows (view ["b"])))))))

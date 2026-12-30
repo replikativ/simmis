@@ -408,27 +408,32 @@
                   room (assoc :room room)))}))
 
 (defn history-scope [{:keys [directory editors]}]
-  (let [{:keys [room source memory cursor trail point slot card] :as selection} (:history editors)
-        desk (if room (some #(when (= room (:id %)) %) directory) (first directory))
+  (let [{:keys [room rooms source memory cursor trail point slot card] :as selection} (:history editors)
         source (or source :calendar)
+        overview? (and (= :calendar source) (nil? room))
+        desk (when-not overview? (if room (some #(when (= room (:id %)) %) directory) (first directory)))
+        visible (mapv :id directory)
+        included (if rooms (filterv (set rooms) visible) visible)
         mount (if memory
                 (some #(when (= memory [(:id %) (:generation %)]) %) (:memories desk))
                 (first (filter :native? (:memories desk))))
-        request (when desk
-                  (case source
-                    :calendar (cond-> (merge {:op :calendar :room (:id desk)} (select-keys cursor [:date :level :after]))
-                                (:native? mount) (assoc :memory (:id mount) :generation (:generation mount)))
-                    :messages (merge {:op :message-history :room (:id desk)} cursor)
-                    :runs (when (:run-history? desk)
-                            (if (:wiki? cursor)
-                              (merge {:op :wiki-history :room (:id desk)} (select-keys cursor [:node]))
-                              (merge {:op :run-history :room (:id desk)} cursor)))
-                    (:timeline :revisions) (when mount
-                                 (merge {:op :file-history :room (:id desk)
-                                         :memory (:id mount) :generation (:generation mount)}
-                                        (select-keys cursor [:page])))
-                    nil))]
-    {:desk desk :picker (:picker selection) :mount mount :source source :point point :slot slot :card card :cursor cursor :trail trail :request request}))
+        request (if overview?
+                  (merge {:op :calendar-overview :rooms included} (select-keys cursor [:date :level]))
+                  (when desk
+                    (case source
+                      :calendar (cond-> (merge {:op :calendar :room (:id desk)} (select-keys cursor [:date :level :after]))
+                                  (:native? mount) (assoc :memory (:id mount) :generation (:generation mount)))
+                      :messages (merge {:op :message-history :room (:id desk)} cursor)
+                      :runs (when (:run-history? desk)
+                              (if (:wiki? cursor)
+                                (merge {:op :wiki-history :room (:id desk)} (select-keys cursor [:node]))
+                                (merge {:op :run-history :room (:id desk)} cursor)))
+                      (:timeline :revisions) (when mount
+                                   (merge {:op :file-history :room (:id desk)
+                                           :memory (:id mount) :generation (:generation mount)}
+                                          (select-keys cursor [:page])))
+                      nil)))]
+    {:desk desk :overview? overview? :rooms rooms :included included :picker (:picker selection) :mount mount :source source :point point :slot slot :card card :cursor cursor :trail trail :request request}))
 
 (defn- browser-request [q pane]
   (if-let [{:keys [id generation]} (panes/conversation-memory (:owned q) pane)]
@@ -570,7 +575,7 @@
                :admin? (some? (get-in q [:settings :organization]))
                :room-mirrors (get-in q [:settings :room-mirrors room])
                :room-mirror-reply (when (= room (get-in q [:room-mirror-reply :room])) (:room-mirror-reply q))
-               :calendar (get-in q [:settings :calendars room]) :calendar-reply (get-in q [:calendar-replies room])
+               :calendars (get-in q [:settings :calendars room]) :calendar-replies (get-in q [:calendar-replies room])
                :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])

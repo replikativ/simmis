@@ -381,8 +381,9 @@
                 (:room-connection :room-calendar)
                 (let [session (:token @link)
                       calendar? (= op :room-calendar)
-                      location [:enquiries (if calendar? :calendar-replies :connection-replies)
-                                (or (:room x) (get-in x [:path :room]))]]
+                      location (if calendar?
+                                 [:enquiries :calendar-replies (:room x) (:label x)]
+                                 [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))])]
                   (swap! state assoc-in location {:pending true})
                   ((if calendar? (:calendar! transport) (:source! transport)) session x
                    (fn [reply]
