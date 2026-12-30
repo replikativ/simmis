@@ -53,9 +53,25 @@ async function drive() {
     size:'3', version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
   const server = createServer((req, res) => {
     const {pathname, searchParams: q} = new URL(req.url, 'http://127.0.0.1');
-    if (req.method !== 'GET' || req.headers.authorization !== 'Bearer fixture' ||
+    const account = req.headers.authorization;
+    if (req.method !== 'GET' || !['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account) ||
         q.get('supportsAllDrives') !== 'true') return res.writeHead(403).end();
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    if (account !== 'Bearer fixture') {
+      const owner = account.slice(7);
+      const drive = q.get('driveId') || pathname.split('/').pop().split('_')[0];
+      if (drive !== owner && drive !== 'shared') return res.writeHead(403).end();
+      const cursor = owner + '-' + drive;
+      const row = {...file('notes'), id:drive + '_notes', driveId:drive, parents:[drive]};
+      if (pathname === '/drive/v3/changes/startPageToken') return json({startPageToken:cursor});
+      if (pathname === '/drive/v3/changes' && cursor === q.get('pageToken'))
+        return json({newStartPageToken:cursor, changes:[]});
+      if (pathname === '/drive/v3/files/' + drive) return json({...folder(drive, drive), driveId:drive});
+      if (pathname === '/drive/v3/files' && q.get('corpora') === 'drive') return json({files:[row]});
+      if (pathname === '/drive/v3/files/' + row.id)
+        return q.get('alt') === 'media' ? res.end(drive.slice(0,3)) : json(row);
+      return res.writeHead(404).end();
+    }
     switch (pathname) {
       case '/drive/v3/changes/startPageToken': return json({startPageToken:version});
       case '/drive/v3/changes': {

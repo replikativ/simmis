@@ -194,7 +194,39 @@ drive. Choose a different entry for each shared drive.
    files later deleted at the source.
 3. Select a file to preview up to 8,192 characters of plain text. Other
    files show their size. The list shows skipped items. It clears after
-   one minute. Refresh again to reopen the list or see source changes.
+   one minute or when you leave Settings. Refresh again to reopen the
+   list or see source changes.
+
+### Multiple drives and accounts
+
+Add one `:drive-read` offer per primary address in
+`SIMMIS_GOOGLE_ACCOUNTS_FILE`. Use the same person ID for each address.
+Connect each separately. In `SIMMIS_FILE_MIRRORS` give each selection
+a clear label. For example, the following person can refresh two drives
+from work and one folder from a second account.
+
+```clojure
+[{:label "Work · My Drive"
+  :connection {:person "00000000-0000-0000-0000-000000000001"
+               :provider :google :address "ada@work.example"}
+  :selection {:my-drive true}}
+ {:label "Work · Logistics"
+  :connection {:person "00000000-0000-0000-0000-000000000001"
+               :provider :google :address "ada@work.example"}
+  :selection {:shared-drive "LOGISTICS_DRIVE_ID"}}
+ {:label "Consulting · Invoices"
+  :connection {:person "00000000-0000-0000-0000-000000000001"
+               :provider :google :address "ada@consulting.example"}
+  :selection {:folders ["INVOICES_FOLDER_ID"]}}]
+```
+
+Each selection refreshes independently. Two accounts with access to the
+same drive also keep separate histories. Disconnecting work closes both
+work selections. Consulting remains available. The host controls the
+offered selections. Renaming a label preserves the history. Changing the
+selection starts another history.
+
+### Refresh and retention
 
 Each refresh checks the [Drive change feed](https://developers.google.com/workspace/drive/api/guides/manage-changes),
 lists current metadata, fetches only new or changed files, then checks the

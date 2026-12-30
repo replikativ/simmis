@@ -13,7 +13,9 @@
                    (or (not copy?) (and (string? memory) (= memory (str (parse-uuid memory)))))
                    offer ((capability offer) selection))
       (throw (ex-info "Invalid file selection" {})))
-    (assoc config :id (str (hasch/uuid config)) :target (assoc connection :permission (:permission offer)))))
+    ;; A display label can change without retiring a mirror's history.
+    (assoc config :id (str (hasch/uuid (if copy? config (dissoc config :label))))
+                  :target (assoc connection :permission (:permission offer)))))
 
 (defn service [{:keys [account-offers external-accounts] :as host} configs capability describe change!]
   (when (seq configs)

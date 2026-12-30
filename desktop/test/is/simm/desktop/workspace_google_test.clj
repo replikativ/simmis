@@ -17,6 +17,7 @@
             [is.simm.desktop.period :as period]
             [is.simm.desktop.room-calendar :as calendar]
             [is.simm.desktop.google-calendar :as google-calendar]
+            [is.simm.desktop.server :as desktop]
             [is.simm.desktop.server-test :as server]
             [jsonista.core :as json])
   (:import [java.lang ProcessBuilder$Redirect]
@@ -219,17 +220,35 @@
                   (is (= 1 (count (drafts))))
                   (let [{:keys [id tip]} (first (drafts))
                         decide #(command {:op :decide-proposal :memory memory :proposal id :tip tip :decision %})]
-                    ;; Disconnect during a second approval. The previous draft remains usable.
-                    (let [entered (promise) release (promise)
+                    ;; Disconnect after a preview has been encoded and during a
+                    ;; second import approval. The previous draft remains usable.
+                    (let [entered (promise) encoded (promise) release (promise)
+                          encode @#'desktop/encode
+                          target (select-keys (first (:file-mirrors (settings ada))) [:id :revision])
+                          version (post "/file-mirror" ada target)
+                          open (assoc target :head (:head version) :file "notes")
                           data (assoc request :preview (:preview (run! request)) :batch 1)]
-                      (reset! review (fn [prompt] (deliver entered true) (deref release 10000 nil) (:id prompt)))
-                      (let [pending (future (run! data))]
-                        (is (true? (deref entered 5000 false)))
-                        (is (:changed (edn/read-string (second (account! (assoc (select-keys (item) [:id :revision])
-                                                                               :action :remove))))))
-                        (deliver release true)
-                        (is (:error (deref pending 5000 nil)))
-                        (is (= 1 (count (drafts))))))
+                      (is (:head version))
+                      (reset! review (fn [prompt] (deliver entered true) (deref release 30000 nil) (:id prompt)))
+                      (with-redefs [desktop/encode
+                                    (fn [exchange result]
+                                      (let [out (encode exchange result)]
+                                        (when (= "two" (:text result))
+                                          (deliver encoded true)
+                                          (deref release 30000 nil))
+                                        out))]
+                        (let [pending (future (run! data))
+                              preview (future (post "/file-mirror" ada open))]
+                          (try
+                            (is (true? (deref entered 10000 false)))
+                            (is (true? (deref encoded 10000 false)))
+                            (is (:changed (edn/read-string (second (account! (assoc (select-keys (item) [:id :revision])
+                                                                                   :action :remove))))))
+                            (finally (deliver release true)))
+                          (is (= :changed (:error (deref preview 5000 nil))))
+                          (is (:error (deref pending 5000 nil)))
+                          (is (= 1 (count (drafts))))))
+                      (is (:error (post "/file-mirror" ada open))))
                     (is (nil? (imports ada)))
                     (is (nil? (:file-mirrors (settings ada))))
                     (is (:error (run! request)))
@@ -377,3 +396,65 @@
             (advance!)
             (is (thrown? Exception (refresh)))
             (is (thrown? Exception (open rebuilt)))))))))
+
+(deftest one-person-can-follow-several-drives-and-accounts
+  (with-provider "drive"
+    (fn [_ _ _ _]
+      (let [address #(str % "@example.invalid")
+            account (fn [conn id] {:person (str (:id (org/account @conn "ada@example.invalid")))
+                                   :provider :google :address (address id)})
+            mapping (fn [conn id drive] {:label (str id "/" drive) :connection (account conn id)
+                                         :selection {:shared-drive drive}})]
+        (with-redefs [connection/exchange!
+                      (fn [{:keys [client_id grant_type]}]
+                        (cond-> {:access_token client_id :expires_in 3600 :token_type "Bearer"
+                                 :scope "openid email https://www.googleapis.com/auth/drive.readonly"}
+                          (= "authorization_code" grant_type) (assoc :refresh_token "synthetic")))
+                      google/gmail-token-reader
+                      (fn [id] (fn [_ _ _] (json/write-value-as-bytes
+                                             {:email_verified true :email (address id) :sub id})))
+                      google/workspace-check! (fn [_ _])]
+          (#'server/with-server
+            (fn [post port]
+              (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                    permissions #(get-in (post "/observe" token {}) [:settings :personal :external-accounts])
+                    selections #(get-in (post "/observe" token {}) [:settings :personal :file-mirrors])
+                    account! #(#'server/proxy-request port "/connections"
+                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token) %)
+                    request #(select-keys % [:id :revision])
+                    mirror! #(post "/file-mirror" token %)]
+                (is (= 2 (count (permissions))))
+                (doseq [permission (permissions)]
+                  (let [[headers body] (account! {:action :connect :id (:id permission)})
+                        cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                        state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
+                    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=ok&state=" state)
+                                                (str "Cookie: " cookie) nil)) "/connections/connected"))))
+                (let [[east shared west :as offers] (selections)
+                      snapshots (mapv (comp mirror! request) offers)
+                      reads (mapv (fn [item result]
+                                    (assoc (request item) :head (:head result) :file (get-in result [:files 0 :id])))
+                                  offers snapshots)
+                      remove! (fn [address]
+                                (let [grant (some #(when (= address (:address %)) %) (permissions))]
+                                  (edn/read-string (second (account! (assoc (request grant) :action :remove))))))]
+                  (is (= ["east/east" "east/shared" "west/shared"] (mapv :label offers)))
+                  (is (= (:revision east) (:revision shared)))
+                  (is (not= (:revision shared) (:revision west)))
+                  (is (= 3 (count (set (keep :head snapshots)))))
+                  (is (= ["eas" "sha" "sha"] (mapv (comp :text mirror!) reads)))
+                  (is (:error (mirror! (assoc (last reads) :head (:head (second reads))))))
+                  (is (:changed (remove! (address "east"))))
+                  (is (= [west] (selections)))
+                  (is (every? :error (map mirror! (take 2 reads))))
+                  (is (= "sha" (:text (mirror! (last reads))))))))
+            {:origin "https://desk.invalid" :authority "desk.invalid"
+             :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+             :organization-id (random-uuid) :review-setup (#'server/paired (atom :id))
+             :mirror-setup (fn [conn] [(mapping conn "east" "east") (mapping conn "east" "shared")
+                                       (mapping conn "west" "shared")])
+             :account-setup (fn [conn]
+                              (mapv (fn [id] (#'connection/account-offer
+                                               (assoc (dissoc (account conn id) :provider)
+                                                      :permission :drive-read :client-id id :client-secret "fixture")))
+                                    ["east" "west"]))}))))))

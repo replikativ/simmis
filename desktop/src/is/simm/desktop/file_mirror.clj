@@ -34,4 +34,19 @@
             (store/refresh! host binding (partial scan selection) live!)))))))
 
 (defn service [host]
-  (sources/service host (:file-mirrors host) :accepts-mirror? (constantly {}) change!))
+  (when (seq (:file-mirrors host))
+    (let [heads (atom {})
+          action (fn [host actor live? item data]
+                   ;; Serialize changes to the observed head with the final
+                   ;; delivery check, even if another tab starts a refresh.
+                   (let [id (:id item)]
+                     (locking (:fence host) (swap! heads dissoc id))
+                     (let [reply (change! host actor live? item data)]
+                       (when-let [head (:head reply)]
+                         (locking (:fence host) (swap! heads assoc id head)))
+                       reply)))
+          service (sources/service host (:file-mirrors host) :accepts-mirror? (constantly {}) action)]
+      (assoc service :current?
+             (fn [actor {:keys [id revision]} head]
+               (and (= head (get @heads id))
+                    (some #(and (= id (:id %)) (= revision (:revision %))) ((:settings service) actor))))))))

@@ -246,10 +246,17 @@ added there.
   missing or restricted content from the current tree. Check the session,
   grant and source again for each preview. Never serve a previous revision
   or fall back to cached data on failure. Disconnect closes the mirror.
+  One person can follow several drives under one account or connect several
+  accounts. Each selection has its own history and checkpoint. Removing
+  a permission closes every selection under it, including pending previews,
+  while other accounts stay available. Leaving Settings clears previews.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   No room, Git, agent, simulation or write access. Keeping an independent
   copy still requires R12. Drive is available with a personal connection.
   Microsoft and Dropbox have only offline adapter tests.
+  `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
+  `session_test/private-file-previews-leave-with-settings`,
+  `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
   `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
   `workspace_google_test/file-services-follow-the-same-private-history`,
   `workspace_google_test/connected-import-makes-a-draft`

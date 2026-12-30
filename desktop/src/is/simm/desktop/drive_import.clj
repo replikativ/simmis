@@ -124,7 +124,7 @@
 
 (defn- changes [fetch drive start]
   (loop [token start seen #{} changed? false]
-    (check (and (string? token) (seq token) (< (count seen) 100) (not (seen token))) :incomplete)
+    (check (and (string? token) (seq token) (not (seen token))) :incomplete)
     (let [{:keys [changes nextPageToken newStartPageToken]}
           (google/request fetch "/drive/v3/changes"
                           {:pageToken token :driveId drive :supportsAllDrives true
@@ -133,7 +133,8 @@
           _ (check (vector? changes) :incomplete)
           changed? (or changed? (seq changes))]
       (if nextPageToken
-        (recur nextPageToken (conj seen token) changed?)
+        (when (< (count seen) 99)
+          (recur nextPageToken (conj seen token) changed?))
         (do (check (and (string? newStartPageToken) (seq newStartPageToken)) :incomplete)
             [newStartPageToken changed?])))))
 
@@ -144,10 +145,11 @@
   (let [drives (set (map #(:driveId (metadata fetch %)) (selected-ids selection)))
         drive (first drives)
         _ (check (and (= 1 (count drives)) (or (nil? cursor) (= drive (:drive cursor)))) :changed)
-        start (if cursor
-                (first (changes fetch drive (:token cursor)))
-                (:startPageToken (google/request fetch "/drive/v3/changes/startPageToken"
-                                                 {:driveId drive :supportsAllDrives true})))
+        ;; A long gap can exceed the page budget. Since we inventory from
+        ;; scratch below, a fresh starting point is safe before the scan.
+        start (or (when cursor (first (changes fetch drive (:token cursor))))
+                  (:startPageToken (google/request fetch "/drive/v3/changes/startPageToken"
+                                                   {:driveId drive :supportsAllDrives true})))
         _ (check (and (string? start) (seq start)) :incomplete)
         scan #(inventory fetch selection)
         items (scan)
@@ -158,6 +160,7 @@
      :download! #(bytes! fetch (by-id (:id %)))
      :finish! (fn []
                 (let [[token changed?] (changes fetch drive start)]
+                  (check token :incomplete)
                   ;; Reject moves, deletes, lost access or edits during staging.
                   ;; Noise elsewhere in the account need not block publication.
                   (when changed? (check (= items (scan)) :changed))
