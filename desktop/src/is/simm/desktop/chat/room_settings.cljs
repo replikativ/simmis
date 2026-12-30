@@ -192,7 +192,7 @@
                          (dispatch! [:source tab {:op :program}]))))))))
 
 (defn- team-calendar [room {:keys [calendar calendar-reply]} dispatch!]
-  (when-let [{:keys [provider address calendar titles? room-calls? revision sharing observed]} calendar]
+  (when-let [{:keys [provider address calendar titles? room-calls? revision sharing observed needs-terminal?]} calendar]
     (el/div {:class "memory-links"}
       (el/h3 {} "Team calendar")
       (el/p {} (str (name provider) " · " address " · " calendar))
@@ -205,12 +205,15 @@
         (el/p {:role "status"} (if observed
                                  (str "Last updated " (.toLocaleString (js/Date. observed)))
                                  "Waiting for a complete calendar update.")))
-      (if revision
+      (cond
+        (and needs-terminal? (not sharing))
+        (el/p {:class "team-note"} "Pair a local terminal before sharing a calendar with this room.")
+        revision
         (el/button {:class "thread-action" :disabled (boolean (:pending calendar-reply))
                     :on-click #(dispatch! [:room-calendar (if sharing {:room room :stop sharing}
                                                              {:room room :revision revision})])}
           (if sharing "Stop sharing calendar" "Share calendar in Timelines"))
-        (el/p {:class "team-note"} "Connect calendar access in Personal settings first."))
+        :else (el/p {:class "team-note"} "Connect calendar access in Personal settings first."))
       (when (:pending calendar-reply)
         (el/p {:role "status"} (if sharing "Stopping…" "Confirm on your paired terminal.")))
       (when (:error calendar-reply)

@@ -200,3 +200,13 @@
           password (assoc :password-hash (hash-password password))
           secret (assoc :invite (ops/invitation secret))))
       secret)))
+
+(defn confirm
+  "Recheck the current person's password, sharing the password-change limiter.
+   Returns a predicate for the final check under the host fence."
+  [organization limiter id password]
+  (when (and (string? password) (attempt! limiter nil id))
+    (let [stored (organization/password-hash @organization id)]
+      (when (matches? password stored)
+        (succeeded! limiter nil id)
+        #(= stored (organization/password-hash @organization id))))))

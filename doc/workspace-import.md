@@ -181,8 +181,8 @@ When the host enables [Drive selection](external-accounts.md#let-a-person-choose
 you can add mirrors without changing the host configuration.
 
 1. In **Personal settings → Connections**, enter the exact primary address
-   and choose **Add Google account**. Confirm on the paired terminal and
-   sign in. Repeat for each account you want to use.
+   and confirm with your Simmis password or paired terminal. Choose
+   **Add Google account** and complete sign-in with the provider.
 2. Under that account, select **Choose a drive or folder**. Open **My Drive**
    or a shared drive. Use **Show next page** for more results. Open a
    folder to narrow the selection. The picker lists drive and folder names.
@@ -200,9 +200,10 @@ you can add mirrors without changing the host configuration.
 
 1. Connect the account in **Personal settings → Connections**. Under
    **Private file mirrors**, choose **Refresh private mirror**.
-2. Check the account and selection on the paired terminal. Type `MIRROR`
-   to refresh once and retain encrypted versions on this host, including
-   files later deleted at the source.
+2. Check the account and selection. Enter your Simmis password for one
+   refresh. If paired, type `MIRROR` on your terminal instead. Each refresh
+   keeps encrypted versions on the host, including files later deleted at
+   the source.
 3. Select a file to preview up to 8,192 characters of plain text. Other
    files show their size. The list shows skipped items. It clears after
    one minute or when you leave Settings. Refresh again to reopen the

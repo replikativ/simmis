@@ -29,7 +29,14 @@ async function run() {
       await route.fulfill({status:response.statusCode, contentType:'application/edn', body:Buffer.concat(chunks)});
     });
     await page.getByLabel('Google account email').fill('more@example.invalid');
-    await button('Add Google account').click();
+    const confirm = async name => {
+      const form = page.locator('form').filter({has:button(name)});
+      const password = form.getByLabel('Confirm your Simmis password');
+      if (process.argv[3] === 'hosted') await password.fill('correct horse');
+      else assert.equal(await password.count(), 0);
+      await button(name).click();
+    };
+    await confirm('Add Google account');
     const link = page.getByRole('link', {name:'Continue to Google as more@example.invalid'});
     const url = new URL(await link.getAttribute('href'));
     assert.equal(url.origin, 'https://accounts.google.com');
@@ -47,7 +54,7 @@ async function run() {
     assert.equal(await page.getByLabel('Mirror name').inputValue(), 'Quarterly plans');
     await button('Save private mirror').click();
     await page.getByText(/Quarterly plans · google/).waitFor();
-    await button('Refresh private mirror').click();
+    await confirm('Refresh private mirror');
     await button('Plans / meeting.txt').click();
     await page.getByText('one', {exact:true}).waitFor();
     assert.deepEqual(errors, []);

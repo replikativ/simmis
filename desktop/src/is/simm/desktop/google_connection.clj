@@ -319,7 +319,12 @@
            :open! (fn [credential valid?]
                     (check (valid?))
                     (try
-                      (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?)
+                      (let [{:keys [refresh_token] :as reply}
+                            (exchange {:refresh_token credential :grant_type "refresh_token"})]
+                        (when (contains? reply :refresh_token)
+                          (check (and (string? refresh_token) (re-matches #"[!-~]+" refresh_token))))
+                        (cond-> (verify (dissoc reply :refresh_token) valid?)
+                          refresh_token (assoc :credential refresh_token)))
                       (catch clojure.lang.ExceptionInfo e
                         (if (#{:identity :scope-changed :invalid-grant} (:reason (ex-data e)))
                           {:retired? true}
@@ -332,10 +337,16 @@
            :for-address #(assoc (account-offer (assoc config :address %)) :picker? true))
     (account-offer config)))
 
-(defn account-offers [file]
-  (when file
-    (try
-      (let [configs (private/credential file)]
-        (check (and (vector? configs) (seq configs)))
-        (mapv configured-offer configs))
-      (catch Exception _ (throw (ex-info "Invalid private Google accounts configuration" {}))))))
+(defn client [{:keys [permission client-id client-secret] :as config}]
+  (check (and (= #{:permission :client-id :client-secret} (set (keys config)))
+              (contains? permissions permission)
+              (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret])))
+  {:provider :google :permission permission
+   :for-person
+   (fn [person]
+     (let [settings (assoc config :person person)]
+       (if (= permission :drive-read)
+         (configured-offer settings)
+         (assoc (account-description settings)
+                :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
+                :for-address #(account-offer (assoc settings :address %))))))})
