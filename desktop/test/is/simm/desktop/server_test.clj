@@ -2652,9 +2652,9 @@
                           (let [id (:id (last (:messages (look person)))) n (told name)]
                             (is (some #{id} (:unknown (look person))))
                             (is (:changed (act person {:action :link :message id})))
-                            (is (true? (:linked? (look person))))
                             (is (= [] (:unknown (look person))))
-                            (wait #(= (inc n) (told name)))
+                            (wait #(true? (:linked? (look person))))
+                            (is (= (inc n) (told name)))
                             id))]
               (is (:receipt (post "/command" ada {:op :create-room :command room :title "Founders"})))
               (let [invite (command ada {:op :add-person :name "Kim" :email "kim@example.invalid"})
@@ -2737,8 +2737,16 @@
                     (is (some #{id} (:unknown (look kim))))
                     (let [n (told "Ada")]
                       (is (:changed (act ada {:action :link :message id})))
-                      (is (= #{47} (set (keys (:links (state))))))
-                      (wait #(= (inc n) (told "Ada"))))))
+                      (wait #(= #{47} (set (keys (:links (state))))))
+                      (is (= (inc n) (told "Ada")))
+                      (testing "and has one account only"
+                        (is (= :changed (:error (act ada {:action :link :message (:id (first (:messages (look ada))))})))))
+                      (testing "a link counts only once the group was told"
+                        (reset! trouble :refused)
+                        (is (:changed (act kim {:action :link :message (:id (first (:messages (look kim))))})))
+                        (wait #(and (nil? @trouble) (empty? (:notices (state))) (empty? (:claims (state)))))
+                        (is (false? (:linked? (look kim))))
+                        (is (seq (:unknown (look kim))))))))
                 (testing "a linked person says it in the room, and it does not go back"
                   (let [n (count @sent) said (message "Ada" "Just talking") id (get-in said [:message :message_id])]
                     (say! said said)

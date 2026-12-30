@@ -480,8 +480,8 @@ file would be exported from, so every part of the tree has a place in the text:
   who cannot ask the bot. No assistant, search of Simmis or export reads what came from people
   who have not linked an account.
   `server_test/a-kept-telegram-history`
-* **E16** A person of the room can link their Telegram account by saying which author in the group they are. The group
-  is told, the author can end it there, and a linked account cannot be taken over. From then on what they write in the group is said by them in the
+* **E16** A person of the room can link their Telegram account by saying which author in the group they are. It counts
+  once the group was told, the author can end it there, and a linked account cannot be taken over. From then on what they write in the group is said by them in the
   main chat, with their rights and like every post there read by assistants. That is their
   consent to the use of AI. A message that names an assistant or the bot, or answers an assistant,
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who

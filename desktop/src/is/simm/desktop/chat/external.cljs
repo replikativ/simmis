@@ -197,7 +197,7 @@
       (el/element :summary {}
         (el/span {:class "external-origin"} (icons/icon :sent))
         (str "Telegram · " title (cond (not online?) " · Not connected" (seq uncertain) " · Check"))
-        (when (and online? (not linked?)) (el/strong {} " · Which one are you?")))
+        (when (and online? (and (not linked?) (seq (:unknown external)))) (el/strong {} " · Which one are you?")))
       (el/div {:class "telegram-about"}
         (el/p {} (if online? "The main chat is one conversation with this Telegram group. Everyone in the group reads what is written here. Threads stay in Simmis."
                    "The bot is not connected, so nothing goes to the group or comes from it. The owner of the room can reconnect it in Room settings."))

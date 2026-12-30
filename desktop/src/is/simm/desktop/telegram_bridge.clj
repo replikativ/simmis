@@ -60,6 +60,7 @@
    also what they said before they unlinked their account themselves."
   [{:keys [posts kept] :as s} sender]
   (-> s (update :links dissoc sender)
+      (update :claims dissoc sender)
       (dropped #(= sender (:sender %)))
       (update :kept (partial filterv #(not= sender (:by %))))
       (forget (filter #(= sender (:by %)) kept))
@@ -75,44 +76,51 @@
       (update :inbox (partial mapv #(dissoc % :message :thread)))
       (update :asked (partial mapv #(dissoc % :message :thread)))))
 
-(defn- told-links
-  "Everybody in the group learns who somebody is in Simmis, so that a wrong link does not last."
-  [{:keys [chat handle] :as s} author name message]
-  (tell s chat (str "“" author "” is now " name " in Simmis. From now on what they write here is said by " name
-                    " there, and the assistants of the room read it and answer them."
-                    "\n\nIf that is not you, " author ", send /unlink" handle ".")
-        {:message message}))
+(defn- known? [{:keys [links claims]} {:keys [person]}] (some #(= person (:person %)) (concat (vals links) (vals claims))))
 
-(defn linked
-  "The author of this message is a person of the room, as that person says. Nobody can take over an account that is linked."
-  [{:keys [rows links] :as s} link name message]
+(defn claimed
+  "The author of this message is a person of the room, as that person says. It counts once the group has been
+   told, so that a wrong claim does not last. Nobody can take over an account that is linked."
+  [{:keys [rows claims chat handle] :as s} link name message]
   (when-let [{:keys [sender author remote]} (some #(when (= message (:id %)) %) rows)]
-    (when-not (linked? s sender)
-      (-> s (assoc :links (assoc (into {} (remove #(= (:person link) (:person (val %)))) links) sender link))
-          (told-links author name remote)))))
+    (when-not (or (linked? s sender) (contains? claims sender) (known? s link))
+      (-> s (assoc-in [:claims sender] link)
+          (tell chat (str "“" author "” is now " name " in Simmis. From now on what they write here is said by " name
+                          " there, and the assistants of the room read it and answer them."
+                          "\n\nIf that is not you, " author ", send /unlink" handle ".")
+                {:message remote :claim sender})))))
+
+(defn- told-of [{:keys [claims] :as s} sender]
+  (cond-> s (contains? claims sender) (-> (update :claims dissoc sender) (assoc-in [:links sender] (get claims sender)))))
+
+(defn- lasting-claims
+  "Those that the group is still to be told of. What could not be sent, or may not have been, links nobody."
+  [{:keys [claims notices] :as s}]
+  (cond-> s (seq claims) (assoc :claims (select-keys claims (keep :claim notices)))))
 
 (defn unlink
   "What was said before stays, and nothing that is still on its way arrives."
   [s which?]
-  (let [gone (into {} (filter which?) (:links s))]
-    (-> s (update :links #(apply dissoc % (keys gone)))
-        (dropped #(contains? gone (:sender %))))))
+  (let [gone (keys (filter which? (merge (:claims s) (:links s))))]
+    (-> s (update :links #(apply dissoc % gone))
+        (update :claims #(apply dissoc % gone))
+        (dropped #(some #{(:sender %)} gone)))))
 
 (defn- mention "The name of the bot or of an assistant." [{:keys [handle]}]
   (re-pattern (str "(?i)" (java.util.regex.Pattern/quote handle) "(?![a-z0-9_-])")))
 
 (defn unknown-asker
   "Whoever speaks to the assistant and is not known gets told each time what is missing."
-  [{:keys [chat title audience notices] :as s} {:keys [origin] :as host} {:keys [text message_id]}]
-  (if (and text
-           (str/includes? text "@")
-           (some #(re-find (mention %) text) (cons s (ops/assistants host (str (:owner audience)) (str (:room audience)))))
+  [{:keys [chat title audience notices posts] :as s} {:keys [origin] :as host} {:keys [text message_id from reply_to_message]}]
+  (if (and (or (some #(and (:agent %) (:remote %) (= (:remote %) (:message_id reply_to_message))) posts)
+               (and text (str/includes? text "@")
+                    (some #(re-find (mention %) text) (cons s (ops/assistants host (str (:owner audience)) (str (:room audience)))))))
            ;; One answer is enough for somebody who writes faster than it is sent.
-           (not-any? :unknown? notices))
+           (not-any? #(= (:id from) (:unknown %)) notices))
     (tell s chat (str "I do not know yet who you are in Simmis, so I cannot answer you. Open the room"
                       (if origin (str " (" origin "/?workspace=room." (:room audience) ")") (str " “" title "”"))
                       " and click “This is me” below your message. You do this once.")
-          {:message message_id :unknown? true})
+          {:message message_id :unknown (:id from)})
     s))
 
 (defn received
@@ -138,7 +146,7 @@
         write! (fn [next] (source/publish! external next) (notify!) {:changed true})]
     (case action
       :link (if (org/can? @organization person :contribute [:room (get-in s [:audience :room])])
-              (if-let [next (linked s (link-of @organization s person) (get (org/names @organization) person) message)]
+              (if-let [next (claimed s (link-of @organization s person) (get (org/names @organization) person) message)]
                 (write! next)
                 {:error :changed})
               {:error :denied})
@@ -151,11 +159,11 @@
 (defn view
   "For one reader of the room. Whoever has not linked their account can say which of the authors they are,
    at the last message of each."
-  [{:keys [links rows posts uncertain]} person _now]
+  [{:keys [links claims rows posts uncertain] :as s} person _now]
   (let [linked? (boolean (some #(= person (:person %)) (vals links)))]
     {:from-group (into [] (keep #(when (:by %) (:post %))) posts) :uncertain (mapv :post uncertain) :linked? linked?
-     :unknown (if linked? []
-                (vec (vals (reduce (fn [m {:keys [sender id]}] (cond-> m (not (contains? links sender)) (assoc sender id))) {} rows))))}))
+     :unknown (if (known? s {:person person}) []
+                (vec (vals (reduce (fn [m {:keys [sender id]}] (cond-> m (not (or (contains? links sender) (contains? claims sender))) (assoc sender id))) {} rows))))}))
 
 ;; The way through. One worker, without the fence while it waits for Telegram.
 
@@ -229,7 +237,7 @@
           (let [s (dissoc s (if file :delivering :sending))]
             (cond
               ;; The numbers of a group that has moved meanwhile mean nothing any more.
-              sent (cond-> s
+              sent (cond-> (told-of s (:claim row))
                      keep (remember (cond-> keep (= group (:chat s)) (assoc :remote sent)))
                      (seq parcels) (update :parcels (fnil into []) (map #(assoc % :message sent :thread thread)) parcels)
                      (and file (= group (:chat s))) (update :posts (partial mapv #(cond-> % (= (:post row) (:post %)) (update :files (fnil conj []) {:remote sent :link (:link row)})))))
@@ -598,7 +606,7 @@
       (when (and (going? host) (nil? (:position @(:state external)))) (act host begun host))
       (act host (fn [{:keys [sending delivering] :as s}]
                   (let [now ((:now external))]
-                    (cond-> (-> s (update :links #(into {} (filter (fn [[_ link]] (valid? @organization s link))) %)))
+                    (cond-> (-> (lasting-claims s) (update :links #(into {} (filter (fn [[_ link]] (valid? @organization s link))) %)))
                       ;; Nobody wrote down what became of it, so it is not sent again.
                       (and delivering (not (contains? @(:busy external) :send))) (-> (dissoc :delivering) (uncertain (:post delivering)))
                       sending (dissoc :sending)

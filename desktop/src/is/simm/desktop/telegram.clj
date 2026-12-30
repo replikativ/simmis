@@ -111,7 +111,7 @@
     (cond
       (= command (str "/forget" handle)) (without external s sender)
       (= command (str "/join" handle)) (when (contains? out sender) (update s :out disj sender))
-      (= command (str "/unlink" handle)) (when (bridge/linked? s sender) (bridge/unlink s #(= sender (key %))))
+      (= command (str "/unlink" handle)) (bridge/unlink s #(= sender (key %)))
       (or (contains? out sender) (nil? text) (and command (str/starts-with? command "/"))) nil
       ;; Forwarded words are somebody else's, who linked nothing.
       (and (not edit?) (bridge/linked? s sender) (not (:forward_origin msg))) (bridge/received s msg (said msg) false)
