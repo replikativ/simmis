@@ -1147,6 +1147,7 @@
 .media-failed, .media-view[data-failed] > :not(.media-failed) { display: none; } .media-view[data-failed] > .media-failed { display: block; }
 .media-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; } .media-comparison strong { display: block; margin-bottom: 6px; }
 .file-attachment:has(.note-picture) { flex-wrap: wrap; } .file-attachment > .note-picture { flex-basis: 100%; width: auto; object-fit: contain; object-position: left; } :is(.message-body, .file-attachment) .note-picture { max-height: 320px; } .note-picture[title] { cursor: pointer; }
+.file-attachment:has(.note-sound) { flex-wrap: wrap; } .note-sound { flex-basis: 100%; max-width: 560px; height: 36px; }
 .web-link { color: inherit; text-underline-offset: .18em; overflow-wrap: anywhere; } .web-host { opacity: .65; font-size: .9em; }
 .note-picture { display: block; max-width: 100%; border-radius: 6px; background: #fff; }
 .word-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px; }

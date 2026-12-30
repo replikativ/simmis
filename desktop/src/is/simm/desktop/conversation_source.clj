@@ -45,7 +45,7 @@
 
 (defn- details [external state]
   (merge (select-keys external [:provider :title :handle :expires :managed?])
-         (select-keys state [:title :expires :handle :voice?])
+         (select-keys state [:title :expires :handle])
          (when (:fresh-until state) {:expires (min (:fresh-until state) (:expires state))})
          (when (:until state) {:expires (:until state)})))
 
@@ -106,7 +106,7 @@
                                             :readers (org/room-people db room)}
                                            (if managed?
                                              {:action "telegram-mirror-v2" :audience "members" :storage "encrypted"
-                                              :chat-id (:chat @state) :admin-id (:admin @state) :voice? (:voice? @state)}
+                                              :chat-id (:chat @state) :admin-id (:admin @state)}
                                              {:action "slack-read-v1" :workspace (:workspace external) :channel (:channel external)
                                               :expires (:expires @state) :audience "fixed" :storage "memory-only"}))})))))]
     (if (and managed? (not (get (:reviewers host) actor)))
@@ -166,7 +166,7 @@
          (finally (reset! state paused) (notify!)))))
 
 (defn- visible-rows [rows]
-  (mapv #(select-keys % [:id :author :text :time :edited? :voice? :reply]) rows))
+  (mapv #(select-keys % [:id :author :text :time :edited? :reply]) rows))
 
 (def ^:private matches 50)
 

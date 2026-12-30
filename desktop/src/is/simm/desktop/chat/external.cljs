@@ -22,7 +22,7 @@
   (el/input {:type "password" :name "token" :placeholder "BotFather token" :aria-label "Telegram bot token"
              :autocomplete "off" :maxlength 145 :required true}))
 
-(defn- connect-form [{:keys [voice?]} room pending dispatch!]
+(defn- connect-form [room pending dispatch!]
   (el/div {:class "telegram-about"}
     (el/p {} "The main chat of this room and a Telegram group become one conversation. You need a bot of its own for this room:")
     (el/element :ol {}
@@ -36,11 +36,9 @@
                                  data (js/FormData. node)]
                              (.reset node)
                              (dispatch! [:room-connection {:action :connect :room room
-                                                           :token (str/trim (.get data "token"))
-                                                           :voice? (.has data "voice")}])))}
+                                                           :token (str/trim (.get data "token"))}])))}
       (token-field)
-      (el/button {:type "submit" :disabled (boolean pending)} (if pending "Checking the bot…" "Connect Telegram"))
-      (when voice? (el/label {} (el/input {:type "checkbox" :name "voice"}) " Write down voice messages, on this server")))))
+      (el/button {:type "submit" :disabled (boolean pending)} (if pending "Checking the bot…" "Connect Telegram")))))
 
 (defn- kept-settings
   "Stopping the bot and erasing what it received are two decisions."
@@ -118,7 +116,7 @@
               owner? (el/p {} "Go on in the chat of this room.")))
           (= phase :locked)
           (el/p {:role "alert"} "The saved Telegram connection could not be opened. Restore its original host key and restart Simmis.")
-          :else (connect-form connection id pending dispatch!))
+          :else (connect-form id pending dispatch!))
         (when may?
           (cond
             error
@@ -245,7 +243,7 @@
                                    (dispatch! [:act {:op :link-memory :mode "detach" :destination room :memory memory}]))}
             "Detach"))))))
 
-(defn- message [source messages {:keys [author text time edited? id reply voice?]} & actions]
+(defn- message [source messages {:keys [author text time edited? id reply]} & actions]
   (let [parent (when reply (some #(when (= reply (:id %)) %) messages))]
     (el/div {:key id :class "message-row external-message"}
       (el/span {:class "message-avatar" :aria-hidden "true"} (some-> author first str/upper-case))
@@ -255,7 +253,6 @@
         (el/element :time {:title (.toLocaleString (js/Date. time))}
           (.toLocaleTimeString (js/Date. time) js/undefined #js {:hour "2-digit" :minute "2-digit"}))
         (when edited? (el/element :small {} " · edited"))
-        (when voice? (el/element :small {} " · voice message"))
         (when parent (el/p {:class "parent-preview"} (str "↳ " (:author parent) " · " (apply str (take 96 (:text parent))))))
         (el/div {:class "external-text"} text)
         (into [] (remove nil?) actions)))))

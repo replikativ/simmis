@@ -14,7 +14,7 @@
   (org/can? db person :manage-people :organization))
 
 (defn available [host]
-  {:phase :empty :voice? (boolean (:transcribe-file host))})
+  {:phase :empty :transcribes? (boolean (:transcribe-file host))})
 
 (defn- valid-path? [db {:keys [path audience]}]
   (try
@@ -151,8 +151,7 @@
     (notify!)
     {:changed true :room (str (get-in s [:audience :room]))}))
 
-(defn- connect! [{:keys [external organization fence transcribe-file] :as host}
-                 actor {:keys [room token voice?]} active?]
+(defn- connect! [{:keys [external organization fence] :as host} actor {:keys [room token]} active?]
   (let [owner (parse-uuid actor)
         id (when (string? room) (parse-uuid room))
         {:keys [state now worker]} external
@@ -160,8 +159,7 @@
         audience (locking fence (when (and (available?) id)
                                   (try (org/room-audience @organization owner id :members)
                                        (catch clojure.lang.ExceptionInfo _ nil))))]
-    (if-not (and audience (or (false? voice?) (and (true? voice?) transcribe-file))
-                 (string? token) (re-matches #"[0-9]{1,16}:[A-Za-z0-9_-]{12,128}" token))
+    (if-not (and audience (string? token) (re-matches #"[0-9]{1,16}:[A-Za-z0-9_-]{12,128}" token))
       {:error :invalid}
       (try
         (let [{:keys [id username is_bot can_read_all_group_messages]} (tg/api-call token "getMe" {})]
@@ -176,7 +174,7 @@
                        (not-any? #(and (:managed? %) (= id (or (some-> % :polling deref) (:bot @(:state %)))))
                                  (vals @(:connections host)))
                        (= audience (org/room-audience @organization owner (:room audience) :members)))
-                (launch! host {:bot id :handle (str "@" username) :token token :voice? voice?
+                (launch! host {:bot id :handle (str "@" username) :token token
                                :active? active? :audience audience :challenge (str (random-uuid))
                                :until (+ (now) pairing-lasts)})
                 {:error :changed}))))
@@ -201,7 +199,7 @@
     (org/change! organization person {:op :attach-conversation :room room :command memory})
     (let [generation (:generation (org/conversation-path @organization person memory audience {:standing? true}))]
       ;; Nothing that waited for the previous owner goes out.
-      (swap! (:state external) dissoc :links :codes :inbox :notices)
+      (swap! (:state external) dissoc :links :codes :inbox :notices :parcels)
       (swap! (:state external) assoc :audience audience
              :path {:memory (str memory) :room (str room) :generation generation})
       (source/pause! host {:forget-token? true})
@@ -251,7 +249,7 @@
         (and lease (not (authorized? host lease))) (end! host lease (why external s))))))
 
 (defn start! [{:keys [fence] :as host} saved]
-  (let [host (update host :external assoc :worker (atom nil) :stopping (atom false) :polling (atom nil))]
+  (let [host (update host :external assoc :busy (atom #{}) :tries (atom {}) :worker (atom nil) :stopping (atom false) :polling (atom nil))]
     (when saved
       (locking fence
         (if (and (valid-path? @(:organization host) saved) (:token saved)

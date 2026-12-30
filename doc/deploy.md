@@ -228,6 +228,10 @@ On a server with an AMD EPYC and four processors for it, sentences read aloud ap
 people who all speak at once, and 2.1 seconds with eight. Of the words 4 % were wrong in English, 7 % in German and 6 % in French.
 Expect more mistakes in real calls, most of all in names.
 
+The same program writes down voice messages, recordings and shared screens in Simmis. `setup.sh` puts its address, `SIMMIS_SPEECH_URL`,
+into `simmis.env`, and `deploy/meet/simmis.yaml` connects the two, so start the calls before Simmis. A Simmis outside of a container reaches it at
+`ws://127.0.0.1:8011`, or the port that `MEET_SPEECH_PORT` names.
+
 A call is written down unless somebody in it turns that off, see [Meeting notes](desktop.md#meeting-notes-and-screen-recordings).
 For the finished text to come into the room, add `deploy/meet/simmis.yaml` to the `COMPOSE_FILE` of the instance. It can
 read the transcripts of all calls of this Jitsi, so do this for one instance only. The files stay in

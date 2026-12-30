@@ -4,7 +4,8 @@
    The others stay here, and no assistant is given them."
   (:require [clojure.string :as str]
             [is.simm.desktop.conversation-source :as source]
-            [is.simm.desktop.telegram-bridge :as bridge]))
+            [is.simm.desktop.telegram-bridge :as bridge]
+            [is.simm.desktop.telegram-media :as media]))
 
 (defn pair-request?
   "The challenge, as Telegram posts it for whoever adds the bot with the link, or as somebody pastes it."
@@ -43,12 +44,17 @@
         said (or text (when kind (str/trim (str "[" kind " in Telegram] " caption))))]
     (when-not (str/blank? said) (cond->> said forward_origin (str "Forwarded: ")))))
 
+(defn- said
+  "The words of a message whose file goes into the room, too."
+  [{:keys [text caption] :as msg}]
+  (if (media/attached msg) (or caption "") (or text (words msg))))
+
 (defn- row [{:keys [rows]} id {:keys [from message_id date message_thread_id is_topic_message reply_to_message] :as msg} text now]
   {:id (str (random-uuid)) :remote message_id :sender (:id from) :update id
    :author (str/trim (str (:first_name from) " " (:last_name from))) :text text
    :thread (when (true? is_topic_message) message_thread_id)
    :reply (when-let [parent (:message_id reply_to_message)] (some #(when (= parent (:remote %)) (:id %)) rows))
-   :voice? (boolean (:voice msg)) :time (* 1000 date) :received now})
+   :time (* 1000 date) :received now})
 
 (defn- shown
   "A message of somebody whose account is not linked, or a new version of one."
@@ -107,35 +113,13 @@
       (= command (str "/join" handle)) (when (contains? out sender) (update s :out disj sender))
       (or (contains? out sender) (nil? text) (and command (str/starts-with? command "/"))) nil
       ;; Forwarded words are somebody else's, who linked nothing.
-      (and (not edit?) (bridge/linked? s sender) (not (:forward_origin msg))) (bridge/received s msg text false)
+      (and (not edit?) (bridge/linked? s sender) (not (:forward_origin msg))) (bridge/received s msg (said msg) false)
       ;; A message stays where it was when its author has linked an account since.
       edit? (or (shown s id msg text now true) (edited-page external s id msg text)
-                (when (bridge/linked? s sender) (bridge/received s msg text true)))
+                (when (bridge/linked? s sender) (bridge/received s msg (said msg) true)))
       :else (some-> (shown s id msg text now false)
                     (bridge/unknown-asker msg)
                     (->> (source/retain external))))))
-
-(defn- voice-text [host token message]
-  (let [{:keys [file_size duration file_id]} (:voice message)]
-    (when (and (pos-int? file_size) (<= file_size 4194304)
-               (pos-int? duration) (<= duration 120) (string? file_id))
-      (try
-        (when-let [audio ((:telegram-audio host) token file_id)]
-          (let [{:keys [chunks]} ((:transcribe-file host) audio)
-                text (str/join " " (map :text chunks))]
-            (when (and (not (str/blank? text)) (<= (count text) 4096)) text)))
-        (catch Exception _ nil)))))
-
-(defn- with-transcript [{:keys [external fence] :as host} {:keys [message] :as u}]
-  ;; One receiver, in order. Never do I/O under the admission lock.
-  (if-let [token (when (and (:voice message) (human? message))
-                   (locking fence
-                     (let [{:keys [chat voice? out token]} @(:state external)]
-                       (when (and voice? (source/receiving? host) (= chat (get-in message [:chat :id]))
-                                  (not (contains? out (get-in message [:from :id]))))
-                         token))))]
-    (if-let [text (voice-text host token message)] (assoc-in u [:message :text] text) u)
-    u))
 
 (defn- newer? [id {:keys [floor last-update]} now]
   ;; After a quiet week Telegram can reset the sequence.
@@ -144,7 +128,7 @@
 (defn receive!
   "One update, in order. It counts as received once what follows from it is stored."
   [{:keys [external fence notify!] :as host} update]
-  (let [{:keys [update_id message edited_message my_chat_member]} (with-transcript host update)]
+  (let [{:keys [update_id message edited_message my_chat_member]} update]
     (locking fence
       (let [{:keys [state now]} external
             {:keys [chat] :as s} @state

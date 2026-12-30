@@ -4,6 +4,7 @@ import sys, types, unittest
 import numpy as np
 
 sys.modules.setdefault("transcribe_cpp", types.ModuleType("transcribe_cpp"))
+sys.modules.setdefault("av", types.ModuleType("av"))
 try:
     import websockets  # noqa: F401
 except ImportError:
@@ -22,7 +23,7 @@ def cut(*parts, end=False, piece=24000):
     if end:
         found += one.end()
     begins = sum(isinstance(f, str) for f in found)
-    pieces = [f for f in found if not isinstance(f, str)]
+    pieces = [f and f[1] for f in found if not isinstance(f, str)]
     return begins, [None if p is None else (len(p) / RATE, sorted(set(np.unique(p)) - {0})) for p in pieces]
 
 
@@ -56,6 +57,12 @@ class Cutting(unittest.TestCase):
 
     def test_who_stops_sending_sound_is_heard(self):
         self.assertEqual([[V[0]]], [v for _, v in cut((1, 0), (2, V[0]), end=True)[1]])
+
+    def test_a_sentence_says_when_it_began(self):
+        sound = np.concatenate([np.full(int(s * RATE), v, np.float32) for s, v in ((70, 0), (3, V[0]), (40, 0), (2, V[1]), (1, 0))])
+        one = Sentences(lambda x: [float(f.mean() > 0) for f in x.reshape(-1, FRAME)])
+        begun = [f[0] for o in range(0, len(sound), 160000) for f in one.feed(sound[o:o + 160000]) if isinstance(f, tuple)]
+        self.assertEqual([70, 113], [round(b) for b in begun])
 
     def test_silence_is_not_kept(self):
         one = Sentences(lambda x: [0.0] * (len(x) // FRAME))

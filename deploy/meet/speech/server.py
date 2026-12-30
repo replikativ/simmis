@@ -1,4 +1,4 @@
-"""Turns the speech of calls into text with Parakeet, on the processors of this computer.
+"""Turns the speech of calls and files into text with Parakeet, on the processors of this computer.
 
 The transcriber of Jitsi (Jigasi) sends the sound of each person apart, in pieces of 1.5 seconds,
 over the WebSocket protocol of Skynet:
@@ -7,10 +7,15 @@ over the WebSocket protocol of Skynet:
   the end     one zero byte
   an answer   {"type": "interim" or "final", "participant_id": ..., "text": ..., "variance": 1.0}
 
+A file comes to the path /file, or to /now if somebody waits for it: its bytes in as many pieces as you like, then the
+text "end". The answers are {"start": seconds, "text": ...} for each sentence and then {"done": true}, or
+{"error": "sound"} if there is no sound in it that can be read. Calls go first.
+
 Nothing of what people say is written to a file or a log.
 """
-import asyncio, collections, hashlib, http, json, logging, os, time, urllib.request
+import asyncio, hashlib, http, io, itertools, json, logging, os, time, urllib.request
 
+import av
 import numpy as np
 import transcribe_cpp
 from websockets.asyncio.server import serve
@@ -26,6 +31,7 @@ LONG, SHORT_PAUSE = 10, 0.2  # after so many seconds a shorter pause does too
 LONGEST = 24         # seconds. The model takes 30 at once
 LEAST = 0.2          # seconds of speech. Less is a click or a breath
 GONE = 3             # seconds without any sound from a person who was speaking
+LARGEST = 64 << 20   # bytes of a file
 
 HUB = "https://huggingface.co/handy-computer/"
 MODELS = {
@@ -60,21 +66,23 @@ class Sentences:
         self.detect = detect
         self.sound = np.zeros(0, np.float32)  # what was not given away yet
         self.judged = 0                       # samples of it that the detector has seen
+        self.dropped = 0                      # samples from before it
         self.speech = 0                       # frames with speech in this sentence
         self.start = self.last = None         # samples where speech began, and where it was heard last
         self.pauses = []                      # (length, middle) of the pauses in it
 
     def cut(self, end, keep):
-        """The sentence up to `end`. The sound from `keep` on stays."""
-        piece = self.sound[max(0, self.start - BEFORE):end] if self.speech * FRAME >= LEAST * RATE else None
+        """The second in which the sentence up to `end` begins, and its sound. The sound from `keep` on stays."""
+        piece = ((self.dropped + self.start) / RATE, self.sound[max(0, self.start - BEFORE):end]) if self.speech * FRAME >= LEAST * RATE else None
         self.sound = self.sound[keep:]
+        self.dropped += keep
         self.judged -= keep
         self.start = self.last = None
         self.speech, self.pauses = 0, []
         return piece
 
     def feed(self, samples):
-        """Yields "begins" when somebody begins to speak, and the sound of each sentence that has ended,
+        """Yields "begins" when somebody begins to speak, and the second and sound of each sentence that has ended,
         or None when it was not speech after all."""
         self.sound = np.concatenate([self.sound, samples])
         whole = (len(self.sound) - self.judged) // FRAME * FRAME
@@ -105,6 +113,7 @@ class Sentences:
         if self.start is None and self.judged > BEFORE:
             drop = self.judged - BEFORE
             self.sound, self.judged = self.sound[drop:], BEFORE
+            self.dropped += drop
 
     def end(self):
         """The sentence that somebody was in the middle of, if any."""
@@ -122,7 +131,7 @@ class Writer:
         self.session = self.model.session(n_threads=self.threads)
         self.silence = np.zeros(RATE // 2, np.float32)
         self.write(self.silence)
-        self.queue = asyncio.Queue()
+        self.queue, self.count = asyncio.PriorityQueue(), itertools.count()
         self.warned = 0
 
     def write(self, sound):
@@ -131,11 +140,24 @@ class Writer:
         # The model knows itself which of its languages it hears. Jitsi only knows that of the buttons.
         return self.session.run(sound, timestamps="none").text.strip()
 
+    def put(self, sound, answer, later=False):
+        """`answer` gets the text of this sound. What came first is first, but files wait for people who speak."""
+        self.queue.put_nowait((later, next(self.count), time.monotonic(), sound, answer))
+
+    async def written(self, later=False):
+        """Until everything that was put before is written down."""
+        done = asyncio.get_running_loop().create_future()
+
+        async def last(_):
+            done.done() or done.set_result(None)
+        self.put(None, last, later)
+        await done
+
     async def run(self):
         while True:
-            came, sound, answer = await self.queue.get()
+            later, _, came, sound, answer = await self.queue.get()
             late = time.monotonic() - came
-            if late > 10 and time.monotonic() - self.warned > 60:
+            if not later and late > 10 and time.monotonic() - self.warned > 60:
                 self.warned = time.monotonic()
                 log.warning("%.0f seconds behind, more people speak than this computer can follow", late)
             try:
@@ -160,9 +182,9 @@ class Person:
         for one in found:
             if isinstance(one, str):
                 # Without words, but Jitsi takes the time of the first answer for when somebody began to speak
-                self.writer.queue.put_nowait((time.monotonic(), None, lambda _: self.reply(self.name, "interim", "")))
+                self.writer.put(None, lambda _: self.reply(self.name, "interim", ""))
             else:
-                self.writer.queue.put_nowait((time.monotonic(), one, lambda text: self.reply(self.name, "final", text)))
+                self.writer.put(one and one[1], lambda text: self.reply(self.name, "final", text))
 
     async def hear(self, samples):
         self.heard = time.monotonic()
@@ -211,16 +233,66 @@ async def call(socket, writer):
         for person in people.values():
             await person.stop()
         # The transcriber hangs up at once. Who waits gets the last sentences.
-        written = asyncio.get_running_loop().create_future()
-
-        async def last(_):
-            written.done() or written.set_result(None)
-        writer.queue.put_nowait((time.monotonic(), None, last))
-        await written
+        await writer.written()
     except ConnectionClosed:
         pass
     finally:
         watching.cancel()
+
+
+def sound_of(data):
+    """The sound of a file in pieces of ten seconds, whatever it is packed in."""
+    with av.open(io.BytesIO(data)) as file:
+        resampler, pieces, length = av.AudioResampler(format="s16", layout="mono", rate=RATE), [], 0
+        frames = itertools.chain(file.decode(audio=0), [None])
+        for frame in frames:
+            for part in resampler.resample(frame):
+                pieces.append(part.to_ndarray()[0].astype(np.float32) / 32768)
+                length += len(pieces[-1])
+            if pieces and (frame is None or length >= 10 * RATE):
+                yield np.concatenate(pieces)
+                pieces, length = [], 0
+
+
+async def file(socket, writer, later):
+    """One file. No more of it is read than was written down, so many files cost no more memory than their bytes."""
+    data = bytearray()
+    async for message in socket:
+        if message == "end":
+            break
+        data += message if isinstance(message, bytes) else b""
+        if len(data) > LARGEST:
+            return await socket.send(json.dumps({"error": "limit"}))
+    else:
+        return
+
+    def answer(start):
+        async def send(text):
+            try:
+                await socket.send(json.dumps({"start": round(start, 1), "text": text}))
+            except ConnectionClosed:
+                pass
+        return send
+    detector = await asyncio.to_thread(lambda: transcribe_cpp.Model(model_file("detector"), backend="cpu"))
+    vad = detector.vad_session(n_threads=1)
+    sentences, pieces = Sentences(lambda x: vad.stream_feed(x).probs if len(x) else []), sound_of(bytes(data))
+    try:
+        while (piece := await asyncio.to_thread(next, pieces, None)) is not None:
+            for one in await asyncio.to_thread(lambda: list(sentences.feed(piece))):
+                if isinstance(one, tuple):
+                    writer.put(one[1], answer(one[0]), later)
+            await writer.written(later)
+            await socket.send(json.dumps({"start": round((sentences.dropped + sentences.judged) / RATE, 1), "text": ""}))
+        for one in sentences.end():
+            if one:
+                writer.put(one[1], answer(one[0]), later)
+        await writer.written(later)
+        await socket.send(json.dumps({"done": True}))
+    except (av.error.FFmpegError, IndexError, ValueError) as e:
+        log.warning("A file has no sound that can be read: %s", type(e).__name__)
+        await socket.send(json.dumps({"error": "sound"}))
+    except ConnectionClosed:
+        pass
 
 
 async def main():
@@ -235,7 +307,11 @@ async def main():
         if request.path == "/health":
             return connection.respond(http.HTTPStatus.OK, "ready\n")
 
-    async with serve(lambda socket: call(socket, writer), "0.0.0.0", 8000, process_request=health, max_size=1 << 20):
+    def came(socket):
+        path = socket.request.path
+        return file(socket, writer, path == "/file") if path in ("/file", "/now") else call(socket, writer)
+
+    async with serve(came, "0.0.0.0", 8000, process_request=health, max_size=1 << 20):
         log.info("Ready, with %d threads", writer.threads)
         await working
 
