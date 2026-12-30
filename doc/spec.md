@@ -256,7 +256,10 @@ added there.
   The owner confirms each manual refresh as in R16, or a schedule under R19. Keep
   encrypted versions in a separate Geschichte repository. Publish a complete
   inventory with explicit skips and its checkpoint together. Interrupted
-  work cannot replace the head. Follow file IDs across renames and remove
+  work cannot replace the head. A newly authorized attempt may reuse complete
+  encrypted downloads only for the same grant, selection, file, representation
+  and revision after rechecking the current source. Drop stale work on
+  removal, restriction or reversion. Follow file IDs across renames and remove
   missing or restricted content from the current tree. Check the session,
   grant and source again for each preview. Never serve a previous revision
   or fall back to cached data on failure. Disconnect closes the mirror.
@@ -288,6 +291,8 @@ added there.
   `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
   `session_test/private-file-previews-leave-with-settings`,
   `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
+  `workspace_google_test/resumable-private-mirrors-check-every-reused-revision`,
+  `workspace_google_test/larger-mirror-inventories-stay-bounded`,
   `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
   `workspace_google_test/file-services-follow-the-same-private-history`,
   `workspace_google_test/connected-import-makes-a-draft`

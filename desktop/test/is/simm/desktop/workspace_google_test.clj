@@ -1309,3 +1309,70 @@
       (tick)
       (is (= ["a" "b" "c"] (sort @calls)))
       (is (nil? (:storage-error? (status)))))))
+
+(deftest resumable-private-mirrors-check-every-reused-revision
+  (let [root (.toFile (Files/createTempDirectory "resume" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        file (fn [id version] {:id id :name id :version version :folders [] :max-bytes 16})
+        rows (atom [(file "a" "1") (file "b" "1") (file "c" "1")])
+        stop (atom "c")
+        reads (atom []) checks (atom [])
+        live! (constantly true)
+        scan (fn [_]
+               {:rows @rows
+                :download! (fn [{:keys [id version]}]
+                             (when (= id @stop) (throw (ex-info "Interrupted" {})))
+                             (swap! reads conj [id version])
+                             (.getBytes (str id version) "UTF-8"))
+                :verify! (fn [{:keys [id]}]
+                           (swap! checks conj id)
+                           (when (= @stop :revoked) (throw (ex-info "Access ended" {}))))
+                :finish! #(if (= :finish @stop) (throw (ex-info "Source changed" {})) {:token "ok"})})
+        refresh #(mirror/refresh! host :original scan live!)
+        state #(#'mirror/with-store host :original (fn [{:keys [head cursor]}] [head cursor]))]
+    (try
+      (is (thrown? Exception (refresh)))
+      (is (= [nil nil] (state)))
+      (is (= [["a" "1"] ["b" "1"]] @reads))
+      (reset! stop :revoked)
+      (is (thrown? Exception (refresh)))
+      (is (= ["a"] @checks))
+      (is (= [nil nil] (state)))
+      (reset! stop nil)
+      (reset! reads [])
+      (reset! checks [])
+      (swap! rows assoc 1 (file "b" "2"))
+      (let [original (refresh)
+            open #(mirror/preview host :original scan live! (:head %) "a")]
+        (is (= ["a"] @checks))
+        (is (= [["b" "2"] ["c" "1"]] @reads))
+        (is (= "a1" (:text (open original))))
+        ;; Interrupt after staging, then revert one edit and remove two
+        ;; others. None of their scratch bytes may enter the next commit.
+        (reset! rows [(file "a" "2") (file "b" "3") (file "d" "1") (file "e" "1")])
+        (reset! stop :finish)
+        (is (thrown? Exception (refresh)))
+        (is (= [(parse-uuid (:head original)) {:token "ok"}] (state)))
+        (reset! rows [(file "a" "1") (assoc (file "b" "3") :skipped :restricted) (file "d" "1")])
+        (reset! reads [])
+        (reset! checks [])
+        (reset! stop nil)
+        (let [result (refresh)]
+          (is (= ["d"] @checks))
+          (is (empty? @reads))
+          (is (= "a1" (:text (open result))))
+          (is (= "d1" (:text (mirror/preview host :original scan live! (:head result) "d"))))
+          (is (= 3 (#'mirror/with-store host :original (fn [{:keys [conn]}] (count (repo/tree conn :head))))))
+          (is (false? (:updated? (refresh))))
+          (mirror/refresh! host :other-grant scan live!)
+          (is (= [["a" "1"] ["d" "1"]] @reads))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest larger-mirror-inventories-stay-bounded
+  (let [row (fn [i] {:id (str i) :name (str i) :folders [] :max-bytes 1 :version "1"})
+        rows (mapv row (range 2500))
+        large (mapv #(assoc (row %) :max-bytes files/max-bytes) (range 64))]
+    (is (= 2500 (count (#'mirror/inventory rows))))
+    (is (thrown? Exception (#'mirror/inventory (conj rows (row 2500)))))
+    (is (= 64 (count (#'mirror/inventory large))))
+    (is (thrown? Exception (#'mirror/inventory (conj large (row 64)))))))

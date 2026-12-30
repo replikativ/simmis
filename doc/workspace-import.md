@@ -243,9 +243,18 @@ A failed refresh leaves the previous revision in storage. Every preview needs
 a matching current revision and a fresh provider check. A provider scan is
 not a transaction. Changes can take time to appear in the provider's API.
 
-The pilot allows 500 entries, a 2 MiB inventory, 256 MiB of selected content
-and five minutes per request including review. Individual download limits
-are the same as for imports. The host stages one file at a time. Those limits
+After an interruption, choose **Refresh private mirror** again or let the
+next scheduled check run. Simmis asks the provider for the current selection
+again. It can reuse complete encrypted files from the same mirror and grant
+when their revisions and formats still match. Partial files start over.
+No one can preview an unfinished version. The first refresh of a mirror
+from the earlier alpha re-downloads its files to bind each to its revision.
+
+The pilot allows 2,500 entries, a 2 MiB inventory, 1 GiB of selected content
+and five minutes per attempt including review. Provider listing limits
+still apply. The complete listing and final check must fit in each attempt.
+Individual download limits are the same as for imports. The host stages
+one file at a time. Those limits
 do not bound total disk usage. The host retains encrypted Geschichte history
 and can retain interrupted staging data. Protect the host key and profile.
 Use test data for which this retention is acceptable. Disconnecting ends
