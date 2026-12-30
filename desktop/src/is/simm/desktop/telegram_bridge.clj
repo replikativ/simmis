@@ -113,24 +113,26 @@
 (defn- plainly [s] (-> (java.text.Normalizer/normalize s java.text.Normalizer$Form/NFD) (str/replace #"\p{M}+" "") str/lower-case))
 
 (defn- by-name
-  "The assistant whose name a message begins with, as in “Hey Vár, …”, and the message with its handle instead."
+  "The assistant whose name a message begins with, as in “Hey Vár, …”, and the message with its handle instead.
+   The longest name counts, so that “Mira Holm” is not taken for “Mira”, and a handle before a name."
   [known text]
   (let [text (or text "") words #(re-seq #"[\p{L}\p{M}\p{N}-]+" (plainly %))
         greeting (or (re-find #"(?iu)^(?:hey|hi|hello|hallo|ok|okay)[\s,]+" text) "")
         after (subs text (count greeting))]
-    (first (for [{:keys [handle name] :as agent} known
-                 called [(subs handle 1) name]
-                 :let [n (count (words called))
-                       ;; As many words as the name has
-                       begin (when (pos? n) (re-find (re-pattern (str "^[\\p{L}\\p{M}\\p{N}-]+(?:\\s+[\\p{L}\\p{M}\\p{N}-]+){" (dec n) "}")) after))]
+    (first (for [[n _ called {:keys [handle] :as agent}]
+                 (sort-by (juxt (comp - first) second)
+                          (for [{:keys [handle name] :as agent} known [rank called] [[0 (subs handle 1)] [1 name]]]
+                            [(count (words called)) rank called agent]))
+                 ;; As many words as the name has
+                 :let [begin (when (pos? n) (re-find (re-pattern (str "^[\\p{L}\\p{M}\\p{N}-]+(?:\\s+[\\p{L}\\p{M}\\p{N}-]+){" (dec n) "}")) after))]
                  :when (and begin (= (words begin) (words called)))]
              [agent (str greeting handle (subs after (count begin)))]))))
 
 (defn unknown-asker
   "Whoever speaks to the assistant and is not known gets told each time what is missing."
-  [{:keys [chat title audience notices posts] :as s} {:keys [origin] :as host} {:keys [text message_id from reply_to_message]}]
+  [{:keys [chat title audience notices posts] :as s} {:keys [origin] :as host} {:keys [text caption message_id from reply_to_message]}]
   (if (and (or (some #(and (:agent %) (:remote %) (= (:remote %) (:message_id reply_to_message))) posts)
-               (and text
+               (when-let [text (or text caption)]
                     (let [known (ops/assistants host (str (:owner audience)) (str (:room audience)))]
                       (or (by-name known text)
                           (some #(re-find (mention %) text) (cons s known))))))
@@ -280,17 +282,19 @@
   [host {:keys [posts] :as s} {:keys [text to link]}]
   (let [room (str (get-in s [:audience :room]))
         known (ops/assistants host (str (:person link)) room)
-        text (or (second (by-name known text)) text)
+        [called said] (by-name known text)
+        text (or said text)
         answered (some #(when (and to (= to (:remote %))) (:agent %)) posts)
         named (some (fn [{:keys [handle] :as a}]
                       (when (re-find (re-pattern (str "(?i)(^|[\\s(])" (java.util.regex.Pattern/quote handle) "(?![a-z0-9-])")) text) a)) known)
-        agent (or named (some #(when (= answered (:id %)) %) known)
-                  (when (re-find (mention s) text) (first known)))
+        bot? (re-find (mention s) text)
+        asked (or named called (some #(when (= answered (:id %)) %) known) (when bot? (first (filter :ready? known))))
+        agent (when (:ready? asked) asked)
         ;; A question stays one with a file below it.
         words (str/trim (str/replace text file-link ""))
-        taker (when-not (or agent to (str/includes? words "@") (str/blank? words)) (session/takes (filter :asks? known) words))]
+        taker (when-not (or asked to (str/includes? words "@") (str/blank? words)) (session/takes (filter (every-pred :ready? :asks?) known) words))]
     {:agent (or agent taker) :unaddressed? (boolean taker)
-     :nobody? (boolean (and (not agent) (re-find (mention s) text)))
+     :nobody? (boolean (and (not agent) (or asked bot?)))
      :text (if-not agent text
              (let [said (str/trim (str/replace text (mention s) (java.util.regex.Matcher/quoteReplacement (:handle agent))))]
                (if named said (cond->> said (not (str/includes? said (:handle agent))) (str (:handle agent) " ")))))}))
@@ -338,7 +342,7 @@
                               ;; Nothing is lost if the room refuses it.
                               (nil? post) (update :rows (fnil conj []) {:id id :remote message :sender (:sender entry) :author author
                                                                         :text (:text entry) :time at :received now})
-                              nobody? (tell (:chat s) "No assistant of this room can answer. Its owner can add one, or turn on its model, in Room settings."
+                              nobody? (tell (:chat s) "Nobody can answer this at the moment. The owner of the room can add an assistant, or turn on its model, in Room settings."
                                             {:message message :thread thread})
                               ;; Who asked nobody is owed no answer.
                               (and agent (not unaddressed?)) (tell (:chat s) (if late? "The room was busy for too long. Please ask again."

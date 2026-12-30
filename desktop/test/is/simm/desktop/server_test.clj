@@ -2894,6 +2894,9 @@
         said (comp second (partial #'telegram-bridge/by-name known))]
     (is (= ["@var, hi" "Hey @var hi" "@research, what is due?" "@research: go" "@var"]
            (map said ["Vár, hi" "Hey var hi" "Mira Holm, what is due?" "research: go" "VAR"])))
+    (is (= ["@holm, hi" "@mira, hi"]
+           (map (comp second (partial #'telegram-bridge/by-name [{:handle "@mira" :name "Mira"} {:handle "@holm" :name "Mira Holm"}]))
+                ["Mira Holm, hi" "Mira, hi"])))
     (is (every? nil? (map said ["Various things" "Mira, hello" "Who is Vár?" "" nil "var-iable"])))))
 
 (deftest a-room-and-its-telegram-group-are-one
@@ -3008,7 +3011,7 @@
                 (testing "who has not linked an account is told each time how to ask"
                   (say! (message "Lee" "@FoundersBot Who are you?"))
                   (wait #(= 4 (count @sent)))
-                  (say! (message "Lee" "@var Hello?"))
+                  (say! (message "Lee" nil {:photo [{}] :caption "Var, what is this?"}))
                   (wait #(= 5 (count @sent)))
                   (wait #(= 5 (count (shown))))
                   (is (str/includes? (last (texts)) "This is me")))
@@ -3153,7 +3156,12 @@
                       (let [route #(is (:receipt (command ada {:op :set-room-model :room room :basis (get-in (workspace ada) [:models :version]) :route %})))]
                         (route "off")
                         (say! (message "Ada" "@FoundersBot hello?"))
-                        (wait #(str/starts-with? (last (texts)) "No assistant of this room"))
+                        (wait #(str/starts-with? (last (texts)) "Nobody can answer this"))
+                        (setting "decides")
+                        (let [n (count (filter #(str/starts-with? % "Nobody can answer this") (texts)))]
+                          (say! (message "Ada" "Vár, are you there?"))
+                          (wait #(= (inc n) (count (filter (fn [text] (str/starts-with? text "Nobody can answer this")) (texts))))))
+                        (setting "mentions")
                         (route "rehearsal")))))
                 (testing "and so is one from the room"
                   (is (:receipt (command ada {:op :ask-model :room room :agent agent :text "@var And here?"})))
