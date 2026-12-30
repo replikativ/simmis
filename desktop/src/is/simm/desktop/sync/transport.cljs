@@ -25,7 +25,7 @@
         (.then (fn [r]
                  (cond
                    ;; Signing in explains why it was refused.
-                   (#{"/login" "/join"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
+                   (#{"/login" "/join" "/reset" "/forgot"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
                                                 (-> (.text r) (.then edn/read-string)) {:error :unavailable})
                    (= 401 (.-status r)) {:error :signed-out}
                    (or (= 400 (.-status r)) (.-ok r)) (-> (.text r) (.then edn/read-string))
@@ -124,7 +124,9 @@
                      (post! token "/meeting" data (js/AbortController.))
                      (request! token "/meeting" data reply!)))
        :preview! (fn [token target reply!] (request! token "/preview" target reply!))
-       :login! (fn [credentials reply!] (request! nil (if (:invitation credentials) "/join" "/login") credentials reply!))
+       :login! (fn [credentials reply!] (request! nil (cond (:invitation credentials) "/join" (:reset credentials) "/reset" :else "/login") credentials reply!))
+       :forgotten! (fn [data reply!] (request! nil "/forgot" data reply!))
+       :reset-link! (fn [token data reply!] (request! token "/reset-link" data reply!))
        :google! (fn [token data reply!] (request! token "/google/connect" data reply!))
        :mail-send! (fn [token data reply!] (request! token "/mail-send" data reply!))
        :mail-sync! (fn [token data reply!] (request! token "/mail-sync" data reply!))

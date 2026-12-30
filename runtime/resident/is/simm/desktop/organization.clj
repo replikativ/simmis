@@ -843,6 +843,8 @@
     (when (active? db (:party/id p))
       {:id (:party/id p) :name (:party/display-name p) :password-hash (:party/password-hash p)})))
 
+(defn address "Where to write to a person." [db id] (:party/email (person db id)))
+
 (defn password-hash [db id] (:party/password-hash (person db id)))
 
 (defn- browsers [db id]

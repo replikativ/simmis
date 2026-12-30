@@ -28,38 +28,54 @@
 (defn- remember-mode []
   (some-> (.querySelector js/document "meta[name=simmis-remember]") .-content))
 
-(defn- login [{:keys [busy? notice join]} dispatch!]
+(defn- login
+  "Signs in, or chooses a password with the secret of a link: `join` for the first one, `reset` for
+   a new one. `forgot` asks for such a link, and then says where it went."
+  [{:keys [busy? notice join reset forgot]} dispatch!]
   (el/div {:class "landing-container"}
     (el/div {:class "landing-hero"}
       (el/div {:class "landing-logo"} (el/img {:src "/logo.png" :alt ""}))
       (el/h1 {:class "landing-title"} "Simm.is")
-      (when join (el/p {:class "landing-tagline"} "Choose a password to join")))
+      (when-let [aim (cond join "Choose a password to join" reset "Choose a new password" forgot "Forgot your password?")]
+        (el/p {:class "landing-tagline"} aim)))
     (el/div {:class "login-card"}
-      (el/form {:class "login-form" :key (if join "join" "login")
+      (el/form {:class "login-form" :key (cond join "join" reset "reset" forgot "forgot" :else "login")
                 :on-submit (fn [e]
                              (.preventDefault e)
                              (let [data (js/FormData. (.-currentTarget e))]
-                               (dispatch! [:login (if join
-                                                    {:invitation join :password (.get data "password")}
-                                                    (cond-> {:email (.get data "email") :password (.get data "password")}
-                                                      (.has data "remember") (assoc :remember true)))])))}
-        (when-not join
+                               (dispatch! (cond
+                                            forgot [:forgotten {:email (.get data "email")}]
+                                            join [:login {:invitation join :password (.get data "password")}]
+                                            reset [:login {:reset reset :password (.get data "password")}]
+                                            :else [:login (cond-> {:email (.get data "email") :password (.get data "password")}
+                                                            (.has data "remember") (assoc :remember true))]))))}
+        (when-not (or join reset)
           (el/label {:class "login-field"} "Email"
             (el/input {:id "login-email" :name "email" :type "email" :required true :autocomplete "username"})))
-        (el/label {:class "login-field"} "Password"
-          (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
-                     :autocomplete (if join "new-password" "current-password")}))
-        (when (and (not join) (remember-mode))
+        (when-not forgot
+          (el/label {:class "login-field"} (if reset "New password" "Password")
+            (el/input {:id "login-password" :name "password" :type "password" :required true :maxlength 200
+                       :autocomplete (if (or join reset) "new-password" "current-password")})))
+        (when (and (not (or join reset forgot)) (remember-mode))
           (el/label {}
             (el/input {:type "checkbox" :name "remember"})
             " Stay signed in on this device for 30 days"))
         (when notice (el/p {:role "alert" :class "login-error"} notice))
-        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"} (if join "Join" "Sign in"))))))
+        (case forgot
+          :mail (el/p {:role "status"} "If this address has an account, a link is on its way to it. It works for one hour. Look among the spam as well.")
+          :server (el/p {:role "status"} "If this address has an account, whoever runs this server now has a link for you. It cannot send mail itself, so ask them for it. The link works for one hour.")
+          nil)
+        (el/button {:type "submit" :disabled (boolean busy?) :class "login-submit"}
+          (cond join "Join" reset "Save and sign in" forgot (if (keyword? forgot) "Send another link" "Send me a link") :else "Sign in"))
+        (when-not (or join reset)
+          (el/button {:type "button" :class "login-other" :on-click #(dispatch! [:forgot (not forgot)])}
+            (if forgot "Back to sign in" "Forgot password?")))))))
 
 (defn- refusal [error]
   (case error
     :login "Check your email and password."
     :invitation "This invitation was already used or has expired. If you have chosen a password, sign in with your email. Otherwise ask an admin for a new link."
+    :link "This link was already used or has expired. Ask for a new one."
     :password "Use at least 10 characters."
     :limit "Too many attempts. Try again in 15 minutes."
     :busy "Too many people are signing in. Try again in a moment."
@@ -119,6 +135,7 @@
         page-build (some-> (.querySelector js/document "meta[name=simmis-build]") .-content)
         ;; After the #, so that it never reaches a server log.
         joining (second (re-matches #"#join=([A-Za-z0-9_-]+)" (.-hash js/location)))
+        resetting (second (re-matches #"#reset=([A-Za-z0-9_-]+)" (.-hash js/location)))
         signed-out-key "simmis.desktop.signed-out"
         clear! (fn []
                  (js/clearTimeout @source-expiry)
@@ -349,7 +366,17 @@
                               (if (:token result) (enter! (cond-> result (:dev-login x) (assoc :dev? true)))
                                 (reset! state (cond-> (if (:resume x) {} {:notice (refusal (:error result))})
                                                 (and (:invitation x) (not= :invitation (:error result)))
-                                                (assoc :join (:invitation x))))))))
+                                                (assoc :join (:invitation x))
+                                                (:reset x)
+                                                (assoc (if (= :link (:error result)) :forgot :reset)
+                                                       (if (= :link (:error result)) true (:reset x)))))))))
+                :forgot (reset! state (if x {:forgot true} {}))
+                :forgotten (do (swap! state assoc :busy? true :notice nil)
+                               ((:forgotten! transport) x
+                                (fn [{:keys [to error]}]
+                                  (reset! state (cond-> {:forgot (or to true)} error (assoc :notice (refusal error)))))))
+                :reset-link ((:reset-link! transport) (:token @link) {:person x}
+                             #(swap! state assoc-in [:enquiries :reset-reply] (assoc % :person x)))
                 :room-connection
                 (let [session (:token @link)
                       location [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))]]
@@ -710,9 +737,13 @@
                     (vreset! sidebar nil)
                     (swap! state update ::view-version (fnil inc 0)))))
         (.addEventListener js/window "popstate" popstate)
+        ;; A link of an invitation or a new password, opened in a tab that shows Simmis already
+        (.addEventListener js/window "hashchange" #(when (re-find #"^#(join|reset)=" (.-hash js/location)) (.reload js/location)))
         (.addEventListener js/window "pagehide" dispose!)
-        (if joining
-          (do (.replaceState js/history nil "" "/") (reset! state {:join joining}))
+        (if (or joining resetting)
+          (do (.replaceState js/history nil "" "/")
+              ;; Whoever was signed in here may be somebody else
+              (reset! state (if joining {:join joining} {:reset resetting})))
           (if-let [session (read-item js/sessionStorage session-key)]
             (enter! session)
             (when-not (read-item js/sessionStorage signed-out-key)

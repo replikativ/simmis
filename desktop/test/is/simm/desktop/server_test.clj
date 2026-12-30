@@ -14,6 +14,7 @@
             [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram-connection]
             [is.simm.desktop.telegram-store :as telegram-store]
+            [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
@@ -366,6 +367,102 @@
               (testing "signing out"
                 (is (= 200 (:status (post "/logout" (:token ada) {}))))
                 (is (= 401 (:status (post "/observe" (:token ada) {}))))))))))))
+
+(deftest a-forgotten-password
+  (let [sent (java.util.concurrent.LinkedBlockingQueue.) running (atom nil)
+        arrives #(.poll sent 10 java.util.concurrent.TimeUnit/SECONDS)
+        link #(second (re-find #"/#reset=([A-Za-z0-9_-]+)\n" (:text %)))]
+    (with-server
+      (fn [post port]
+        (let [login #(post "/login" nil {:email %1 :password %2})
+              forgot #(post "/forgot" nil {:email %})
+              reset #(post "/reset" nil {:reset %1 :password %2})
+              command (fn [token op args] (post "/command" token (merge {:op op :command (str (random-uuid))} args)))
+              ada (login "ada@example.invalid" "correct horse")
+              {:keys [invitation receipt]} (command (:token ada) :add-person {:name "Kim" :email "kim@example.invalid"})]
+          (testing "the reply is the same whether or not somebody has such an account"
+            (is (= (forgot "nobody@example.invalid") (forgot "kim@example.invalid") (forgot " Ada@example.invalid ")))
+            (is (= {:to :mail :status 200} (forgot "ada@example.invalid")))
+            (is (= 400 (:status (forgot nil)))))
+          (let [[one two] [(arrives) (arrives)]]
+            (testing "only who has a password gets a link, at their own address"
+              (is (= ["ada@example.invalid" "ada@example.invalid"] (map :to [one two])))
+              (is (str/includes? (:text one) (str "http://127.0.0.1:" port "/#reset=")))
+              (is (not= (link one) (link two)))
+              (is (not (str/includes? (pr-str (d/datoms @(:organization @running) :eavt)) (link one)))))
+            (testing "nothing changes until a link is used"
+              (is (= 200 (:status (post "/observe" (:token ada) {}))))
+              (is (= [:password 400] ((juxt :error :status) (reset (link one) "short"))))
+              (is (= [:link 401] ((juxt :error :status) (reset "guess" "a brand new password")))))
+            (testing "a link sets the password once, signs in, and ends every other session and link"
+              (let [again (reset (link one) "a brand new password")]
+                (is (= ["Ada" 200] ((juxt :name :status) again)))
+                (is (= 200 (:status (post "/observe" (:token again) {}))))
+                (is (= 401 (:status (post "/observe" (:token ada) {}))))
+                (is (= 401 (:status (login "ada@example.invalid" "correct horse"))))
+                (is (= :link (:error (reset (link one) "one more password"))))
+                (is (= :link (:error (reset (link two) "one more password"))))
+                (is (str/includes? (:subject (arrives)) "was changed"))
+                (testing "an admin can have a link sent, but does not see it"
+                  (let [send! (fn [token] (post "/reset-link" token {:person (:id receipt)}))
+                        kim (:token (post "/join" nil {:invitation invitation :password "long enough password"}))
+                        reply (send! (:token again)) mail (arrives)]
+                    (is (= {:person (:id receipt) :to :mail :status 200} reply))
+                    (is (= "kim@example.invalid" (:to mail)))
+                    (is (str/includes? (:text mail) "Ada asked Simmis"))
+                    (is (= :denied (:error (send! kim))))
+                    (is (= 401 (:status (send! nil))))
+                    (testing "and a suspended person cannot use one"
+                      (is (:receipt (command (:token again) :set-status {:person (:id receipt) :status "suspended"})))
+                      (is (= :link (:error (reset (link mail) "a brand new password"))))
+                      (is (= :limit (:error (send! (:token again)))))))))))
+          (testing "one address can ask for it only so often"
+            (is (= 429 (:status (last (repeatedly 11 #(forgot "ada@example.invalid"))))))
+            (is (= 5 (count (take-while some? (repeatedly #(.poll sent 1 java.util.concurrent.TimeUnit/SECONDS)))))
+                "nor do more than a few links work at a time"))
+          (testing "but links for an earlier password do not count"
+            (let [conn (:organization @running) links (atom {}) id (:id (organization/account @conn "ada@example.invalid"))]
+              (is (= 5 (count (keep identity (repeatedly 7 #(accounts/reset-link! conn links id))))))
+              (organization/set-password! conn id (organization/password-hash @conn id) (accounts/hash-password "yet another password"))
+              (is (some? (accounts/reset-link! conn links id)))
+              (is (= 1 (count @links)))))))
+      {:account-mail {:to :mail :send! #(.put sent %)} :test-host running})))
+
+(deftest account-mail-without-a-mail-account
+  (let [folder (io/file (.toFile (Files/createTempDirectory "account-mail-" (make-array FileAttribute 0))) "mail")
+        {:keys [to send!]} (account-mail/service folder nil)
+        mail {:to "Ada/../x@example.invalid" :subject "Hello" :text "First"}
+        permissions #(PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath ^java.io.File %) (make-array java.nio.file.LinkOption 0)))]
+    (is (= :server to))
+    (send! mail)
+    (send! (assoc mail :text "Second"))
+    (let [[file & more] (.listFiles folder)]
+      (is (nil? more))
+      (is (re-matches #"Ada_\.\._x@example\.invalid-[a-f0-9]{8}\.txt" (.getName ^java.io.File file)))
+      (is (str/ends-with? (slurp file) "Second"))
+      (is (= ["rwx------" "rw-------"] (map permissions [folder file]))))
+    (testing "messages at the same time do not get into each other's way"
+      (run! deref (mapv #(future (send! (assoc mail :to (str (rem % 2) "'\"" "a@example.invalid")))) (range 40)))
+      (send! (assoc mail :to "a'b@example.invalid"))
+      (send! (assoc mail :to "a_b@example.invalid"))
+      (is (= 5 (count (.listFiles folder)))))
+    (is (nil? (account-mail/configuration nil)))))
+
+(deftest account-mail-needs-an-encrypted-connection
+  ;; A server that offers no encryption must not be told the password.
+  (with-open [server (java.net.ServerSocket. 0 1 (java.net.InetAddress/getByName "127.0.0.1"))]
+    (let [heard (future (with-open [socket (.accept server)]
+                          (let [in (io/reader (.getInputStream socket)) out (io/writer (.getOutputStream socket))
+                                say! (fn [s] (.write out (str s "\r\n")) (.flush out))]
+                            (say! "220 mail")
+                            (loop [lines []]
+                              (if-let [line (.readLine ^java.io.BufferedReader in)]
+                                (do (say! (if (str/starts-with? line "EHLO") "250-mail\r\n250 AUTH PLAIN LOGIN" "250 ok"))
+                                    (recur (conj lines line)))
+                                lines)))))
+          {:keys [send!]} (account-mail/service nil {:host "127.0.0.1" :port (.getLocalPort server) :username "simmis" :password "secret" :from "simmis@example.invalid"})]
+      (is (thrown? javax.mail.MessagingException (send! {:to "ada@example.invalid" :subject "Hello" :text "Link"})))
+      (is (not-any? #(re-find #"AUTH|MAIL" %) (deref heard 10000 [])) "neither the password nor the message"))))
 
 (deftest git-over-http
   (with-server

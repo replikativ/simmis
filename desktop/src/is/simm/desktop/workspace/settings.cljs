@@ -296,7 +296,7 @@
       (when own-limit?
         (act dispatch! waiting "Same as everyone" name nil {:op :set-allowance :person id})))))
 
-(defn- account [me waiting dispatch! {:keys [id name handle email role status joined?] :as person}]
+(defn- account [me reset-reply waiting dispatch! {:keys [id name handle email role status joined?] :as person}]
   (let [admin? (= :admin role) active? (= :active status)
         button (partial act dispatch! waiting)]
     (el/div {:key id :class "settings-row"}
@@ -304,11 +304,22 @@
         (el/strong {} (str name (when (= id me) " (you)")))
         (el/p {} (str/join " · " (remove nil? [(str "@" handle) email (when admin? "Admin")
                                                (cond (not active?) "Suspended" (not joined?) "Not joined yet")])))
-        (allowance person waiting dispatch!))
+        (allowance person waiting dispatch!)
+        (when (= id (:person reset-reply))
+          (el/p {:role "status"}
+            (cond (= :mail (:to reset-reply)) (str "A link to choose a new password is on its way to " email ". It works for one hour.")
+                  (= :server (:to reset-reply)) "This server cannot send mail. Whoever runs it now has a link for them, which works for one hour."
+                  (= :limit (:error reset-reply)) "They were sent several links in the last hour. Try again later."
+                  :else "The link was not sent. Try again."))))
       (when-not (= id me)
         (el/div {}
           (when (and active? (not joined?))
             (button "New invitation link" name "The previous link stops working." {:op :invite :person id}))
+          (when (and active? joined?)
+            (el/button {:key "reset" :class "thread-action" :aria-label (str "Send password link · " name)
+                        :on-click #(when (js/confirm (str "Send " name " a link to choose a new password?\n\nIt goes to " email ". You will not see it. Their password stays as it is until they use it."))
+                                     (dispatch! [:reset-link id]))}
+              "Send password link"))
           (when active?
             (if admin?
               (button "Remove admin role" name nil {:op :set-role :person id :role "user"})
@@ -361,11 +372,11 @@
                                   :on-click #(decide! row "refused")} "Keep")))))
               open)))))
 
-(defn- organization [{:keys [people me invitation waiting credit] :as state} dispatch!]
+(defn- organization [{:keys [people me invitation reset-reply waiting credit] :as state} dispatch!]
   (el/div {:class "access-list"}
     (when invitation (invitation-link people invitation dispatch!))
     (erasures state dispatch!)
-    (mapv (partial account me waiting dispatch!) people)
+    (mapv (partial account me reset-reply waiting dispatch!) people)
     (el/h3 {} "Add a person")
     (el/form {:class "file-toolbar" :key (str "add-" (count people))
               :on-submit (fn [e]

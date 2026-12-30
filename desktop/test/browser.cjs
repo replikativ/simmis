@@ -2182,7 +2182,22 @@ async function invitation(page, context, button) {
   const other = await (await context.browser().newContext()).newPage();
   const password = require('node:crypto').randomBytes(12).toString('hex');
   try {
+    // This server has no mail account, so a link would go into its private folder.
+    await other.goto(origin);
+    await other.getByRole('button',{name:'Forgot password?',exact:true}).click();
+    await other.locator('#login-email').fill('nobody@example.invalid');
+    await other.getByRole('button',{name:'Send me a link',exact:true}).click();
+    await other.getByText(/whoever runs this server now has a link/).waitFor();
+    if (process.env.SHOTS) await other.screenshot({path:process.env.SHOTS+'/forgot.png'});
+    await other.getByRole('button',{name:'Back to sign in',exact:true}).click();
+    await other.locator('#login-password').waitFor();
+    await other.goto(origin+'/#reset=guess');
+    await other.locator('#login-password').fill(password);
+    await other.getByRole('button',{name:'Save and sign in',exact:true}).click();
+    await other.getByText(/already used or has expired/).waitFor();
+    await other.getByRole('button',{name:'Send me a link',exact:true}).waitFor();
     await other.goto(link);
+    await other.getByRole('button',{name:'Join',exact:true}).waitFor();
     assert.equal(new URL(other.url()).hash,'');
     await other.locator('#login-password').fill(password);
     await other.getByRole('button',{name:'Join',exact:true}).click();
