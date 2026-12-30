@@ -105,7 +105,9 @@
                      :share ((:approve! shared) actor live? item data)
                      ;; Invalidate replies while replacing the observed head.
                      (let [id (:id item)]
-                       (locking (:fence host) (swap! heads dissoc id))
+                       (locking (:fence host)
+                         ((:invalidate! shared) id)
+                         (swap! heads dissoc id))
                        (let [reply (if (= :forget (:action data))
                                      (forget! host actor live? item data)
                                      (change! host actor live? item data))]
@@ -118,6 +120,7 @@
           service (sources/service host (:selections external-accounts) describe action)]
       (assoc service
              :rooms (:rooms shared)
+             :account-changed! (:account-changed! shared)
              :change! (fn [actor live? data]
                         (try
                           (case (:action data)
@@ -126,9 +129,9 @@
                             :withdraw ((:remove! shared) actor live? data)
                             ((:change! service) actor live? data))
                           (catch Exception _ {:error :unavailable})))
-             :current? (fn [actor {:keys [id revision]} {:keys [page head shared-view]}]
+             :current? (fn [actor {:keys [id revision]} {:keys [page head shared-view] :as reply}]
                          (cond
-                           shared-view ((:current? shared) actor shared-view)
+                           shared-view ((:current? shared) actor reply)
                            page ((:picker external-accounts) actor id revision)
                            :else (and (= head (get @heads id))
                                       (some #(and (= id (:id %)) (= revision (:revision %)))

@@ -309,6 +309,7 @@ added there.
   access. The private mirror remains independently usable.
   `organization_test/selected-mirror-reference`,
   `workspace_google_test/sharing-a-checked-mirror-with-one-room`,
+  `workspace_google_test/a-mirror-listing-checks-each-disclosed-name`,
   `workspace_google_test/instance-connectors-isolate-people`,
   `session_test/shared-file-previews-leave-with-the-room`
 

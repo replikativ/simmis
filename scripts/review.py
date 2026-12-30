@@ -206,7 +206,7 @@ def receive(server, tty, keyboard, pair=None):
         print("Simmis person", json.dumps(prompt["person"]), file=tty)
         question, expected = show(tty, prompt["review"])
         expires = prompt["expires"]
-        if pair is not None:
+        if pair is not None or review["action"] == "share-mirror-v1":
             expires = min(expires, review["valid-until"])
         remaining = expires / 1000 - time.time()
         if remaining <= 0 or not expected:

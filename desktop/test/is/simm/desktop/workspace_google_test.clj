@@ -1132,8 +1132,21 @@
                   (is (nil? (offers eve))))
                 (let [id (:shared (share (review version)))]
                   (is (= "one" (:text (open id))))
-                  (advance!)
-                  (is (:error (open id)))
+                  (let [encoded (promise) release (promise) encode @#'desktop/encode]
+                    (with-redefs [desktop/encode
+                                  (fn [exchange result]
+                                    (let [out (encode exchange result)]
+                                      (when (= id (:shared-view result))
+                                        (deliver encoded true)
+                                        (deref release 30000 nil))
+                                      out))]
+                      (let [pending (future (open id))]
+                        (try
+                          (is (true? (deref encoded 15000 false)))
+                          (advance!)
+                          (is (:error (open id)))
+                          (finally (deliver release true)))
+                        (is (= :changed (:error (deref pending 10000 nil)))))))
                   (let [moved (refresh)]
                     (is (not= (:head moved) (:head version)))
                     (is (nil? (offers eve)))
@@ -1150,3 +1163,21 @@
            :account-setup (fn [conn]
                             [(fixture-account (str (:id (org/account @conn "ada@example.invalid")))
                                               "dropbox" source)])})))))
+
+(deftest a-mirror-listing-checks-each-disclosed-name
+  (let [root (.toFile (Files/createTempDirectory "checked-list" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        valid (constantly true)
+        denied (atom nil)
+        scan (fn [_]
+               {:rows (mapv #(hash-map :id % :name % :folders [] :version "one" :max-bytes 3) ["a" "b"])
+                :download! (fn [_] (.getBytes "one" "UTF-8"))
+                :verify! (fn [row] (when (= (:id row) @denied) (throw (ex-info "Changed" {}))))
+                :finish! (constantly {:token "quiet"})})]
+    (try
+      (let [head (:head (mirror/refresh! host :test scan valid))]
+        (is (= "one" (:text (mirror/preview host :test scan valid head "a"))))
+        (reset! denied "b")
+        (is (thrown? Exception (mirror/inspect host :test scan valid head nil)))
+        (is (thrown? Exception (mirror/preview host :test scan valid head "a"))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

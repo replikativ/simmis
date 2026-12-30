@@ -951,20 +951,17 @@
 (defn serve! [{:keys [streams room-calendars] :as host} port ready!]
   (let [wake! #(run! channel/invalidate! (vals @streams))
         calendar-owners (set (keep #(get-in % [:connection :person]) (vals room-calendars)))
-        links (atom {})
+        mirror-listener (atom nil)
         wake-person! #(some-> (get @streams %) channel/invalidate!)
         changed! (fn [actor]
-                   (if (calendar-owners actor)
-                     (wake!)
-                     (do (wake-person! actor)
-                         (doseq [{:keys [owner audience]} (vals @links) :when (= actor owner)
-                                 reader (:readers audience)]
-                           (wake-person! (str reader))))))
-        host (assoc host :reviewing (atom #{}) :mirror-links links :wake! wake-person!)
+                   (if (calendar-owners actor) (wake!) (wake-person! actor))
+                   (when-let [notify! @mirror-listener] (notify! actor)))
+        host (assoc host :reviewing (atom #{}) :wake! wake-person!)
         host (assoc host :external-accounts
                     (external/service (assoc host :wake! changed!)
                                       (:private-root host) (:credential-key host) (:account-offers host)))
         host (assoc host :imports (file-import/service host) :mirrors (file-mirror/service host))]
+    (reset! mirror-listener (get-in host [:mirrors :account-changed!]))
     (if (seq room-calendars)
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]

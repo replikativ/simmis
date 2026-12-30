@@ -24,8 +24,9 @@
                    (when (some? index) #(get (available %) index)))))
 
 (defn service [{:keys [external-accounts organization fence wake!] :as host} heads]
-  (let [links (:mirror-links host)
+  (let [links (atom {})
         pending (atom {})
+        observations (atom {})
         wake-readers! (fn [audience] (run! #(wake! (str %)) (:readers audience)))
         now #(System/currentTimeMillis)]
     (letfn [(expire! [owner review]
@@ -45,6 +46,11 @@
                      (= generation (:generation (org/mirror-path @organization (parse-uuid actor) id audience)))
                      (connected? link))
                 (catch Exception _ false)))
+            (retained? [{:keys [id owner] :as link}]
+              (locking fence
+                (if (admitted? owner link)
+                  true
+                  (do (swap! links dissoc id) false))))
             (prepare [owner live? item {:keys [room head id revision] :as request}]
               (check (and (= #{:action :room :head :id :revision} (set (keys request)))
                           (string? head) (= revision (:revision item)) (= head (get @heads id))))
@@ -57,14 +63,15 @@
                     valid? #(and (live?) (= head (get @heads id)) (connected? plan)
                                  (org/recheck-audience! @organization person room-id audience))
                     files (available (:files (inspect! host plan valid? nil)))
-                    display {:action "share-mirror-v1" :room (org/title db room-id) :room-id room
+                    until (+ (now) 60000)
+                    display {:valid-until until :action "share-mirror-v1" :room (org/title db room-id) :room-id room
                              :readers (mapv #(select-keys % [:name :handle]) (org/room-people db room-id))
                              :account (select-keys (:target item) [:provider :address])
                              :label (:label item) :head head :files (mapv #(dissoc % :id) files)}
                     review (str (random-uuid))]
                 (locking fence
                   (check (and (seq files) (valid?)))
-                  (swap! pending assoc owner (assoc plan :display display :review review :until (+ (now) 60000)))
+                  (swap! pending assoc owner (assoc plan :display display :review review :until until))
                   (expire! owner review)
                   {:head head :review review :display display})))
             (approve! [owner live? item {:keys [confirm review] :as data}]
@@ -99,15 +106,22 @@
                 (check (and (= #{:room :action :id} (set (keys (dissoc data :index))))
                             (or (nil? index) (nat-int? index))
                             (= room (str (get-in link [:audience :room]))) (valid?)))
-                (let [result (inspect! host link valid? index)]
-                  ;; A rejected private action can clear the delivery guard.
-                  ;; This successful inspection established the exact head anew.
+                (let [mirror (get-in link [:item :id])
+                      result (try (inspect! host link valid? index)
+                                  (catch Exception e
+                                    (locking fence (swap! observations dissoc mirror))
+                                    (throw e)))
+                      reply (assoc (select-keys result [:name :size :text])
+                                   :shared-view id :label (get-in link [:item :label])
+                                   :files (mapv #(select-keys % [:name :folders]) (available (:files result))))]
                   (locking fence
                     (check (valid?))
-                    (swap! heads assoc (get-in link [:item :id]) (:head link)))
-                  (assoc (select-keys result [:name :size :text])
-                         :shared-view id :label (get-in link [:item :label])
-                         :files (mapv #(select-keys % [:name :folders]) (available (:files result)))))))
+                    (swap! heads assoc mirror (:head link))
+                    ;; Never revive an already encoded response after a
+                    ;; failed recheck, even if the provider recovers.
+                    (let [observed (or (get @observations mirror) (random-uuid))]
+                      (swap! observations assoc mirror observed)
+                      (with-meta reply {::observation observed}))))))
             (remove! [actor live? {:keys [room id] :as data}]
               (locking fence
                 (let [key (parse-uuid id)
@@ -119,17 +133,26 @@
                   (swap! links dissoc key)
                   (wake-readers! audience)
                   {:changed true})))]
-      {:rooms (fn [actor]
+      {:account-changed! (fn [actor]
+                           (doseq [{:keys [owner audience] :as link} (vals @links)
+                                   :when (and (= actor owner) (not (retained? link)))]
+                             (wake-readers! audience)))
+       :rooms (fn [actor]
                 (not-empty
                  (reduce (fn [result {:keys [audience id owner] :as link}]
-                           (if (admitted? actor link)
+                           (if (and (contains? (:readers audience) (parse-uuid actor))
+                                    (retained? link) (admitted? actor link))
                              (update result (str (:room audience)) (fnil conj [])
-                                     {:id (str id) :owner? (= actor owner)})
-                             result)) {} (vals @links))))
+                                     (cond-> {:id (str id) :owner? (= actor owner)}
+                                       (= actor owner) (assoc :label (get-in link [:item :label]))))
+                             result)) {} (sort-by :id (vals @links)))))
        :prepare! prepare :approve! approve! :read! read! :remove! remove!
-       :current? (fn [actor id]
-                   (let [{:keys [head item] :as link} (get @links (parse-uuid id))]
-                     (and (= head (get @heads (:id item))) (admitted? actor link))))
+       :current? (fn [actor reply]
+                   (let [{:keys [head item] :as link} (get @links (parse-uuid (:shared-view reply)))
+                         observed (::observation (meta reply))]
+                     (and observed (= observed (get @observations (:id item)))
+                          (= head (get @heads (:id item))) (admitted? actor link))))
+       :invalidate! (fn [id] (swap! observations dissoc id))
        :changed! (fn [item head]
                    (locking fence
                      (doseq [[id link] @links

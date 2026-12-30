@@ -127,7 +127,12 @@
         (let [data (when row (read! (path (:id row))))
               text (when data (files/decode data))]
           (check (finish!))
-          (when (and row verify!) (verify! row))
+          ;; A listing discloses the paths of siblings as well. A quiet
+          ;; provider change feed can lag direct item access checks.
+          (when verify!
+            (doseq [listed rows :when (not (:skipped listed))]
+              (live!)
+              (verify! listed)))
           (locking (:fence host)
             (live!)
             (cond-> {:head revision :files (listing rows)}

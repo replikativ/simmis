@@ -197,15 +197,16 @@
       (el/h3 {} "Shared file mirrors")
       (el/p {} "Opening a version checks the source. Previews close after one minute.")
       (mapv
-        (fn [n {:keys [id owner?]}]
-          (let [reply (when (= id (:selection room-mirror-reply)) room-mirror-reply)
+        (fn [{:keys [id owner? label]}]
+          (let [title (str (or label "Shared mirror") " · " (subs id 0 8))
+                reply (when (= id (:selection room-mirror-reply)) room-mirror-reply)
                 send! #(dispatch! [:file-mirror (assoc % :room room :id id)])]
             (el/div {:key id}
               (el/button {:disabled (boolean (:pending room-mirror-reply))
                           :on-click #(send! {:action :room-read})}
-                (str "Open shared mirror " (inc n)))
+                (str "Open " title))
               (when owner?
-                (el/button {:on-click #(when (js/confirm "Withdraw this version from the room?")
+                (el/button {:on-click #(when (js/confirm (str "Withdraw “" title "” from the room?"))
                                          (send! {:action :withdraw}))}
                   "Withdraw access"))
               (when (:pending reply) (el/p {:role "status"} "Checking access…"))
@@ -220,7 +221,7 @@
                   (mapv (fn [index {:keys [name folders]}]
                           (el/button {:key index :on-click #(send! {:action :room-read :index index})}
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
-        (range) room-mirrors))))
+        room-mirrors))))
 
 (defn- team-calendar [room {:keys [calendar calendar-reply]} dispatch!]
   (when-let [{:keys [provider address calendar titles? room-calls? revision sharing observed needs-terminal?]} calendar]
