@@ -21,6 +21,31 @@ services:
       JAVA_TOOL_OPTIONS: "-XX:TieredStopAtLevel=1"
       SIMMIS_METRICS_TOKEN: ${TEST_TOKEN}
 YAML
+# Only the disposable test containers get this initializer. An ordinary
+# health request consumes a marker and produces one synthetic warning.
+if [[ ${1:-} == --journal ]]; then
+  sed 's/ -m is.simm.desktop.server / -i \/emit.clj -m is.simm.desktop.server /' scripts/desktop.sh >"$lab/start"
+  cat >"$lab/emit.clj" <<'CLJ'
+(require '[is.simm.desktop.health :as health] '[replikativ.logging :as log])
+(alter-var-root #'health/service
+                (fn [service]
+                  (fn [& args]
+                    (let [serve (apply service args)]
+                      (fn [uri auth]
+                        (when (.delete (java.io.File. "/data/emit"))
+                          (log/warn ::rehearsal {:stage :post :body "omitted"}))
+                        (serve uri auth))))))
+CLJ
+  chmod 755 "$lab/start"
+  chmod 644 "$lab/emit.clj"
+  cat >>"$lab/check.yaml" <<'YAML'
+      SIMMIS_DIAGNOSTICS_DIR: /data/journal
+    tmpfs: ["/data/journal:size=8m,mode=0700"]
+    volumes:
+      - ./start:/simmis/scripts/desktop.sh:ro
+      - ./emit.clj:/emit.clj:ro
+YAML
+fi
 compose() {
   local project=$1
   shift
@@ -57,11 +82,12 @@ echo "$room $receipt"
 SH
 }
 ready() {
-  for _ in {1..120}; do
+  for _ in {1..180}; do
+    if ! compose "$1" ps --status running -q simmis | grep -q .; then break; fi
     if compose "$1" exec -T simmis curl -fs --max-time 3 http://127.0.0.1:47295/health/ready >/dev/null; then return; fi
     sleep 2
   done
-  compose "$1" logs --tail 20 simmis >&2
+  echo "Instance $1 did not become ready" >&2
   return 1
 }
 for project in a b; do compose "$project" up -d --no-build simmis; done
@@ -71,7 +97,12 @@ command_id=$(cat /proc/sys/kernel/random/uuid)
 first=$(probe a "$command_id")
 second=$(probe b "$(cat /proc/sys/kernel/random/uuid)")
 test "${first%% *}" != "${second%% *}"
+if [[ ${1:-} == --journal ]]; then
+  source deploy/check-journal.sh
+  exit 0
+fi
 compose a stop simmis
+probe b "$(cat /proc/sys/kernel/random/uuid)" >/dev/null
 # Use A's allocation while it is stopped. Boot, checkpoint and run a copy in a fresh store.
 compose a run --rm -T --no-deps simmis bash -c 'cd desktop; clojure -J-Xmx700m -M:server:machines -' <<'CLJ'
 (require '[ableger.gvisor :as m] '[clojure.edn :as edn])

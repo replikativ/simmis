@@ -45,7 +45,7 @@
         (str id " names a test, says \"No test\", or is planned"))))
 
 (deftest what-the-page-names-exists
-  (let [tests (sources "runtime/test" "desktop/test" "desktop/test-diagnostics" "examples/test")
+  (let [tests (sources "runtime/test" "desktop/test" "examples/test")
         code (sources "runtime/src" "runtime/resident" "desktop/src")]
     (doseq [[file name :as found] (names text)]
       (is (if (test? found) (defines? "deftest" tests found) (defines? "defn?-?" code found))

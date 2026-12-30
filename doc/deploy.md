@@ -178,6 +178,11 @@ two disposable installations. The check uses at most two containers of 2304 MiB 
 time, with external networking off. It omits the proxy and paid models. It checks a real guest separately
 while the first server is stopped. It does not measure interactive performance under sustained load.
 
+Run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh --journal` separately with a matching
+checkout. It mounts a test initializer in the two disposable servers, fills only the first server's
+8 MiB temporary journal, then checks message delivery, loss counters, isolation and recovery.
+Neither rehearsal changes a running installation.
+
 ## Keep it running
 
 - **Back up** the volume `data` while Simmis is [stopped](desktop.md#back-up-and-restore-an-instance), with the
@@ -219,11 +224,25 @@ The others are those of [Datahike](https://github.com/replikativ/datahike/blob/m
 
 ### Optional local diagnostic journal
 
-For a source installation, set
-`SIMMIS_DIAGNOSTICS_DIR` before running `scripts/desktop.sh`. Create a
-private local directory for each server, owned by its service account,
-on storage with its own quota outside the data volume. An invalid directory
-or another writer prevents startup. No listener or metrics token is needed.
+Give each server a private directory on local storage with its own enforced quota
+outside the data volume. Rotation keeps up to seven segments of roughly 64 MiB
+each. Allow headroom for a batch and filesystem metadata. The journal needs no
+listener or metrics token. An invalid directory or another writer prevents startup.
+
+With Docker, start the instance once without journaling. On a standard Linux Docker
+host, `docker compose exec -T simmis cat /data/.users` gives the numeric owner and
+group for that instance. With an externally managed user namespace use its host mapping.
+Provision the directory for that owner with mode 0700. Set `SIMMIS_JOURNAL_PATH`
+to its absolute host path in the project's `.env`. Add the [journal overlay](../deploy/diagnostics.yaml)
+to the same Compose project and keep your existing overlays. For example, with limits enabled run
+
+```sh
+docker compose -f compose.yaml -f deploy/limits.yaml -f deploy/diagnostics.yaml up -d
+```
+
+The overlay requires an existing path. It does not create a filesystem quota.
+For a source installation, set `SIMMIS_DIAGNOSTICS_DIR` to the directory
+before running `scripts/desktop.sh`.
 
 Warnings and errors retain event ID, source, time and optional Run ID,
 stage, reason and exception class. The ordinary log still receives original
@@ -233,7 +252,7 @@ check `simmis_diagnostics_up`, `simmis_diagnostics_queued` and increases in
 `simmis_diagnostics_dropped_total` or `simmis_diagnostics_failures_total`.
 
 To count recent incidents, SSH to the host and start a separate
-`clojure -M:diagnostics` from `desktop/` with the same directory setting.
+`clojure -M:diagnostics` from `desktop/` with `SIMMIS_DIAGNOSTICS_DIR` set to the host path and read access to the files.
 This scans retained EDN files. A rotation can remove older files during the scan.
 
 ```clojure
