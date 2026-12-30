@@ -1036,7 +1036,7 @@ behind it can be replaced.
   The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
 * **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
-  T7 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
+  T7 or the whole week in T9 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
   inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
   Both leave the Memory unchanged until review. Lending requires an exact request for the drill, a ladder loan
   under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
@@ -1050,6 +1050,14 @@ behind it can be replaced.
   [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
   `work_test/a-colleague-leaves`
+
+* **T9** One working week keeps the same company through five stages. The loans use the customer
+  accepted on Monday. The invoice is checked against Wednesday’s accepted trial order and the
+  supplier quote. The drill return waits for the new owner. After transfer, relocation and review,
+  the new owner’s agent reports the closure day, remaining loan, order quantity and corrected expense.
+  The evaluator checks the records again after reopening. The days order the work without changing
+  the clock. The scripted week runs in CI. The real agent is optional (T8).
+  `company_eval_test/one-week-at-harbour-tools`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|
