@@ -1550,7 +1550,45 @@
             (let [fresh (refresh)]
               (is (= :synced (get-in fresh [:files 0 :publication])))
               (is (= "Recovered" (:text (preview fresh)))))
-            (is (= 3 @uploads))))))))
+            (is (= 3 @uploads)))
+          ;; Write denied while the read permission and revision stay valid.
+          (let [plan (propose (refresh) "Keep this too")
+                result (intercept (fn [_] {:status 403}) plan)]
+            (is (= :conflict (:publication result)))
+            (reset! service (start))
+            (let [file (preview (refresh))]
+              (is (= "Recovered" (:text file)))
+              (is (= "Keep this too" (:accepted-text file)))
+              (is (= 1 (:unresolved file)))
+              (is (= :conflict (get-in file [:files 0 :publication]))))
+            (is (= 4 @uploads))))))))
+
+(deftest local-recovery-is-independent-of-provider-format
+  (let [root (.toFile (Files/createTempDirectory "recovery" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        live! (constantly true)
+        file "file"
+        scan (fn [version bytes]
+               (fn [_]
+                 {:rows [{:id file :name "plan.txt" :version version :folders [] :max-bytes (alength ^bytes bytes)}]
+                  :download! (constantly bytes) :finish! (constantly {:token version})}))]
+    (try
+      (let [before (mirror/refresh! host :test (scan "v1" (.getBytes "One" "UTF-8")) live!)
+            local (mirror/accept! host :test {:head (:head before) :file file :version "v1"
+                                             :before "One" :after "Local"} live! live!)
+            binary (scan "v2" (byte-array 5))
+            current (mirror/refresh! host :test binary live!)
+            owner (mirror/preview host :test binary live! (:head current) file)
+            room (mirror/inspect host :test binary live! (:head current) first)]
+        (is (some? local))
+        (is (= :conflict (get-in owner [:files 0 :publication])))
+        (is (= "Local" (:accepted-text owner)))
+        (is (nil? (:editable owner)))
+        (is (nil? (:text owner)))
+        (is (not (contains? room :accepted-text)))
+        (is (not (contains? room :unresolved)))
+        (is (nil? (get-in room [:files 0 :publication]))))
+      (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (deftest merge-and-sync-from-settings
   (with-provider "dropbox"

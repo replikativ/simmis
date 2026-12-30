@@ -298,8 +298,9 @@ once and refreshes the mirror. No separate upload step is needed.
   uncertain. Refresh the mirror to check. Refreshing never repeats the upload.
 * **Conflict** means the provider refused the replacement or the current
   file differs from the expected one. Refresh and open the file. Under
-  **Propose a text change**, compare the accepted local text with the current
-  provider version. Edit that version and review the new proposal.
+  **Accepted locally**, compare your text with the current provider version.
+  Edit that version and review the new proposal. If the file format has
+  changed, you can still copy the accepted text.
   If the file is missing or inaccessible, restore access before trying again.
 
 Test with a disposable folder first. Verify the new contents directly in

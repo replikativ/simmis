@@ -648,7 +648,7 @@
     nil))
 
 (defn- mirror-proposal [{:keys [password? publish?]}
-                        {:keys [head editable text proposal change-id exported publication accepted-text]} send!]
+                        {:keys [head editable text proposal change-id exported publication]} send!]
   (cond
     publication
     (el/p {:role "status"}
@@ -686,11 +686,6 @@
     (el/element :details {}
       (el/element :summary {} "Propose a text change")
       (el/p {} "Private draft. Review within one minute. Leaving this view clears unsaved text.")
-      (when accepted-text
-        (el/div {}
-          (el/strong {} "Accepted locally · sync unresolved")
-          (el/pre {} accepted-text)
-          (el/p {} "Compare with the current provider text below and edit it to resolve the change.")))
       (el/form {:autocomplete "off"
                 :on-submit (fn [event]
                              (.preventDefault event)
@@ -736,6 +731,13 @@
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))
             (share-version rooms item result send!)
+            (when-let [accepted-text (:accepted-text result)]
+              (el/div {}
+                (el/strong {} "Accepted locally · sync unresolved")
+                (el/pre {} accepted-text)
+                (el/p {} (if (:editable result)
+                           "Compare with the current provider text below. Propose a new change to resolve it."
+                           "You can copy this text. The current provider file cannot be edited here."))))
             (mirror-proposal item result send!)
             (when-let [rows (:files result)]
               (el/div {}

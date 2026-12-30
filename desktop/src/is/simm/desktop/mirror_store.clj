@@ -105,6 +105,7 @@
    commits across refresh and restart. Never replay an upload here."
   [{:keys [conn open receipts rows read!] :as store} current]
   (let [index (into {} (map (juxt :id identity)) current)
+        unchanged? (= rows current)
         work (delay (repo/worktree conn))]
     (reduce-kv
       (fn [out id {:keys [row state synced-version] :as receipt}]
@@ -116,7 +117,7 @@
             (and (= max-bytes (:max-bytes row))
                  (java.util.Arrays/equals
                    ^bytes (accepted store receipt)
-                   ^bytes (if (= rows current) (read! remote)
+                   ^bytes (if unchanged? (read! remote)
                               (open (purpose remote) (repo/read-entry conn (get @work (path id)))))))
             (assoc out id {:state :synced :synced-version version :commit (:commit receipt)})
             :else (assoc-in out [id :state] :conflict))))
@@ -204,6 +205,13 @@
 (defn- listing [rows]
   (mapv #(select-keys % [:id :name :folders :skipped]) rows))
 
+(defn- owner-listing [rows receipts]
+  {:files (mapv (fn [file]
+                  (if-let [state (get-in receipts [(:id file) :state])]
+                    (assoc file :publication state) file))
+                (listing rows))
+   :unresolved (count (remove #(= :synced (:state %)) (vals receipts)))})
+
 (defn refresh!
   "Caller serializes operations and supplies the final authority fence.
    A scan returns the whole current inventory, a version-checked download
@@ -225,11 +233,7 @@
           (live!)
           (when (or (:commit plan) (not= cursor next-cursor) (< 1 (count updates)))
             (d/transact conn [[:db.fn/call publish plan updates]]))
-          {:head (str revision) :updated? (boolean (:commit plan))
-           :files (mapv (fn [file]
-                          (if-let [state (get-in receipts [(:id file) :state])]
-                            (assoc file :publication state) file)) (listing rows))
-           :unresolved (count (remove #(= :synced (:state %)) (vals receipts)))})))))
+          (assoc (owner-listing rows receipts) :head (str revision) :updated? (boolean (:commit plan))))))))
 
 (defn inspect
   "Read the current listing or one preview after checking the source.
@@ -245,14 +249,16 @@
         (check (= rows (inventory current)))
         (let [data (when row (read! row))
               text (when data (files/decode data))
-              receipt (when (and owner? row) (get receipts (:id row)))]
+              receipt (when (and owner? row) (get receipts (:id row)))
+              local (when (and receipt (not= :synced (:state receipt)))
+                      (String. ^bytes (accepted store receipt) "UTF-8"))]
           (check (finish!))
           ;; A listing discloses the paths of siblings as well. A quiet
           ;; provider change feed can lag direct item access checks.
           (verify-rows! verify! live! (remove :skipped rows))
           (locking (:fence host)
             (live!)
-            (cond-> {:head revision :files (listing rows)}
+            (cond-> (assoc (if owner? (owner-listing rows receipts) {:files (listing rows)}) :head revision)
               row (assoc :name (:name row) :size (alength ^bytes data))
               (and text (<= (count text) 8192) (nil? (:export row))
                    (not (re-find #"\r(?!\n)" text))
@@ -260,8 +266,7 @@
                    (re-find #"(?i)\.(txt|md)$" (:name row)))
               (assoc :editable {:id (:id row) :version (:version row)
                                 :path (conj (:folders row) (:name row))})
-              (and receipt (not= :synced (:state receipt)) text)
-              (assoc :accepted-text (files/decode (accepted store receipt)))
+              local (assoc :accepted-text local)
               text (assoc :text (subs text 0 (min 8192 (count text)))))))))))
 
 (defn preview [host binding scan! live! revision id]

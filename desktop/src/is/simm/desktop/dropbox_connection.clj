@@ -10,6 +10,8 @@
 
 (def ^:private write-scopes ["account_info.read" "files.metadata.read" "files.content.write"])
 
+(def ^:private refused? #{400 401 403 404 409})
+
 (defn- replace! [rpc headers valid? selection {:keys [file version path after]}]
   ;; Address the reviewed path, so a move between lookup and upload
   ;; fails the strict revision check instead of following the file.
@@ -23,23 +25,24 @@
               :autorename false :strict_conflict true}
         header (str/replace (json/write-value-as-string args) #"[^ -~]"
                              (fn [s] (apply str (map #(format "\\u%04x" (int %)) s))))]
-    (check (and (if dir
+    (if-not (and (if dir
                   (and (= 200 (:status dir)) (= (:folder selection) (:id dir))
                        (= "folder" (get dir (keyword ".tag"))) (= (first path) (:name dir))
                        (nil? (:sharing_info dir)) (nil? (:shared_folder_id dir)))
                   (= selection {:root true}))
                 (= 200 status) (= id file) (= version rev) (= expected path_display)
-                (true? is_downloadable) (nil? (:parent_shared_folder_id sharing_info)) (valid?)))
-    (let [{:keys [status body]}
-          (http/request! "POST" "https://content.dropboxapi.com/2/files/upload"
-                         (assoc headers "Content-Type" "application/octet-stream" "Dropbox-API-Arg" header)
-                         (.getBytes ^String after "UTF-8") 65536)]
-      (if (= status 409)
-        :conflict
-        (let [result (http/json-map body)]
-          (check (and (= 200 status) (= file (:id result)) (seq (:rev result))
-                      (not= version (:rev result))))
-          :submitted)))))
+                (true? is_downloadable) (nil? (:parent_shared_folder_id sharing_info)) (valid?))
+      :conflict
+      (let [{:keys [status body]}
+            (http/request! "POST" "https://content.dropboxapi.com/2/files/upload"
+                           (assoc headers "Content-Type" "application/octet-stream" "Dropbox-API-Arg" header)
+                           (.getBytes ^String after "UTF-8") 65536)]
+        (if (refused? status)
+          :conflict
+          (let [result (http/json-map body)]
+            (check (and (= 200 status) (= file (:id result)) (seq (:rev result))
+                        (not= version (:rev result))))
+            :submitted))))))
 
 (defn- verify! [scopes address {:keys [access_token scope account_id]} valid?]
   (oauth/require-scope! scope scopes)
@@ -50,8 +53,10 @@
               (let [{:keys [body status]} (http/request! "POST" (str "https://api.dropboxapi.com" path)
                                                          (assoc headers "Content-Type" "application/json")
                                                          (json/write-value-as-bytes data) 2097152)]
-                (check (#{200 409} status))
-                (assoc (http/json-map body) :status status)))
+                (if (and (= scopes write-scopes) (= path "/2/files/get_metadata") (refused? status))
+                  {:status status}
+                  (do (check (#{200 409} status))
+                      (assoc (http/json-map body) :status status)))))
         download (fn [path arg limit]
                    (check (and (valid?) (= path "/2/files/download")))
                    (let [{:keys [body status metadata]}

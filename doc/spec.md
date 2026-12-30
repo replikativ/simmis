@@ -374,6 +374,7 @@ added there.
   access to that file. A new proposal can resolve it. Recheck by reading
   after a restart or lost response. Never automatically resend a write.
   `workspace_google_test/accepted-mirror-changes-publish-once`,
+  `workspace_google_test/local-recovery-is-independent-of-provider-format`,
   `workspace_google_test/merge-and-sync-from-settings`
 
 ## Pages and blocks
