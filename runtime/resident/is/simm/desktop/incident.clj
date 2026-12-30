@@ -6,7 +6,12 @@
 (def stages
   #{:restore :prepare :hire :checkpoint :handover :request :reply :post :acknowledge
     :provider :tool :execute :record :publish :settle :evaluate :proposal :discard :schedule
-    :evidence :receipt :record-result :usage :unknown})
+    :evidence :receipt :record-result :usage :unknown
+    :connect :callback :connection-check :disconnect
+    :mirror-remove :mirror-export :mirror-copy :mirror-schedule-start :mirror-schedule-stop
+    :mirror-browse :mirror-select :mirror-preview :mirror-refresh :mirror-scheduled
+    :mirror-propose :mirror-publish :mirror-manual :mirror-resolve :mirror-download
+    :mirror-schedule-read :mirror-schedule-write :mirror-upload :mirror-verify :mirror-status})
 
 (def reasons #{:stale :denied :missing :conflict :busy :limit :timeout :io :unknown})
 
@@ -23,7 +28,7 @@
       (catch Exception _ nil))
     (try
       ;; An unwritten usage interval still needs the ErrorsInLog alert.
-      (log/log (if (= :usage stage) :error :warn) ::failure "Room operation failed"
+      (log/log (if (= :usage stage) :error :warn) ::failure "Operation failed"
                (cond-> {:stage stage :reason reason :exception (.getName (class e))}
                  (uuid? run) (assoc :run run)
                  (string? run) (assoc :run (parse-uuid run))))

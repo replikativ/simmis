@@ -552,7 +552,9 @@
                    calendar?
                    (assoc :schedule ((get-in host [:calendars :version]) (:room calendar-request)))
                    (= uri "/observe")
-                   (assoc :controlled (controlled-mail/observations host signed-in data)
+                   (assoc :mirror-grants (when-let [items (get-in host [:external-accounts :selections])]
+                                           (mapv (juxt :id :revision) (items signed-in)))
+                          :controlled (controlled-mail/observations host signed-in data)
                           :room-pages (controlled-mail/room-pages host signed-in data)
                           :external (connections/projections host signed-in data)
                           :private (when (:mail host)
@@ -672,6 +674,7 @@
         (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
                                                    (take 16 (when (map? (:rail data)) (vals (:rail data))))))
         (connections/prepare! host signed-in data)
+        (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
         (respond
           (locking fence
             (when-let [{:keys [actor]} (active host token)]

@@ -11,9 +11,11 @@
             [is.simm.desktop.drive-import :as drive]
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
+            [replikativ.metrics :as metrics]
             [is.simm.desktop.mirror-store :as mirror]
             [is.simm.desktop.file-mirror :as file-mirror]
             [is.simm.desktop.mirror-sync :as mirror-sync]
+            [is.simm.desktop.ui.feedback :as feedback]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
             [is.simm.desktop.graph-connection :as graph-connection]
@@ -281,6 +283,23 @@
 (defn- mirror-host [root]
   {:fence (Object.) :organization-id (random-uuid) :private-root root
    :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")})
+
+(deftest mirror-admission-counts-attempts-once
+  (let [root (.toFile (Files/createTempDirectory "admission" (make-array FileAttribute 0)))
+        item {:id "mine" :revision "grant" :target {:person "owner"}}
+        service (file-mirror/service (assoc (mirror-host root) :external-accounts
+                                            {:picker true :selections (constantly [item])}))
+        refresh #((:change! service) % (constantly true) (select-keys item [:id :revision]))
+        attempts #(get-in (metrics/snapshot) [:simmis_connector_operations_total :series
+                                               {:stage :mirror-refresh :outcome %}] 0)
+        busy (attempts :busy)
+        denied (attempts :denied)]
+    (try
+      (is (= {:error :busy} ((:exclusive! service) "mine" #(refresh "owner"))))
+      (is (= {:error :denied} (refresh "other")))
+      (is (= (inc busy) (attempts :busy)))
+      (is (= (inc denied) (attempts :denied)))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
 (deftest a-private-mirror-publishes-a-complete-revision
   (with-provider "drive"
@@ -1254,6 +1273,14 @@
         (tick)
         (is (:failed? (task resumed)))
         (is (= 100 (:last-success (task resumed))))
+        (is (= 1 (:failures (task resumed))))
+        (swap! clock + mirror-sync/interval)
+        (tick)
+        (is (= 2 (:failures (task resumed))))
+        (reset! work (fn [& _] {:head "current"}))
+        (swap! clock + mirror-sync/interval)
+        (tick)
+        (is (zero? (:failures (task resumed))))
         (let [entered (promise) release (promise) delivered (promise)]
           (reset! work (fn [_ valid?]
                          (deliver entered (valid?))
@@ -1302,11 +1329,13 @@
                  (fn [item valid?] (when (valid?) (swap! calls conj (:id item)) {:head "published"}))))
         approve #((:change! sync) owner (constantly true) {:action :schedule :id % :revision "grant"})
         status #((:status sync) owner (first items))
+        warning #(feedback/mirror-message {:schedule (status)})
         tick (:tick! sync)]
     (is (:changed (approve "a")))
     (reset! fault :offline)
     (tick)
     (is (:unavailable? (status)))
+    (is (str/starts-with? (warning) "Schedules paused"))
     (is (:error (approve "b")))
     (reset! fault :before)
     (swap! clock + 30000)
@@ -1334,7 +1363,8 @@
       (doseq [run @queue] (run))
       (tick)
       (is (= ["a" "b" "c"] (sort @calls)))
-      (is (nil? (:storage-error? (status)))))))
+      (is (nil? (:storage-error? (status))))
+      (is (nil? (warning))))))
 
 (deftest resumable-private-mirrors-check-every-reused-revision
   (let [root (.toFile (Files/createTempDirectory "resume" (make-array FileAttribute 0)))
@@ -1483,12 +1513,13 @@
               item (assoc target :selection {:folder "id:folder"}
                           :target {:person actor :provider :dropbox :address "ada@example.invalid"
                                    :permission :drive-read})
+              selections (atom [item])
               review (atom nil)
               online (atom true)
               host (assoc (mirror-host root)
                           :reviewing (atom #{}) :reviewers {actor #(do (reset! review (:review %)) (:id %))}
                           :external-accounts
-                          {:picker true :selections (constantly [item])
+                          {:picker true :selections (fn [_] @selections)
                            :current #(if (= :drive-read (:permission %)) read-grant @write-grant)
                            :transport (fn [account revision valid?]
                                         (is (valid?))
@@ -1497,6 +1528,9 @@
                                         (case revision "read" reader "write" writer))})
               start #(file-mirror/service host)
               service (atom (start))
+              summary (fn [person]
+                        ((:prepare! @service) person)
+                        (get-in ((:settings @service) person) [0 :sync-counts]))
               act #((:change! @service) actor (constantly true) (merge target %))
               refresh #(act {})
               preview #(act {:head (:head %) :file "id:plan"})
@@ -1540,6 +1574,15 @@
             (is (= :conflict (:publication result)))
             (is (= 1 (:unresolved result)))
             (reset! service (start))
+            (is (nil? (summary "another-person")))
+            (is (= {:conflict 1} (summary actor)))
+            (with-redefs [mirror/attention (fn [& _] (throw (AssertionError. "Read receipts twice")))]
+              (is (= {:conflict 1} (summary actor))))
+            (reset! selections [])
+            (is (nil? (summary actor)) "Withdrawing the selection removes its status")
+            (reset! selections [(assoc item :revision "new-grant")])
+            (is (nil? (summary actor)) "A new grant cannot inherit an old warning")
+            (reset! selections [item])
             (let [current (refresh)
                   file (preview current)]
               (is (= :conflict (get-in current [:files 0 :publication])))
@@ -1555,11 +1598,13 @@
                                     (throw (ex-info "Lost response" {}))) plan)]
             (is (= :unverified (:publication result)))
             (is (= 3 @uploads))
-            (reset! online true)
             (reset! service (start))
+            (is (= {:unverified 1} (summary actor)) "No provider request on restart")
+            (reset! online true)
             (let [fresh (refresh)]
               (is (= :synced (get-in fresh [:files 0 :publication])))
-              (is (= "Recovered" (:text (preview fresh)))))
+              (is (= "Recovered" (:text (preview fresh))))
+              (is (nil? (summary actor))))
             (is (= 3 @uploads)))
           ;; Write denied while the read permission and revision stay valid.
           (let [plan (propose (refresh) "Keep this too")

@@ -81,6 +81,19 @@ async function run() {
       await page.getByText(/Proposed · 1048576 bytes · SHA-256/).waitFor();
       await confirm('Merge and sync');
       await page.getByText(/Merged locally.*refused/).waitFor();
+      const attention = button('Check sync');
+      await attention.waitFor();
+      await page.getByRole('button', {name:'Inbox', exact:true}).click();
+      await page.setViewportSize({width:390, height:844});
+      const marker = await attention.boundingBox();
+      assert.ok(marker.height >= 44 && marker.x >= 0 && marker.x + marker.width <= 390);
+      await attention.click();
+      const status = page.getByText(/File conflict. Refresh to review/);
+      await status.waitFor();
+      await page.waitForFunction(() => document.activeElement.matches('.mirror-status'));
+      assert.equal(await button('Archive / plan.txt · Conflict').count(), 0);
+      await page.setViewportSize({width:760, height:800});
+      await confirm('Refresh private mirror');
       await button('Archive / plan.txt · Conflict').click();
       await page.getByText('At provider', {exact:true}).waitFor();
       await page.getByText(/Conflict. Both versions/).waitFor();
@@ -95,6 +108,7 @@ async function run() {
       await page.getByText('Review replacement for Archive / plan.txt').waitFor();
       await page.getByText(/Current · 3 bytes · SHA-256/).waitFor();
       await confirm('Merge and sync');
+      await attention.waitFor({state:'detached'});
       await button('Archive / plan.txt · Synced').click();
       assert.deepEqual(await download('provider'), buffer);
 
@@ -205,6 +219,7 @@ async function run() {
       await button('Review for manual upload').click();
       await page.getByText(/You upload the file yourself/).waitFor();
       await confirm('Merge for manual upload');
+      await button('Check sync').waitFor();
       await button('Plans / meeting.txt · Awaiting upload').click();
       const preview = page.locator('.mirror-file');
       await preview.getByText('File ID notes · Current revision 1', {exact:true}).waitFor();
@@ -221,6 +236,7 @@ async function run() {
       page.once('dialog', dialog => dialog.accept());
       await button('Keep provider version').click();
       await page.getByText(/Provider version kept/).waitFor();
+      await button('Check sync').waitFor({state:'detached'});
     }
     assert.deepEqual(errors, []);
   } finally {

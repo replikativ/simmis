@@ -1172,6 +1172,15 @@ What makes a simulation something that others can build on:
   `session_test/typing-during-a-save-stays-unsaved`
 * **V4** The screens use the [words](#words) of this page. **Gap:** approve, fork, world and workspace are still on some.
   No test.
+* **V5** Show the answer beside the work. When a durable problem needs a decision elsewhere,
+  offer a short way back to its source. Derive it from what the person can see now. Remove
+  it when resolved or access ends. Opening it moves focus, grants no access and repeats no
+  command. Keep connection status separate. Do not keep a second history of notifications.
+  For private mirrors (R17, R19, R21), count affected locations once each. Include conflicts,
+  unverified and manual uploads, unreadable status, unconfirmed schedule changes and two or
+  more consecutive failed scheduled checks. Keep filenames and provider details at the source.
+  `session_test/attention-follows-the-current-owner-view`,
+  `workspace_google_test/merge-and-sync-from-settings`.
 
 ## Operating an instance
 
@@ -1225,6 +1234,8 @@ What makes a simulation something that others can build on:
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
   people, files and Runs. Use the same stage and reason vocabulary for counters and the restricted journal.
+  Measure personal connection and private mirror attempts by stage, outcome and duration.
+  Omit identities, addresses, file details and provider messages from these measurements.
   Distinguish program restoration before hire from handover after execution, and result recording
   from reply insertion and publication acknowledgement. On recovery, reuse the recorded response
   identity. Reporting a failure must never dispatch work again or change settlement.
@@ -1250,6 +1261,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
+| Operation feedback | `command_status/view` shows the current command. `ui.feedback/attention` derives links to unresolved work from authorized views and `command_status/indicator` opens them (V5). `mirror_store/attention` reads only receipt counts for the owner's view. | |
 | Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |

@@ -6,6 +6,7 @@
             [is.simm.desktop.memory.git :as git]
             [is.simm.desktop.memory.transfer :as transfer]
             [is.simm.desktop.ui.controls :as ui]
+            [is.simm.desktop.ui.feedback :as feedback]
             [is.simm.desktop.ui.command-status :as command-status]
             [is.simm.desktop.workspace.navigation :as navigation]
             [is.simm.desktop.ui.routes :as routes]
@@ -852,7 +853,7 @@
                     (el/button {:key id :class (if (needs-attention? file) "mirror-action-needed" "thread-action")
                                 :on-click #(send! {:head head :file id})} title)))) shown)))))
 
-(defn- file-mirrors [offers rooms memories reply dispatch!]
+(defn- file-mirrors [offers rooms memories reply dispatch! jump]
   (el/section {:class "file-mirrors"}
     (el/strong {} "Private file mirrors")
     (el/p {:class "connection-note"}
@@ -872,6 +873,17 @@
               (el/strong {} label)
               (el/span {} (if (:publish? item) "Merge and sync available" "Manual upload")))
             (el/p {} (str (name provider) " · " address))
+            (when-let [message (feedback/mirror-message item)]
+              (el/p {:class "mirror-notice mirror-status" :tabindex -1
+                     :on-commit-deferred
+                     (when (and (= :mirror-status (first jump))
+                                (= id (:id (first (filter feedback/mirror-message offers)))))
+                       (fn [^js node]
+                         (.focus node)
+                         (.scrollIntoView node #js {:block "center"})
+                         (dispatch! [:editor :settings {}])
+                         nil))}
+                message))
             (when-not reviewing?
               (el/form {:class "settings-rename"
                         :on-submit (fn [event]
@@ -1122,7 +1134,7 @@
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-mirrors personal))]
-        (file-mirrors offers (:mirror-rooms state) (:mirror-memories personal) (:mirror-reply state) dispatch!))
+        (file-mirrors offers (:mirror-rooms state) (:mirror-memories personal) (:mirror-reply state) dispatch! (:jump state)))
       (when-let [offers (seq (:file-imports personal))]
         (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]

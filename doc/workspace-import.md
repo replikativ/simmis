@@ -230,6 +230,20 @@ Choose **Stop scheduled refresh** to cancel, including during a download.
 Disconnecting the account or removing the mirror ends the schedule.
 A new version stays private until you review it for a room.
 
+### When a mirror needs attention
+
+Choose **Check sync** in the tab bar to go to the first affected mirror
+in Personal settings. The number counts mirrors, so several conflicting
+files in one location count once. Opening Settings does not contact the
+provider. Choose **Refresh private mirror** to review current versions.
+If an upload could not be verified, refresh before deciding whether to
+try again. A manual upload stays visible until Simmis verifies it or you
+resolve the difference.
+
+One failed scheduled refresh appears on the mirror. After two consecutive
+failures, **Check sync** also appears in the tab bar. A successful scheduled
+check clears that warning. Other unresolved problems remain visible.
+
 ### Multiple drives and accounts
 
 For example, add your work and consulting accounts in Settings. Choose

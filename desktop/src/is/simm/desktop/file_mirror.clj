@@ -3,6 +3,8 @@
    approve a refresh or schedule. Room readers have a separate checked path."
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
+            [is.simm.desktop.connector-activity :as activity]
+            [is.simm.desktop.incident :as incident]
             [is.simm.desktop.mirror-draft :as draft]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.mirror-proposal :as proposal]
@@ -97,9 +99,68 @@
     ((:edit-selections! external-accounts) actor (:account item) revision
      (fn [items] (filterv #(not= id (:id %)) items)))))
 
+(defn- summaries
+  "A disposable index of counts per owner and continuous grant. Install
+   the read under the fence, then do the disk I/O outside it. An invalidated
+   read can finish, but has no way to put itself back in the index."
+  [{:keys [external-accounts fence wake!] :as host}]
+  (let [index (atom {})
+        key-of (juxt :id :revision)
+        load-counts (fn [binding]
+                      (delay
+                        (try {:counts (store/attention host binding)}
+                             (catch Exception e
+                               (incident/report! :mirror-status nil e)
+                               {:counts :unavailable :retry-after (+ (System/currentTimeMillis) 30000)}))))
+        expired? (fn [entry]
+                   (when (realized? entry)
+                     (when-let [deadline (:retry-after @entry)]
+                       (<= deadline (System/currentTimeMillis)))))]
+    {:prepare!
+     (fn [actor]
+       (let [reads
+             (locking fence
+               (let [old (get @index actor)
+                     next (into {}
+                                (for [{:keys [id revision target] :as item} ((:selections external-accounts) actor)
+                                      :let [grant ((:current external-accounts) target)
+                                            k (key-of item)
+                                            prior (get old k)]
+                                      :when (and (= actor (:person target)) revision (= revision (:revision grant)))]
+                                  [k (if (or (nil? prior) (expired? prior))
+                                       (load-counts [id grant])
+                                       prior)]))]
+                 (swap! index assoc actor next)
+                 (vals next)))]
+         (run! deref reads)))
+     :lookup (fn [actor item]
+               (when-let [entry (get-in @index [actor (key-of item)])]
+                 (when (realized? entry) (:counts @entry))))
+     :invalidate! (fn [actor item]
+                    (locking fence
+                      (swap! index update actor dissoc (key-of item)))
+                    (when wake! (wake! actor)))}))
+
+(defn- stage [{:keys [action head stop]}]
+  (case action
+    nil (if head :mirror-preview :mirror-refresh)
+    :browse :mirror-browse
+    :save :mirror-select
+    :schedule (if stop :mirror-schedule-stop :mirror-schedule-start)
+    :merge-proposal :mirror-publish
+    :merge-manual :mirror-manual
+    :keep-provider :mirror-resolve
+    :download :mirror-download
+    :propose :mirror-propose
+    :forget :mirror-remove
+    :export-proposal :mirror-export
+    :copy-draft :mirror-copy
+    nil))
+
 (defn service [{:keys [external-accounts] :as host}]
   (when (:picker external-accounts)
-    (let [heads (atom {})
+    (let [{:keys [prepare! lookup invalidate!]} (summaries host)
+          heads (atom {})
           pages (atom [])
           shared (rooms/service host heads)
           use! (fn [actor live? item data scheduled?]
@@ -161,17 +222,47 @@
                      :review-share ((:prepare! shared) actor live? item data)
                      :share ((:approve! shared) actor live? item data)
                      (use! actor live? item data false)))
-          describe (fn [_ actor {:keys [target]}]
-                     (cond-> {}
-                       (not (contains? (:reviewers host) actor)) (assoc :password? true)
-                       (proposal/writer external-accounts target ((:current external-accounts) target))
-                       (assoc :publish? true)))
-          service (sources/service host (:selections external-accounts) describe action)
+          tracked (fn [host actor live? item data]
+                    (try
+                      (action host actor live? item data)
+                      (catch Exception e
+                        ;; File source admission converts exceptions into safe replies.
+                        (when-let [operation (stage data)] (incident/report! operation nil e))
+                        (throw e))
+                      (finally
+                        ;; Even a lost response can follow a durable local merge.
+                        (when (#{:mirror-publish :mirror-manual :mirror-resolve :mirror-remove :mirror-refresh}
+                                (stage data))
+                          (invalidate! actor item)))))
+          describe (fn [_ actor {:keys [target] :as item}]
+                     (let [counts (lookup actor item)]
+                       (cond-> {}
+                         counts (assoc :sync-counts counts)
+                         (not (contains? (:reviewers host) actor)) (assoc :password? true)
+                         (proposal/writer external-accounts target ((:current external-accounts) target))
+                         (assoc :publish? true))))
+          service (sources/service host (:selections external-accounts) describe tracked)
           schedule (sync/service host #(System/currentTimeMillis)
                      (fn [item live?]
-                       ((:exclusive! service) (:id item)
-                        #(use! (get-in item [:target :person]) live? item (select-keys item [:id :revision]) true))))]
+                       (let [actor (get-in item [:target :person])
+                             refresh! (fn []
+                                        (try (use! actor live? item (select-keys item [:id :revision]) true)
+                                             (catch Exception e
+                                               (incident/report! :mirror-scheduled nil e)
+                                               (throw e))
+                                             (finally (invalidate! actor item))))]
+                         (activity/measure! :mirror-scheduled #((:exclusive! service) (:id item) refresh!)))))
+          change (fn [actor live? data]
+                   (case (:action data)
+                     (:browse :save) (choose! host pages actor live? data)
+                     :room-read (if-let [id ((:selection-id shared) (:id data))]
+                                  ((:exclusive! service) id #((:read! shared) actor live? data))
+                                  {:error :unavailable})
+                     :schedule ((:change! schedule) actor live? data)
+                     :withdraw ((:remove! shared) actor live? data)
+                     ((:change! service) actor live? data)))]
       (assoc service
+             :prepare! prepare!
              :sync schedule
              :settings (fn [actor]
                          (not-empty (mapv (fn [item]
@@ -182,14 +273,9 @@
              :account-changed! (:account-changed! shared)
              :change! (fn [actor live? data]
                         (try
-                          (case (:action data)
-                            (:browse :save) (choose! host pages actor live? data)
-                            :room-read (if-let [id ((:selection-id shared) (:id data))]
-                                         ((:exclusive! service) id #((:read! shared) actor live? data))
-                                         {:error :unavailable})
-                            :schedule ((:change! schedule) actor live? data)
-                            :withdraw ((:remove! shared) actor live? data)
-                            ((:change! service) actor live? data))
+                          (if-let [operation (stage data)]
+                            (activity/measure! operation #(change actor live? data))
+                            (change actor live? data))
                           (catch Exception _ {:error :unavailable})))
              :current? (fn [actor {:keys [id revision]} {:keys [page head shared-view] :as reply}]
                          (cond
