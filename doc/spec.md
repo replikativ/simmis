@@ -496,6 +496,12 @@ file would be exported from, so every part of the tree has a place in the text:
   deletes and hides them. What others brought or saved later under the same name stays. A file that a person names in a message of the main chat is sent after it, as far as
   Telegram takes it. What an assistant names is not. `server_test/a-room-and-its-telegram-group-are-one`
 
+* **E18** A web page linked in a message of a person gets a card with its title and picture. Showing it makes no
+  reader's browser contact the site: the server asks, once for all readers, and keeps the card for up to a day. It asks for https addresses
+  that stand in a message the reader can see, and never for one inside a private network.
+  A video plays only after a click, which contacts YouTube.
+  `server_test/a-linked-page-has-a-card`, `link_card_test/only-public-sites-are-asked`, `link_card_test/a-site-is-asked-once`
+
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).
