@@ -791,6 +791,9 @@ is called a simulation in Simmis becomes a use of these.
   through the same trial and camera. It receives the picture and digests for
   the scene, supplied frames, declared media and PNG without a file write or model call.
   The trial returns its last three public frames, or fewer when unavailable.
+  When the summary shortens a map, it records the omitted count as text
+  so an agent can save and read the summary as EDN. The frames keep the full view.
+  `worlds_test/a-large-trial-summary-can-be-read-back-as-edn`
   A Run can draw several scenes from them or supply synthetic frames. A frame
   digest identifies the bytes. It proves neither origin nor replay. Drawing
   supplied frames never creates a room trial or a decision.
