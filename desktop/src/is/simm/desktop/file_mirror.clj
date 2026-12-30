@@ -3,6 +3,7 @@
    approve a refresh or schedule. Room readers have a separate checked path."
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
+            [is.simm.desktop.mirror-draft :as draft]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.mirror-proposal :as proposal]
             [is.simm.desktop.mirror-sync :as sync]
@@ -115,23 +116,56 @@
                        (when (or (:changed reply) (:head reply))
                          ((:changed! shared) item (:head reply))))
                      reply)))
-          proposals (proposal/service host heads
-                      (fn [actor live? item data]
+          checked-preview! (fn [actor live? item data]
                         (try
                           (change! host actor live? false item data)
                           (catch Exception e
                             (locking (:fence host)
                               ((:invalidate! shared) (:id item))
                               (swap! heads dissoc (:id item)))
-                            (throw e)))))
+                            (throw e))))
+          proposals (proposal/service host heads checked-preview!
+                      (fn [item]
+                        ((:invalidate! shared) (:id item))
+                        (swap! heads dissoc (:id item))
+                        ((:changed! shared) item nil))
+                      (fn [actor live? item data] (use! actor live? item data true)))
           action (fn [_ actor live? item data]
                    (case (:action data)
+                     :copy-draft
+                     (let [{:keys [head file]} data
+                           request (select-keys data [:id :revision :head :file])]
+                       (check (and (string? head) (string? file)
+                                   (= #{:action :id :revision :head :file :memory :path} (set (keys (dissoc data :confirm))))))
+                       (draft/copy! host actor item
+                         #(and (live?) (= head (get @heads (:id item)))
+                               (some #{item} ((:selections external-accounts) actor)))
+                         #(checked-preview! actor live? item request) data))
+                     (:download :keep-provider)
+                     (let [{:keys [action head file attempt side]} data
+                           request (select-keys data [:id :revision :head :file])
+                           _ (check (and (string? head) (string? file)))
+                           result (checked-preview! actor live? item request)
+                           current? #(check (and (live?) (= head (get @heads (:id item)))
+                                                 (some #{item} ((:selections external-accounts) actor))))]
+                       (current?)
+                       (check (and (:original result) (= attempt (:attempt result))))
+                       (if (= :keep-provider action)
+                         (store/keep-provider! host [(:id item) ((:current external-accounts) (:target item))]
+                                               head file attempt current?)
+                         (let [bytes (when (#{:local :provider} side) (get (meta result) side))]
+                           (check bytes)
+                           {:head head :download bytes})))
                      :propose ((:propose! proposals) actor live? item data)
-                     :export-proposal ((:export! proposals) actor live? item data)
+                     (:export-proposal :merge-proposal :merge-manual) ((:decide! proposals) actor live? item data)
                      :review-share ((:prepare! shared) actor live? item data)
                      :share ((:approve! shared) actor live? item data)
                      (use! actor live? item data false)))
-          describe (fn [_ actor _] (if (contains? (:reviewers host) actor) {} {:password? true}))
+          describe (fn [_ actor {:keys [target]}]
+                     (cond-> {}
+                       (not (contains? (:reviewers host) actor)) (assoc :password? true)
+                       (proposal/writer external-accounts target ((:current external-accounts) target))
+                       (assoc :publish? true)))
           service (sources/service host (:selections external-accounts) describe action)
           schedule (sync/service host #(System/currentTimeMillis)
                      (fn [item live?]

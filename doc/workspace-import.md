@@ -264,7 +264,8 @@ access. Reconnecting starts a new store. There is no automatic purge.
 
 The private repository stays with its owner. To keep and share independent
 copies use a separate [reviewed import](#copy-through-a-connected-account).
-Nothing writes back.
+Refreshes and independent imports never write back. Only an explicit
+[merge and sync](#merge-and-sync) can update a provider file.
 
 ### Review a proposed file change
 
@@ -272,7 +273,7 @@ Open a file under **Personal settings → Private file mirrors**. For complete
 UTF-8 `.txt` and `.md` files up to 8,192 characters, open **Propose a text
 change**. Simmis preserves LF and Windows CRLF. Files with mixed or bare
 CR line endings are preview-only. Enter the replacement and select
-**Review text change**. Check both versions, the path, file ID and account.
+**Review text change** (or **Review for download** when sync is available). Check both versions, the path, file ID and account.
 Confirm **Approve for download**
 with your password or type `EXPORT` at the paired terminal. The preview,
 review and download link each last one minute. Closing Settings clears the
@@ -281,8 +282,79 @@ view. If the source changes, refresh and review again.
 **Download reviewed proposal** saves `file-proposal.json` with the account
 address, selected location, file and mirror IDs, revision, path and proposed text.
 Keep this copy private. It survives disconnect. The provider and mirror stay
-unchanged. Applying a replacement at the provider will require separate
-write authorization and a conditional update against the reviewed revision.
+unchanged.
+
+### Merge and sync
+
+With [Dropbox publishing](external-accounts.md#optional-dropbox-publishing)
+connected, choose **Review for sync**. Compare the current and proposed text
+and check the account and path. Confirm **Merge and sync** with your password
+or type `MERGE` on your paired terminal. This accepts the proposal in your
+private mirror, ends sharing of the old version, tries to replace that file
+once and refreshes the mirror. No separate upload step is needed.
+
+* **Synced** means the provider returned the accepted bytes at a new revision.
+* **Sync unverified** means the merge succeeded locally and the outcome is
+  uncertain. Refresh the mirror to check. Refreshing never repeats the upload.
+* **Conflict** means the provider refused the replacement or the current
+  file differs from the expected one. Refresh and open the file. Under
+  **Accepted locally**, compare your text with the current provider version.
+  Edit that version and review the new proposal. If the file format has
+  changed, you can still copy the accepted text.
+  If the file is missing or inaccessible, restore access before trying again.
+
+For other formats, use **Replace with a file**. Choose a file up to
+16 MiB. Check the original path, size and SHA-256 checksums. The uploaded
+file replaces the contents and keeps the provider filename. Converted
+exports cannot be replaced.
+
+For a conflict, download both versions to open them locally. **Keep
+provider version** closes that attempt without a write. **Review local
+version for sync** prepares a fresh conditional replacement. Download a
+local copy first if you want to keep both files.
+
+Test with a disposable folder first. Verify the new contents directly in
+Dropbox and refresh again after restarting Simmis. Change the file in
+Dropbox during review and confirm that the stale proposal cannot overwrite
+the change. Disconnect just the write permission and check that download
+and refresh still work.
+
+### Manual upload
+
+Without a connected writer, including on Google Drive, OneDrive and
+SharePoint, choose **Review for manual upload** for a text change or
+**Prepare a file for manual upload** for a whole file. You can also
+select an accepted file under **Work in a Memory**.
+
+1. Check the account, path and contents. Confirm **Merge for manual
+   upload** or type `LOCAL` on the paired terminal. This records the
+   replacement privately and ends previous room access. Simmis sends
+   no file to the provider.
+2. Open the file marked **Awaiting upload** and **Download local
+   version**. Check the provider for newer edits first. If it has
+   changed, refresh here and compare the two versions. Manual upload
+   cannot protect against edits made while you upload.
+3. Update the existing provider file. Creating another file with the
+   same name gives it a different ID. Refresh, or let an approved
+   schedule check. **Synced** requires the original ID at a new
+   revision with the accepted bytes. A different edit shows **Conflict**.
+   **Keep provider version** closes the attempt without uploading.
+
+### Edit a file in a Memory
+
+Create an unattached file Memory you own. Open an original file in your
+mirror and choose **Work in a Memory**. Select the destination and file
+path. **Copy to new draft** keeps an independent copy that can outlive
+the connection. Open the draft, edit it and use ordinary proposal review.
+Approval in that Memory changes only that Memory.
+
+To publish, open the mirror file again, choose the Memory and path and
+select **Review accepted file for sync**. Check the source revision and
+destination before **Merge and sync**. This last decision is personal.
+Sharing a Memory or accepting a draft never grants account access.
+If two Memories have the same name, use the ID next to the name to
+identify the destination. Sharing the Memory with a room expires a
+pending review, even if you detach it again. Start a fresh review.
 
 ### Share one version with a room
 
@@ -325,7 +397,9 @@ separate pages. This tests a library already returned by the provider.
 A separate [SharePoint offer](external-accounts.md#enable-selected-sharepoint-libraries)
 discovers libraries within approved sites. The fixture revokes access
 while the selected file still exists. The Dropbox service
-pages through folder results. Both adapters follow a selected folder by ID
+pages through folder results and checks conditional replacements against
+the current file revision. The tests interrupt delivery and change the file
+during an upload. Both adapters follow a selected folder by ID
 across renames and recheck its subtree before publishing. A folder refresh
 does not read the entire drive. On loss of access, previews fail closed.
 

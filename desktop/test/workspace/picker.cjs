@@ -28,14 +28,60 @@ async function run() {
       for await (const chunk of response) chunks.push(chunk);
       await route.fulfill({status:response.statusCode, contentType:'application/edn', body:Buffer.concat(chunks)});
     });
-    await page.getByLabel('Google account email').fill('more@example.invalid');
     const confirm = async name => {
       const form = page.locator('form').filter({has:button(name)});
       const password = form.getByLabel('Confirm your Simmis password');
-      if (process.argv[3] === 'hosted') await password.fill('correct horse');
+      if (['hosted','dropbox'].includes(process.argv[3])) await password.fill('correct horse');
       else assert.equal(await password.count(), 0);
       await button(name).click();
     };
+    if (process.argv[3] === 'dropbox') {
+      await button('Choose a drive or folder').click();
+      await button('Dropbox').click();
+      await button('Save private mirror').click();
+      await confirm('Refresh private mirror');
+      await button('Notes / plan.txt').click();
+      await page.getByText('Propose a text change', {exact:true}).click();
+      await page.getByLabel('Proposed text').fill('Team plan');
+      await button('Review for sync').click();
+      await page.getByText(/replace the file at dropbox for ada/).waitFor();
+      await confirm('Merge and sync');
+      await page.getByText(/Merged and synced/).waitFor();
+      await button('Notes / plan.txt · Synced').click();
+      await page.locator('pre').filter({hasText:/^Team plan$/}).waitFor();
+      await page.getByText('Work in a Memory', {exact:true}).click();
+      const memory = page.getByLabel('Private Memory', {exact:true});
+      const choices = await memory.locator('option').allTextContents();
+      assert.equal(new Set(choices.filter(label => label.startsWith('Private plans · '))).size, 2);
+      await memory.selectOption({label:'Private plans · ' + process.argv[4]});
+      await confirm('Copy to new draft');
+      await button('Open file draft').waitFor();
+      await confirm('Refresh private mirror');
+      await button('Notes / plan.txt · Synced').click();
+      await page.getByText('Replace with a file', {exact:true}).click();
+      const buffer = Buffer.alloc(1048576, Buffer.from([0, 255, 1, 254]));
+      await page.getByLabel('Replacement file').setInputFiles({name:'report.dat', mimeType:'application/octet-stream', buffer});
+      await page.getByText(/Proposed · 1048576 bytes · SHA-256/).waitFor();
+      await confirm('Merge and sync');
+      await page.getByText(/Merged locally.*refused/).waitFor();
+      await button('Archive / plan.txt · Conflict').click();
+      const download = async side => {
+        const saved = page.waitForEvent('download');
+        await button('Download ' + side + ' version').click();
+        return require('node:fs').readFileSync(await (await saved).path());
+      };
+      assert.deepEqual(await download('provider'), Buffer.from('two'));
+      assert.deepEqual(await download('local'), buffer);
+      await button('Review local version for sync').click();
+      await page.getByText('Review replacement for Archive / plan.txt').waitFor();
+      await page.getByText(/Current · 3 bytes · SHA-256/).waitFor();
+      await confirm('Merge and sync');
+      await button('Archive / plan.txt · Synced').click();
+      assert.deepEqual(await download('provider'), buffer);
+      assert.deepEqual(errors, []);
+      return;
+    }
+    await page.getByLabel('Google account email').fill('more@example.invalid');
     await confirm('Add Google account');
     const link = page.getByRole('link', {name:'Continue to Google as more@example.invalid'});
     const url = new URL(await link.getAttribute('href'));
@@ -94,6 +140,26 @@ async function run() {
       await page.getByText(/Last refreshed/).waitFor({timeout:30000});
       await button('Stop scheduled refresh').click();
       await page.getByText('Schedule private refreshes', {exact:true}).waitFor();
+      await page.setViewportSize({width:390, height:844});
+      await confirm('Refresh private mirror');
+      await button('Plans / meeting.txt').click();
+      await page.getByText('Propose a text change', {exact:true}).click();
+      await page.getByLabel('Proposed text').fill('Local agenda\nTomorrow');
+      await button('Review for manual upload').click();
+      await page.getByText(/You upload the file yourself/).waitFor();
+      await confirm('Merge for manual upload');
+      await button('Plans / meeting.txt · Awaiting upload').click();
+      const preview = page.locator('.mirror-file');
+      await preview.getByText('File ID notes · Current revision 1', {exact:true}).waitFor();
+      await preview.getByText(/^Plans \/ meeting.txt · /).waitFor();
+      assert.ok(await preview.evaluate(node => node.scrollWidth <= node.clientWidth &&
+        node.getBoundingClientRect().right <= window.innerWidth));
+      const pendingFile = page.waitForEvent('download');
+      await button('Download local version').click();
+      assert.equal(require('node:fs').readFileSync(await (await pendingFile).path(), 'utf8'), 'Local agenda\r\nTomorrow');
+      page.once('dialog', dialog => dialog.accept());
+      await button('Keep provider version').click();
+      await page.getByText(/Provider version kept/).waitFor();
     }
     assert.deepEqual(errors, []);
   } finally {

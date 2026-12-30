@@ -24,6 +24,9 @@
                                            token (assoc "Authorization" (str "Bearer " token))))})
         (.then (fn [r]
                  (cond
+                   (and (= path "/file-mirror") (= :download (:action data))
+                        (.-ok r) (= "application/octet-stream" (.get (.-headers r) "Content-Type")))
+                   (.then (.blob r) (fn [blob] {:download blob}))
                    ;; Signing in explains why it was refused.
                    (#{"/login" "/join" "/reset" "/forgot"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
                                                 (-> (.text r) (.then edn/read-string)) {:error :unavailable})
