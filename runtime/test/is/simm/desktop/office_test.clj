@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is]]
             [clojure.java.io :as io]
             [datahike.api :as d]
+            [dvergr.sandbox :as sandbox]
             [geschichte.code :as code]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
@@ -158,7 +159,7 @@
     (is (= "0.19" (get-in (office/inspect "Budget.xlsx" raw) [:entries 0 :text])))))
 
 (deftest workbook-forks
-  (let [parent (sci/init {})
+  (let [parent (sandbox/create-base-ctx)
         raw (workbook)
         scenario (fn [ctx n]
                    (sci/eval-string* ctx
