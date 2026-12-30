@@ -4,7 +4,9 @@
             [is.simm.desktop.workspace.layout :as panes]))
 
 (defn forget-sources [state]
-  (update state :enquiries dissoc :room-mail :external))
+  (cond-> (update state :enquiries dissoc :room-mail :external)
+    (get-in state [:enquiries :activity :data :schedule])
+    (update-in [:enquiries :activity :data] dissoc :schedule)))
 
 (defn change-window [state pane window]
   (-> state
@@ -538,6 +540,7 @@
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization]))
+               :calendar (get-in q [:settings :calendars room]) :calendar-reply (get-in q [:calendar-replies room])
                :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])

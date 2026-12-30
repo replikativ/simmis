@@ -4,9 +4,10 @@ The [limited relay](mcp.md) supports read
 access to one room attachment. [Private Mail](mail.md) lets a person read a
 private copy prepared by an operator for a Gmail label, Gmail account or
 Briefkasten folder. The paired owner can [refresh an enabled Gmail copy](mail.md#refresh-from-gmail)
-with a temporary Google grant. Owners can preview fixed or standing readers for the
-current messages without granting access. The controlled mirror, standing Google connections
-and outbound actions below remain [proposals](connector-authority.md).
+with a temporary Google grant. [External accounts](external-accounts.md)
+also support separate approvals for scheduled Gmail sync, individual replies
+and [room calendars](workspace-import.md#a-calendar-for-a-room). The broader
+workflows below remain [proposals](connector-authority.md).
 
 ## What a person sees
 

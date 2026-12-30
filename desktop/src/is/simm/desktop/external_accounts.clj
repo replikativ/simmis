@@ -132,6 +132,11 @@
         (doseq [entry (vals entries) :when (and @(:current entry) (not (grant entry)))]
           ((:save! entry) nil))
         {:settings settings :change! change! :finish! finish! :revision revision
+         ;; A host-selected consumer can bind the verified identity during
+         ;; review, even if it has no previously imported copy to match.
+         :current (fn [target]
+                    (locking fence
+                      (some-> (get entries (slot target)) grant (select-keys [:subject :revision]))))
          :transport (fn [target rev allowed?]
                       (check (and rev (= rev (revision target))))
                       (open! (get entries (slot target)) rev allowed?))}))))

@@ -323,10 +323,15 @@ a paired terminal.
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
 Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
-When the operator [connects a team calendar](workspace-import.md#a-calendar-for-a-room),
-the schedule also shows Google events. Select a day in the month grid to
-inspect them. Private events show as **Busy**. The view is read-only and
-changes to room messages or the journal never edit Google events.
+If a [team calendar](workspace-import.md#a-calendar-for-a-room) is shared,
+select a day in the month grid to inspect its events. Private events show as
+**Busy**. The schedule is read-only.
+
+When the host offers a calendar through your connected account and you own
+the room, open **Room settings → Team calendar**. Choose **Share calendar in
+Timelines** and confirm on the paired terminal. All current and future room
+readers see the selected fields. **Stop sharing calendar** leaves your account
+connected. Restarting the host also stops this share.
 
 ## Pay for agents
 

@@ -166,7 +166,8 @@
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
                  (js/clearTimeout @source-expiry)
-                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)]))]
+                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)
+                                                             (get-in result [:activity :data :schedule])]))]
                    ;; The provider's freshness limit can precede the next poll.
                    ;; Drop the projection even when the server cannot be reached.
                    (reset! source-expiry
@@ -377,11 +378,13 @@
                                   (reset! state (cond-> {:forgot (or to true)} error (assoc :notice (refusal error)))))))
                 :reset-link ((:reset-link! transport) (:token @link) {:person x}
                              #(swap! state assoc-in [:enquiries :reset-reply] (assoc % :person x)))
-                :room-connection
+                (:room-connection :room-calendar)
                 (let [session (:token @link)
-                      location [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))]]
+                      calendar? (= op :room-calendar)
+                      location [:enquiries (if calendar? :calendar-replies :connection-replies)
+                                (or (:room x) (get-in x [:path :room]))]]
                   (swap! state assoc-in location {:pending true})
-                  ((:source! transport) session x
+                  ((if calendar? (:calendar! transport) (:source! transport)) session x
                    (fn [reply]
                      (when (= session (:token @link))
                        (swap! state assoc-in location (select-keys reply [:error]))

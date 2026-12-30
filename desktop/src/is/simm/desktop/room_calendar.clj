@@ -1,70 +1,146 @@
 (ns is.simm.desktop.room-calendar
-  "An operator can dedicate a team calendar to a room. Only a complete
-   bounded observation is served. No invitation or attendee data is retained."
+  "One team calendar per room. Keep approvals and observations in memory.
+   The room reader separately admits each person to the timeline."
   (:require [clojure.string :as str]
-            [is.simm.desktop.google-read :as google]
-            [hasch.core :as hasch])
-  (:import [java.time Instant LocalDate OffsetDateTime ZoneOffset]
-           [java.util.concurrent Executors TimeUnit]))
+            [is.simm.desktop.organization :as org]
+            [is.simm.desktop.trusted-review :as review])
+  (:import [java.util.concurrent Executors ScheduledExecutorService ScheduledFuture TimeUnit]))
 
-(def ^:private day 86400000)
+(def ^:private max-age-ms 600000)
 
-(defn- millis [{:keys [date dateTime]}]
-  (if date
-    (.toEpochMilli (.toInstant (.atStartOfDay (LocalDate/parse date) ZoneOffset/UTC)))
-    (.toEpochMilli (.toInstant (OffsetDateTime/parse dateTime)))))
-
-(defn- event [{:keys [titles? room-calls? calendar]} {:keys [id start end summary location visibility status]}]
-  (when-not (= status "cancelled")
-    (let [from (millis start) until (millis end)
-          details? (not (#{"private" "confidential"} visibility))]
-      (google/check (and (seq id) (< from until) (= (some? (:date start)) (some? (:date end)))) :invalid)
-      {:id (str (hasch/uuid [calendar id])) :from from :until until :all-day? (some? (:date start))
-       :title (if (and titles? details? (not (str/blank? summary))) (subs summary 0 (min 200 (count summary))) "Busy")
-       :room-call? (boolean (and details? room-calls? (= "Simmis" location)))})))
-
-(defn observe [fetch {:keys [calendar] :as selection} now]
-  (let [today (* day (quot now day))
-        from (- today (* 31 day)) until (+ today (* 91 day))
-        items (google/pages fetch (str "/calendar/v3/calendars/" (google/encode calendar) "/events")
-                            {:timeMin (str (Instant/ofEpochMilli from)) :timeMax (str (Instant/ofEpochMilli until))
-                             :timeZone "UTC" :singleEvents true :maxResults 250
-                             :fields (str "nextPageToken,items(id,status,start,end,visibility"
-                                          (when (:titles? selection) ",summary")
-                                          (when (:room-calls? selection) ",location") ")")}
-                            :items 20)
-        events (into [] (keep (partial event selection)) items)]
-    (google/check (= (count events) (count (set (map :id events)))) :incomplete)
-    {:observed now :from from :until until :events (vec (sort-by (juxt :from :id) events))}))
+(defn- fresh? [snapshot now]
+  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) max-age-ms)))
 
 (defn project [snapshot interval now]
-  (if (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) 600000))
+  (if (fresh? snapshot now)
     (let [start (max (:from interval) (:from snapshot))
           end (min (:until interval) (:until snapshot))
           events (take 201 (filter #(and (< (:from %) end) (> (:until %) start)) (:events snapshot)))]
-      {:observed (:observed snapshot) :partial? (or (> (count events) 200)
-                                                   (> start (:from interval)) (< end (:until interval)))
+      {:observed (:observed snapshot)
+       :remaining-ms (- max-age-ms (- now (:observed snapshot)))
+       :partial? (or (> (count events) 200) (> start (:from interval)) (< end (:until interval)))
        :events (if (< start end) (vec (take 200 events)) [])})
     {:unavailable? true}))
 
-(defn service [selections wake!]
-  (doseq [[room {:keys [calendar token-file titles? room-calls?] :as s}] selections]
-    (google/check (and (string? room) (= room (str (parse-uuid room)))
-                       (string? calendar) (not (str/blank? calendar)) (not= calendar "primary")
-                       (string? token-file) (.isAbsolute (java.io.File. token-file))
-                       (every? #(or (nil? %) (boolean? %)) [titles? room-calls?])
-                       (every? #{:calendar :token-file :titles? :room-calls?} (keys s))) :invalid))
-  (let [cache (atom {})
+(defn- check [ok]
+  (when-not ok (throw (ex-info "Invalid room calendar" {}))))
+
+(defn- validate! [offers [room {:keys [connection calendar token-file titles? room-calls?] :as selection}]]
+  (check (and (string? room) (= room (str (parse-uuid room)))
+              (string? calendar) (not (str/blank? calendar)) (not= calendar "primary")
+              (every? #(or (nil? %) (boolean? %)) [titles? room-calls?])
+              (every? #{:calendar :titles? :room-calls? :token-file :connection} (keys selection))
+              (not= (contains? selection :connection) (contains? selection :token-file))))
+  (if (contains? selection :connection)
+    (let [fields [:person :provider :address]
+          offer (some #(when (and (= :calendar-read (:permission %))
+                                  (= connection (select-keys % fields))) %) offers)]
+      (check (and (:accepts-calendar? offer) ((:accepts-calendar? offer) calendar))))
+    (check (and (string? token-file) (.isAbsolute (java.io.File. token-file))))))
+
+(defn- audience [db owner room]
+  (try (org/room-audience db (parse-uuid owner) (parse-uuid room) :members)
+       (catch clojure.lang.ExceptionInfo _ nil)))
+
+(defn- schedule! [^ScheduledExecutorService workers refresh!]
+  (.scheduleWithFixedDelay workers ^Runnable refresh! 0 300 TimeUnit/SECONDS))
+
+(defn service
+  "The host offers a fixed calendar and disclosure options. The browser can
+   approve that offer or stop one specific attachment. No URLs or tokens cross."
+  [{:keys [fence organization account-offers external-accounts] :as host}
+   selections from-file wake! now]
+  (run! (partial validate! account-offers) selections)
+  (let [states (atom {})
+        stopped (atom false)
         workers (Executors/newScheduledThreadPool 2)]
-    (doseq [[room selection] selections]
-      (.scheduleWithFixedDelay workers
-        ^Runnable (fn []
-                    (let [result (try (observe (google/reader (:token-file selection)) selection (System/currentTimeMillis))
-                                      (catch Exception _ nil))]
-                      (swap! cache assoc room result)
-                      (wake!)))
-        0 300 TimeUnit/SECONDS))
-    {:service (reify java.io.Closeable (close [_] (.shutdownNow workers)))
-     :events (fn [room interval]
-               (when (contains? selections room)
-                 (project (get @cache room) interval (System/currentTimeMillis))))}))
+    (letfn [(clear! [room]
+              (when-let [^ScheduledFuture task (get-in @states [room :task])]
+                (.cancel task false))
+              (swap! states dissoc room))
+            (basis [room]
+              (when-let [{:keys [person] :as connection} (:connection (get selections room))]
+                (when-let [readers (audience @organization person room)]
+                  (let [target (assoc connection :permission :calendar-read)]
+                    (when-let [grant ((:current external-accounts) target)]
+                      {:audience readers :target (assoc target :subject (:subject grant))
+                       :revision (:revision grant)})))))
+            ;; All state access holds the host fence, including delivery after encoding.
+            (current [room]
+              (when-let [{:keys [approval] :as state} (get @states room)]
+                (if (and (not @stopped) (or (nil? approval) (= approval (basis room))))
+                  state
+                  (do (clear! room) nil))))
+            (refresh! [room id]
+              (let [allowed? #(locking fence (= id (:id (current room))))
+                    selection (get selections room)]
+                (when-let [state (locking fence (when (allowed?) (current room)))]
+                  (let [start (now)
+                        snapshot (try
+                                   (if-let [{:keys [target revision]} (:approval state)]
+                                     (let [observe ((:transport external-accounts) target revision allowed?)]
+                                       (observe (dissoc selection :connection) start))
+                                     (from-file selection start))
+                                   (catch Exception _ nil))]
+                    (locking fence
+                      (when (allowed?)
+                        (swap! states assoc-in [room :snapshot] snapshot)
+                        (wake!)))))))
+            (start! [room approval]
+              (let [id (str (random-uuid))
+                    task (schedule! workers #(refresh! room id))]
+                (swap! states assoc room {:id id :approval approval :task task})
+                (wake!)
+                {:changed true}))
+            (settings [actor]
+              (locking fence
+                (not-empty
+                 (into {}
+                   (for [[room {:keys [connection] :as selection}] selections
+                         :when (and (= actor (:person connection)) (audience @organization actor room))
+                         :let [state (current room)]]
+                     [room (merge (select-keys selection [:calendar :room-calls? :titles?])
+                                  (select-keys connection [:address :provider])
+                                  (select-keys (basis room) [:revision])
+                                  (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])}))])))))
+            (prepare [actor live? room revision]
+              (let [{:keys [connection] :as selection} (get selections room)
+                    approval (basis room)]
+                (when (and (not @stopped) (live?) (= actor (:person connection))
+                           revision (= revision (:revision approval)) (not (current room)))
+                  {:approval approval
+                   :display (merge (select-keys selection [:calendar :room-calls? :titles?])
+                                   (select-keys connection [:address :provider])
+                                   {:action "team-calendar-v1" :room-id room
+                                    :room (org/title @organization (parse-uuid room))
+                                    :readers (org/room-people @organization (parse-uuid room))})})))
+            (change! [actor live? {:keys [room revision stop] :as data}]
+              (cond
+                (and stop (= #{:room :stop} (set (keys data))))
+                (locking fence
+                  (if (and (live?) (= actor (get-in selections [room :connection :person]))
+                           (= stop (:id (current room))))
+                    (do (clear! room) (wake!) {:changed true})
+                    {:error :changed}))
+                (= #{:room :revision} (set (keys data)))
+                (review/decide! host actor #(prepare actor live? room revision)
+                                #(start! room (:approval %)))
+                :else {:error :invalid}))
+            (visible [room]
+              (when-let [{:keys [id snapshot]} (current room)]
+                [id (when (fresh? snapshot (now)) snapshot)]))]
+      (locking fence
+        (doseq [[room {:keys [token-file]}] selections :when token-file]
+          (start! room nil)))
+      {:settings settings :change! change!
+       :version (fn [room] (locking fence (visible room)))
+       :events (fn [room interval]
+                 (locking fence
+                   (when-let [state (current room)]
+                     (project (:snapshot state) interval (now)))))
+       :service (reify java.io.Closeable
+                  (close [_]
+                    (locking fence
+                      (reset! stopped true)
+                      (reset! states {}))
+                    (.shutdownNow workers)))})))

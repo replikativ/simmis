@@ -70,6 +70,16 @@ def show(tty, review):
         limit = item["limit"]
         return type(limit) is int and 50 <= limit <= 200 and item["source"].get("window", 50) == limit
 
+    if review["action"] == "team-calendar-v1":
+        for name in ("provider", "address", "calendar", "room", "room-id", "readers"):
+            field(name, review[name])
+        print("Show busy times in Timelines for everyone listed and all future readers.", file=tty)
+        if review.get("titles?"):
+            print("Include event titles except for private and confidential events.", file=tty)
+        if review.get("room-calls?"):
+            print("Show room call links for eligible events at location Simmis.", file=tty)
+        print("Refresh every five minutes after sign-out too. Stop in room settings or restart the host.", file=tty)
+        return "Type SHARE to show this calendar in the room", "SHARE"
     if review["action"] == "external-account-v1":
         field("Provider", review["label"])
         field("Account", review["address"])
