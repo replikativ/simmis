@@ -119,9 +119,18 @@
                         _ (check entry)
                         g ((:read! entry))]
                     (check (= (grant entry) (dissoc g :credential)))
-                    ((:save! entry) (update g :mirrors (fnil f [])))
-                    (wake! actor)
-                    {:changed true})))
+                    (let [edited (update g :mirrors (fnil f []))]
+                      (try
+                        ((:save! entry) edited)
+                        {:changed true}
+                        (catch Exception failure
+                          ;; An atomic write can fail before or after replacement.
+                          ;; An edit cannot change the credential or permission.
+                          (let [saved ((:read! entry))]
+                            (when (or (= g saved) (= edited saved))
+                              (reset! (:current entry) (dissoc saved :credential))))
+                          (throw failure))
+                        (finally (wake! actor)))))))
               (change! [actor live? {:keys [id action revision address] :as data}]
                 (let [template (some #(when (= id (:id %)) %) templates)
                       {:keys [person begin] :as entry}
@@ -132,7 +141,8 @@
                               (check (live?))
                               ;; A suspension can end a grant without a host restart.
                               (doseq [old (vals @entries)
-                                      :when (and (:personal? old) (= actor (:person old)) (not (grant old)))]
+                                      :when (and (:personal? old) (= actor (:person old))
+                                                 @(:current old) (not (grant old)))]
                                 (retire! old))
                               ((:entry template) address)))
                         (get @entries id))

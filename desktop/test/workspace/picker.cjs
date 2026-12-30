@@ -1,5 +1,6 @@
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
@@ -9,13 +10,31 @@ async function run() {
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(15000);
     const button = name => page.getByRole('button', {name,exact:true});
-    await page.goto('http://127.0.0.1:' + Number(process.argv[2]));
+    const port = Number(process.argv[2]);
+    await page.goto('http://127.0.0.1:' + port);
     await page.locator('#login-email').fill('ada@example.invalid');
     await page.locator('#login-password').fill('correct horse');
     await page.locator('#login-password').press('Enter');
     await button('Settings').click();
+    // Model the configured HTTPS proxy for the connection request only.
+    // Inspect the real sign-in link without navigating to the provider.
+    await page.route('**/connections', async route => {
+      const request = route.request();
+      const headers = {...request.headers(), host:'desk.invalid', origin:'https://desk.invalid'};
+      const proxy = http.request({host:'127.0.0.1', port, path:'/connections', method:'POST', headers});
+      proxy.end(request.postData());
+      const [response] = await require('node:events').once(proxy, 'response');
+      const chunks = [];
+      for await (const chunk of response) chunks.push(chunk);
+      await route.fulfill({status:response.statusCode, contentType:'application/edn', body:Buffer.concat(chunks)});
+    });
     await page.getByLabel('Google account email').fill('more@example.invalid');
-    await button('Add Google account').waitFor();
+    await button('Add Google account').click();
+    const link = page.getByRole('link', {name:'Continue to Google as more@example.invalid'});
+    const url = new URL(await link.getAttribute('href'));
+    assert.equal(url.origin, 'https://accounts.google.com');
+    assert.equal(url.searchParams.get('redirect_uri'), 'https://desk.invalid/connections/callback');
+    assert.match(url.searchParams.get('scope'), /drive\.readonly/);
     await button('Choose a drive or folder').click();
     await page.locator('.mirror-choices button').first().waitFor();
     await button('My Drive').click();
@@ -25,6 +44,7 @@ async function run() {
     await button('Up one level').click();
     await button('Plans').click();
     await page.getByLabel('Mirror name').fill('Quarterly plans');
+    assert.equal(await page.getByLabel('Mirror name').inputValue(), 'Quarterly plans');
     await button('Save private mirror').click();
     await page.getByText(/Quarterly plans · google/).waitFor();
     await button('Refresh private mirror').click();

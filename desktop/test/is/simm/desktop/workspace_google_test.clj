@@ -15,6 +15,7 @@
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.period :as period]
+            [is.simm.desktop.private-store :as private]
             [is.simm.desktop.room-calendar :as calendar]
             [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.server :as desktop]
@@ -486,8 +487,17 @@
             login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
             settings #(get-in (%1 "/observe" %2 {}) [:settings :personal])
             target #(select-keys % [:id :revision])
-            saved (atom nil)]
-        (with-redefs [connection/exchange!
+            saved (atom nil)
+            snapshot private/snapshot
+            fail-write? (atom false)]
+        (with-redefs [private/snapshot
+                      (fn [& args]
+                        (update (apply snapshot args) :write!
+                                (fn [write!]
+                                  (fn [value]
+                                    (when @fail-write? (throw (java.io.IOException. "Cannot stage snapshot")))
+                                    (write! value)))))
+                      connection/exchange!
                       (fn [{:keys [code refresh_token]}]
                         (cond-> {:access_token (or code refresh_token) :expires_in 3600 :token_type "Bearer"
                                  :scope "openid email https://www.googleapis.com/auth/drive.readonly"}
@@ -526,7 +536,15 @@
                 (is (= :denied (add! (address "fixture") "fixture")))
                 (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port))]
                   (is (zero? exit) err))
-                (is (true? (add! (address "east") "east")))
+                (let [plans (first (:file-mirrors (settings post ada)))
+                      before (account "fixture")]
+                  (reset! fail-write? true)
+                  (is (:error (post "/file-mirror" ada (assoc (target plans) :action :forget))))
+                  (reset! fail-write? false)
+                  (is (= before (account "fixture")))
+                  (is (true? (add! (address "east") "east")))
+                  (is (= before (account "fixture")))
+                  (is (= [plans] (:file-mirrors (settings post ada)))))
                 (let [east (account "east")
                       first-page (browse east {})
                       more {:page (:page first-page) :step :more}

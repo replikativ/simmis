@@ -463,7 +463,7 @@
                                  (js/setTimeout
                                    #(when (identical? result (get-in @state location))
                                       (swap! state update :enquiries dissoc :mirror-reply))
-                                   60000)))))))
+                                   (session/mirror-timeout-ms result))))))))
                 :github (let [session (:token @link)]
                           (swap! state assoc-in [:enquiries :github-reply] {:pending true})
                           ((:github! transport) session x
