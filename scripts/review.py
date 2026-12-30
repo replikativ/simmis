@@ -80,6 +80,8 @@ def show(tty, review):
     if review["action"] in {"file-proposal-v1", "file-merge-v1"}:
         for name in ("provider", "address", "mirror", "head", "location", "file", "path", "version", "before", "after"):
             field(name, review[name])
+        if "source" in review:
+            field("Accepted Memory file", review["source"])
         if "filename" in review:
             field("Replacement file", review["filename"])
         if review["action"] == "file-merge-v1":
@@ -98,6 +100,11 @@ def show(tty, review):
         print("Refresh this private selection once, including new and changed files.", file=tty)
         print("Encrypted versions stay on this host after disconnect. Only the current files can be previewed.", file=tty)
         return "Type MIRROR to keep these private versions", "MIRROR"
+    if review["action"] == "mirror-draft-v1":
+        for name in ("origin", "file", "version", "size", "destination", "memory", "path", "basis"):
+            field(name, review[name])
+        print("This independent draft survives disconnect and can be shared later.", file=tty)
+        return "Type COPY to create the draft", "COPY"
     if review["action"] == "file-import-v1":
         for name in ("provider", "address", "label", "selection", "destination", "memory", "basis"):
             field(name, review[name])

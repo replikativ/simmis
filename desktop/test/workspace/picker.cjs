@@ -49,6 +49,12 @@ async function run() {
       await page.getByText(/Merged and synced/).waitFor();
       await button('Notes / plan.txt · Synced').click();
       await page.locator('pre').filter({hasText:/^Team plan$/}).waitFor();
+      await page.getByText('Work in a Memory', {exact:true}).click();
+      await page.getByLabel('Private Memory', {exact:true}).selectOption({label:'Private plans'});
+      await confirm('Copy to new draft');
+      await button('Open file draft').waitFor();
+      await confirm('Refresh private mirror');
+      await button('Notes / plan.txt · Synced').click();
       await page.getByText('Replace with a file', {exact:true}).click();
       const buffer = Buffer.alloc(1048576, Buffer.from([0, 255, 1, 254]));
       await page.getByLabel('Replacement file').setInputFiles({name:'report.dat', mimeType:'application/octet-stream', buffer});

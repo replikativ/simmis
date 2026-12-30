@@ -388,6 +388,15 @@ added there.
   `workspace_google_test/local-recovery-is-independent-of-provider-format`,
   `workspace_google_test/merge-and-sync-from-settings`
 
+* **R22** A private mirror owner can copy one checked original into
+  a new draft in an unattached file Memory they own. Require R16 approval
+  for the file, destination and independent retention. Recheck the source,
+  destination and basis before writing through R12 and C6. Disconnecting
+  cannot recall the copy. Only the accepted head of such a Memory may
+  supply a replacement to R21. Review the source Memory, path and revision.
+  A change in source authority or revision invalidates that decision.
+  `workspace_google_test/merge-and-sync-from-settings`
+
 ## Pages and blocks
 
 A file Memory is a folder of ordinary files. People can also edit them in Obsidian, in other editors and through Git.
@@ -1153,7 +1162,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
-| Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
+| Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |

@@ -3,6 +3,7 @@
    approve a refresh or schedule. Room readers have a separate checked path."
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
+            [is.simm.desktop.mirror-draft :as draft]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.mirror-proposal :as proposal]
             [is.simm.desktop.mirror-sync :as sync]
@@ -131,6 +132,15 @@
                       (fn [actor live? item data] (use! actor live? item data true)))
           action (fn [_ actor live? item data]
                    (case (:action data)
+                     :copy-draft
+                     (let [{:keys [head file]} data
+                           request (select-keys data [:id :revision :head :file])]
+                       (check (and (string? head) (string? file)
+                                   (= #{:action :id :revision :head :file :memory :path} (set (keys (dissoc data :confirm))))))
+                       (draft/copy! host actor
+                         #(and (live?) (= head (get @heads (:id item)))
+                               (some #{item} ((:selections external-accounts) actor)))
+                         #(checked-preview! actor live? item request) data))
                      (:download :keep-provider)
                      (let [{:keys [action head file attempt side]} data
                            request (select-keys data [:id :revision :head :file])

@@ -3,6 +3,7 @@
    are separate decisions. Only merge allows one conditional upload."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.mirror-draft :as draft]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.trusted-review :as review]
             [jsonista.core :as json])
@@ -46,8 +47,9 @@
 (defn service [{:keys [fence external-accounts] :as host} heads preview! invalidate! refresh!]
   (let [pending (atom {})
         now #(System/currentTimeMillis)]
-    (letfn [(connected? [actor live? {:keys [item until grant] write-target :writer}]
+    (letfn [(connected? [actor live? {:keys [item until grant origin] write-target :writer}]
               (and (live?) (< (now) until)
+                   (or (nil? origin) (= origin (draft/basis host actor (:memory origin) (:path origin))))
                    (= grant ((:current external-accounts) (:target item)))
                    (or (nil? write-target) (= write-target (writer external-accounts (:target item) grant)))
                    (some #{item} ((:selections external-accounts) actor))))
@@ -58,9 +60,9 @@
                 (when (= change-id (get-in @pending [actor :change-id]))
                   (swap! pending dissoc actor))))
             (propose! [actor live? {:keys [target revision] :as item}
-                       {:keys [text head file publish? base64 filename attempt] :as data}]
-              (let [raw? (or (some? base64) (some? attempt))
-                    fields (cond attempt #{:attempt} base64 #{:base64 :filename} :else #{:text})]
+                       {:keys [text head file publish? base64 filename attempt memory path] :as data}]
+              (let [raw? (or (some? base64) (some? attempt) (some? memory))
+                    fields (cond memory #{:memory :path} attempt #{:attempt} base64 #{:base64 :filename} :else #{:text})]
                 (check (and (= (into #{:id :revision :head :file :action} fields)
                                (set (keys (dissoc data :publish?))))
                             (if raw? (true? publish?) (and (replacement? text) (or (nil? publish?) (true? publish?))))
@@ -70,7 +72,9 @@
                     write-target (when publish? (writer external-accounts target grant))
                     _ (check (or (not publish?) write-target))
                     preview (preview! actor live? item request)
+                    origin (when memory (draft/basis host actor memory path))
                     content (cond
+                              origin (draft/read-main host origin)
                               attempt (do (check (and (= attempt (:attempt preview)) (:local (meta preview))))
                                           (:local (meta preview)))
                               base64 (do (check (and (string? filename) (<= 1 (count filename) 255) (string? base64)))
@@ -93,8 +97,10 @@
                                     :location (:selection item)
                                     :file file :version (:version editable) :path (:path editable)
                                     :before before :after replacement}
-                                   (when content {:filename (or filename (last (:path editable)))}))
-                    plan {:attempt (:attempt preview) :content content :writer write-target :display display :request request :item item :head head
+                                   (when content {:filename (or filename path (last (:path editable)))})
+                                   (when origin {:source {:memory memory :path path :revision (:basis origin)
+                                                          :title (get-in origin [:destination :title])}}))
+                    plan {:origin origin :attempt (:attempt preview) :content content :writer write-target :display display :request request :item item :head head
                           :change-id change-id :until until :grant grant}]
                 (locking fence
                   (check (valid? actor live? plan))

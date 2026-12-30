@@ -1634,8 +1634,26 @@
                                               (str "/connections/callback/dropbox?code=test&state=" state)
                                               (str "Cookie: " cookie) nil)) "/connections/connected"))))
               (is (= [:drive-read] (mapv :permission (filter :picker? (settings)))))
-              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox")]
-                (is (zero? exit) err))))
+              (let [memory (str (random-uuid))
+                    command #(post "/command" token (merge {:command (str (random-uuid))} %))]
+                (is (:receipt (command {:op :create-memory :title "Private plans" :command memory})))
+                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "dropbox")]
+                  (is (zero? exit) err))
+                (let [view (post "/observe" token {})
+                      {:keys [tip id]} (first (filter #(= memory (:memory %)) (:proposals view)))
+                      decide #(command {:op :decide-proposal :memory memory :proposal id :tip tip :decision %})
+                      account (first (get-in view [:settings :personal :file-mirrors]))
+                      act #(post "/file-mirror" token (merge (select-keys account [:id :revision]) %))
+                      request {:file "id:plan" :memory memory :path "plan.txt" :action :propose
+                               :publish? true :head (:head (act {:confirm "correct horse"}))}]
+                  (is (some? id))
+                  (is (:error (act request)) "Unaccepted draft cannot be published")
+                  (is (:receipt (decide "proposed")))
+                  (is (:receipt (decide "accepted")))
+                  (let [review (act request)]
+                    (is (= memory (get-in review [:proposal :source :memory])))
+                    (is (= :synced (:publication (act {:action :merge-proposal :change-id (:change-id review)
+                                                        :confirm "correct horse"})))))))))
           {:origin "https://desk.invalid" :authority "desk.invalid"
            :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
            :organization-id (random-uuid)

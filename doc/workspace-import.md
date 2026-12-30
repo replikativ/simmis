@@ -319,6 +319,19 @@ Dropbox during review and confirm that the stale proposal cannot overwrite
 the change. Disconnect just the write permission and check that download
 and refresh still work.
 
+### Edit a file in a Memory
+
+Create an unattached file Memory you own. Open an original file in your
+mirror and choose **Work in a Memory**. Select the destination and file
+path. **Copy to new draft** keeps an independent copy that can outlive
+the connection. Open the draft, edit it and use ordinary proposal review.
+Approval in that Memory changes only that Memory.
+
+To publish, open the mirror file again, choose the Memory and path and
+select **Review accepted file for sync**. Check the source revision and
+destination before **Merge and sync**. This last decision is personal.
+Sharing a Memory or accepting a draft never grants account access.
+
 ### Share one version with a room
 
 1. Refresh your mirror in **Personal settings**. Pick a room you own and

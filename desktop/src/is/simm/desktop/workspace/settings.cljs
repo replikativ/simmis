@@ -670,6 +670,8 @@
         (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
         (when-let [drive (get-in proposal [:location :drive])]
           (el/p {} (str "Drive ID " drive)))
+        (when-let [{:keys [title path revision]} (:source proposal)]
+          (el/p {} (str "From " title " · " path " · " revision)))
         (if-let [filename (:filename proposal)]
           (el/div {}
             (el/p {} (str "Replacement · " filename " · The destination keeps its name."))
@@ -708,7 +710,31 @@
         (when publish? (el/button {:type "submit"} "Review for sync"))
         (el/button {:type "submit" :value "download"} (if publish? "Review for download" "Review text change"))))))
 
-(defn- mirror-file [item {:keys [original head attempt local-size accepted-text] :as result} send!]
+(defn- mirror-memory [item memories request filename send!]
+  (when (seq memories)
+    (el/element :details {}
+      (el/element :summary {} "Work in a Memory")
+      (el/p {} "A draft keeps an independent copy. It survives disconnect and can be shared later. Accepting it changes only the Memory.")
+      (el/form {:on-submit
+                (fn [event]
+                  (.preventDefault event)
+                  (let [fields (js/FormData. (.-currentTarget event))
+                        target (assoc request :memory (.get fields "memory") :path (.get fields "path"))]
+                    (if (= "publish" (some-> event .-submitter .-value))
+                      (send! (assoc target :action :propose :publish? true))
+                      (send! (confirmation event (assoc target :action :copy-draft))))))}
+        (el/label {} "Private Memory"
+          (el/element :select {:name "memory" :required true}
+            (mapv (fn [{:keys [title id]}] (el/element :option {:key id :value id} title)) memories)))
+        (el/label {} "File path in Memory"
+          (el/input {:name "path" :required true :maxlength 512
+                     :ref (fn [^js node] (when node (set! (.-defaultValue node) filename)))}))
+        (when (:password? item) (confirm-password))
+        (el/button {:type "submit"} "Copy to new draft")
+        (when (:publish? item)
+          (el/button {:type "submit" :value "publish" :formnovalidate true} "Review accepted file for sync"))))))
+
+(defn- mirror-file [item memories {:keys [original head attempt local-size accepted-text] :as result} send!]
   (when original
     (let [request {:head head :file (:id original)}
           decide #(send! (merge request {:attempt attempt} %))]
@@ -726,6 +752,7 @@
                                      (decide {:action :keep-provider}))} "Keep provider version")
             (when (:publish? item)
               (el/button {:on-click #(decide {:action :propose :publish? true})} "Review local version for sync"))))
+        (mirror-memory item memories request (:name result) send!)
         (when (:publish? item)
           (el/element :details {}
             (el/element :summary {} "Replace with a file")
@@ -744,7 +771,7 @@
                                         (send! (assoc request :action :propose :publish? true :base64 base64 :filename path))))
                                     (fn [_] (js/alert "Could not read the selected file.")))))))})))))))
 
-(defn- file-mirrors [offers rooms reply dispatch!]
+(defn- file-mirrors [offers rooms memories reply dispatch!]
   (el/section {}
     (el/strong {} "Private file mirrors")
     (el/p {:class "team-note"}
@@ -781,7 +808,10 @@
                   "Files changed or unavailable. Check your connection and refresh again.")))
             (share-version rooms item result send!)
             (when (:resolved result) (el/p {:role "status"} "Provider version kept. Refresh to see the current files."))
-            (mirror-file item result send!)
+            (when-let [{:keys [memory proposal]} (:receipt result)]
+              (el/button {:on-click #(dispatch! [:layout :open (layout/proposal-tab memory proposal)])}
+                "Open file draft"))
+            (mirror-file item memories result send!)
             (mirror-proposal item result send!)
             (when-let [rows (:files result)]
               (el/div {}
@@ -1018,7 +1048,7 @@
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-mirrors personal))]
-        (file-mirrors offers (:mirror-rooms state) (:mirror-reply state) dispatch!))
+        (file-mirrors offers (:mirror-rooms state) (:mirror-memories personal) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-imports personal))]
         (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
