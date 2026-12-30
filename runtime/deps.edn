@@ -9,12 +9,10 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
-        org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
-                               :git/sha "b419d45f4cb57780e42844392e51084f31d00c97"
+        org.replikativ/dvergr {:mvn/version "0.3.464"
                                :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
-        org.replikativ/spindel {:git/url "https://github.com/replikativ/spindel.git"
-                                :git/sha "63be33508fce3c10271676b29409d54cc0fc61a8"}
-        org.replikativ/yggdrasil {:mvn/version "0.5.68"}
+        org.replikativ/spindel {:mvn/version "0.3.240"}
+        org.replikativ/yggdrasil {:mvn/version "0.5.70"}
         org.replikativ/datahike {:mvn/version "0.8.2083"
                                  :exclusions [is.simm/partial-cps]}
         org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
