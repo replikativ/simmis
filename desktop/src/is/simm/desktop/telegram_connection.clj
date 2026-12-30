@@ -199,7 +199,7 @@
     (org/change! organization person {:op :attach-conversation :room room :command memory})
     (let [generation (:generation (org/conversation-path @organization person memory audience {:standing? true}))]
       ;; Nothing that waited for the previous owner goes out.
-      (swap! (:state external) dissoc :links :codes :inbox :notices :parcels)
+      (swap! (:state external) dissoc :links :claims :inbox :notices :parcels)
       (swap! (:state external) assoc :audience audience
              :path {:memory (str memory) :room (str room) :generation generation})
       (source/pause! host {:forget-token? true})

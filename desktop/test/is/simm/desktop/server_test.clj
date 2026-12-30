@@ -2742,13 +2742,17 @@
                   write! (fn [person text & [more]] (get-in (command person (merge {:op :post :room room :text text} more)) [:receipt :message]))
                   wait #(await-group % true? 1000)
                   went (fn [text] (wait #(boolean (some #{text} (texts)))) (last (filter #(= text (:text %)) @sent)))
+                  told (fn [name] (count (filter #(str/includes? % (str "“" name "” is now " name " in Simmis")) (texts))))
                   link! (fn [person name]
-                          (is (:changed (act person {:action :link})))
-                          (let [url (get-in (look person) [:link :url]) code (subs url (inc (str/index-of url "=")))]
-                            (is (str/starts-with? url "https://t.me/FoundersBot?start="))
-                            (say! (message name (str "/start " code) {:chat {:id (people name) :type "private"}}))
-                            (wait #(true? (get-in (look person) [:link :linked?])))
-                            code))]
+                          (say! (message name "It is me"))
+                          (wait #(= "It is me" (last (shown))))
+                          (let [id (:id (last (:messages (look person)))) n (told name)]
+                            (is (some #{id} (:unknown (look person))))
+                            (is (:changed (act person {:action :link :message id})))
+                            (is (= [] (:unknown (look person))))
+                            (wait #(true? (:linked? (look person))))
+                            (is (= (inc n) (told name)))
+                            id))]
               (is (:receipt (post "/command" ada {:op :create-room :command room :title "Founders"})))
               (let [invite (command ada {:op :add-person :name "Kim" :email "kim@example.invalid"})
                     kim (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"}))
@@ -2798,28 +2802,48 @@
                   (wait #(= ["Hi from outside" "[Picture in Telegram] The door" "[Voice message in Telegram]"] (shown)))
                   (is (= 3 (count (:messages (look kim)))))
                   (is (not (str/includes? (pr-str (workspace ada)) "from outside"))))
-                (testing "who has not linked an account is told once how to ask"
-                  (say! (message "Lee" "@FoundersBot Who are you?") (message "Lee" "@FoundersBot Hello?"))
-                  (wait #(= 5 (count (shown))))
+                (testing "who has not linked an account is told each time how to ask"
+                  (say! (message "Lee" "@FoundersBot Who are you?"))
                   (wait #(= 4 (count @sent)))
-                  (is (str/includes? (last (texts)) "Link my Telegram")))
+                  (say! (message "Lee" "@var Hello?"))
+                  (wait #(= 5 (count @sent)))
+                  (wait #(= 5 (count (shown))))
+                  (is (str/includes? (last (texts)) "This is me")))
                 (testing "a message is corrected where it was, also when its author has linked an account since"
                   (let [before (message "Ada" "Written before linking")]
                     (say! before)
                     (wait #(= "Written before linking" (last (shown))))
                     (link! ada "Ada")
                     (say! {:update_id (swap! ids inc) :edited_message (assoc (:message before) :text "Corrected")})
-                    (wait #(= "Corrected" (last (shown))))
+                    (wait #(boolean (some #{"Corrected"} (shown))))
                     (is (:changed (act ada {:action :unlink})))
                     (is (empty? (:links (state))))))
-                (testing "a link is shown to its person only and works once"
-                  (let [code (link! ada "Ada")]
-                    (is (nil? (:link (look kim))))
-                    (wait #(= 47 (:chat_id (last @sent))))
-                    (say! (message "Lee" (str "/start " code) {:chat {:id 99 :type "private"}}))
-                    (wait #(= 99 (:chat_id (last @sent))))
-                    (is (str/includes? (last (texts)) "expired"))
-                    (is (= #{47} (set (keys (:links (state))))))))
+                (when (Boolean/getBoolean "simmis.test.room-mail")
+                  (let [{:keys [exit err]} (shell/sh "node" "test/telegram.cjs" (str port) "me")]
+                    (is (zero? exit) err)
+                    (wait #(= 2 (told "Ada")))
+                    (is (true? (:linked? (look ada))))
+                    (is (:changed (act ada {:action :unlink})))))
+                (testing "nobody takes over an account that is linked, and its author can end the link"
+                  (let [id (link! ada "Ada")]
+                    (is (= :changed (:error (act kim {:action :link :message id}))))
+                    (is (= :changed (:error (act kim {:action :link :message "guess"}))))
+                    (is (not-any? #{id} (:unknown (look kim))))
+                    (say! (message "Ada" "/unlink@FoundersBot"))
+                    (wait #(empty? (:links (state))))
+                    (is (some #{id} (:unknown (look kim))))
+                    (let [n (told "Ada")]
+                      (is (:changed (act ada {:action :link :message id})))
+                      (wait #(= #{47} (set (keys (:links (state))))))
+                      (is (= (inc n) (told "Ada")))
+                      (testing "and has one account only"
+                        (is (= :changed (:error (act ada {:action :link :message (:id (first (:messages (look ada))))})))))
+                      (testing "a link counts only once the group was told"
+                        (reset! trouble :refused)
+                        (is (:changed (act kim {:action :link :message (:id (first (:messages (look kim))))})))
+                        (wait #(and (nil? @trouble) (empty? (:notices (state))) (empty? (:claims (state)))))
+                        (is (false? (:linked? (look kim))))
+                        (is (seq (:unknown (look kim))))))))
                 (testing "a linked person says it in the room, and it does not go back"
                   (let [n (count @sent) said (message "Ada" "Just talking") id (get-in said [:message :message_id])]
                     (say! said said)
@@ -2830,7 +2854,7 @@
                     (wait #(boolean (some (fn [row] (= "Just talking, really" (:text row))) (chat ada))))
                     (is (= 1 (count (filter #(str/starts-with? (:text %) "Just talking") (chat ada)))))
                     (is (= n (count @sent)) (str id))
-                    (is (= 6 (count (shown))))))
+                    (is (= 8 (count (shown))))))
                 (testing "the files of a linked person are kept in the Memory of the room, in their order"
                   (let [file (fn [k id & [more]] (message "Ada" nil (merge {k (if (= :photo k) [{:file_id "small" :file_size 1} {:file_id id :file_size 60}] {:file_id id :file_size 60})} more)))
                         posted (fn [text] (some #(when (str/includes? (:text %) text) %) (chat ada)))
@@ -2942,7 +2966,7 @@
                   (is (:changed (act ada {:action :unlink})) "also what they said before they unlinked themselves")
                   (say! (message "Ada" "/forget@FoundersBot") (message "Lee" "/forget@FoundersBot")
                         (message "Lee" "Not shown") (message "Ada" "Not shown") (message "Lee" "/join@FoundersBot") (message "Lee" "Back again"))
-                  (wait #(= ["Back again"] (shown)))
+                  (wait #(= ["It is me" "Back again"] (shown)))
                   (wait #(not-any? (fn [row] (str/starts-with? (:text row) "Just talking")) (chat ada)))
                   (wait #(empty? (:forget (state))))
                   (is (= [] (:kept (state))))
