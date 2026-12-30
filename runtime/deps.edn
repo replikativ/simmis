@@ -11,7 +11,7 @@
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
         org.replikativ/dvergr {:mvn/version "0.3.464"
                                :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
-        org.replikativ/spindel {:mvn/version "0.3.240"}
+        org.replikativ/spindel {:mvn/version "0.3.243"}
         org.replikativ/yggdrasil {:mvn/version "0.5.70"}
         org.replikativ/datahike {:mvn/version "0.8.2083"
                                  :exclusions [is.simm/partial-cps]}
