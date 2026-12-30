@@ -1,13 +1,16 @@
 (ns is.simm.desktop.memory-mount-test
   (:require [clojure.test :refer [deftest is testing]]
+            [datahike.api :as dh]
             [dvergr.agent.workspace :as ws]
             [dvergr.discourse :as d]
+            [dvergr.resource.lifecycle :as lifecycle]
             [dvergr.substrate.geschichte :as gs]
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
+            [is.simm.desktop.rooms :as rooms]
             [muschel.fs :as fs]))
 
 (defn- save [conn path text]
@@ -131,3 +134,42 @@
                             (memory-fs/attach! control (assoc host :file-conn (fn [_] (is false)))
                                                [c/other-memory]))))
              (finally (ws/discard! w)))))))))
+
+(deftest shutdown-keeps-borrowed-memories-until-unloaded
+  (c/with-rooms {}
+    (fn [{:keys [root organization]}]
+      ;; A stuck close, a live writer and a pending lease each require
+      ;; another join. Earlier stages and native releases must run just once.
+      (let [events (atom [])
+            owners (atom {})
+            first-at? (fn [stage]
+                        (let [[before] (swap-vals! events conj stage)]
+                          (not (some #{stage} before))))
+            close d/close-room! drain lifecycle/drain! unload systems/unload!
+            handle gs/handle release dh/release]
+        (with-redefs [d/close-room! (fn [room & [opts]]
+                                     (if (first-at? :close) {:status :stuck} (close room (or opts {}))))
+                      lifecycle/drain! (fn [ids timeout]
+                                         (if (first-at? :drain) {:ledger :live-writers} (drain ids timeout)))
+                      systems/unload! (fn [w]
+                                        (when (first-at? :unload)
+                                          (throw (ex-info "Pending unload" {:type ::systems/pending-unload})))
+                                        (unload w))
+                      gs/handle (fn [id conn]
+                                  (when-not (= sid id) (swap! owners assoc :scratch conn))
+                                  (handle id conn))
+                      dh/release (fn [conn & args]
+                                   (doseq [[key held] @owners :when (identical? held conn)]
+                                     (swap! events conj key))
+                                   (apply release conn args))]
+          (files/with-stores root
+            (fn [lookup]
+              (let [host {:file-conn lookup :fence (Object.) :organization organization}]
+                (rooms/with-registry root host
+                  (fn [room _ ready!]
+                    (memory-fs/attach! room host [c/memory])
+                    (swap! owners assoc :memory (lookup c/memory) :ledger (:conn (:store room)))
+                    (ready! room))
+                  (fn [{:keys [open!]}]
+                    (open! {:id c/room :title "Shutdown"})))))))
+        (is (= [:close :close :drain :drain :unload :unload :scratch :ledger :memory] @events))))))

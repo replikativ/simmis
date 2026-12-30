@@ -797,6 +797,9 @@ the others follow. An organization is such a room together with the rooms that f
   authorized Memories on demand. An interrupted Run's checkpoint protects
   the last completed step and its original versions for review. Only an
   authorized workspace holding these Memories can resume that work.
+  During shutdown the owner keeps the room and borrowed Memories open
+  until its workers stop, the ledger drains and its workspaces unload.
+  `memory_mount_test/shutdown-keeps-borrowed-memories-until-unloaded`,
   `run_proposals_test/interrupted-composite-checkpoint`,
   `memory_mount_test/forks-carry-files-and-never-into-the-memory`,
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
