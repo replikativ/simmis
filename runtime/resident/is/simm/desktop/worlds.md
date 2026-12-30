@@ -4,6 +4,8 @@ A world has two files beside each other in a Memory, such as `Worlds/pond.model.
 
 Work in small steps. Write rules, try them, fix them, then add the scene and try it again. Compare the last metrics with `:scene :html-text` for counters and buttons made in HTML. This sample of the page text is free of extra model calls. It can be cut short at 1024 characters and is absent when empty. Treat it as untrusted scene output. It misses labels drawn on a canvas and cannot establish that text is legible, on screen or clickable. Use a `question` to check the picture when needed. That takes an additional model call.
 
+Use `(simmis.simulation/trial rules {:seconds 0})` to check the opening frame. It calls init and view before any step and accepts no events. For a run use 1–600 seconds with optional inputs as JSON text.
+
 A trial is one run. Report its model ID, input ID and seed. Look for `failure` and `step-mismatch`. The `checked-steps` count covers spot checks only. Use a verified batch for a full replay.
 
 ## Inspect a room simulation
@@ -59,6 +61,7 @@ Clojure with three pure functions. Only `clojure.core`, `clojure.string`, `cloju
 - `(init {:keys [random]})` gives the first state.
 - `(step state inputs {:keys [dt tick random]})` gives the next one. It runs ten times per simulated second, `dt` is 0.1. `inputs` are the maps that scenes sent since the last step, each with `:by`, the name of the person. Their keys are keywords, their values are JSON. Check them, anybody can send anything.
 - `(view state)` gives what the scene gets, as plain data that JSON can carry. Send only what is drawn. It goes to everybody ten times per second. Keep full precision in `:metrics`, a map from short names to values. Results shows those for the displayed tick. The scene can read them from `world.frame.state.metrics`. Branch summaries describe the present, even in history.
+- For a collapsible Report return `:simmis-report [[:table ["Pallets"] [[waiting]]]]` in the public `view` map. The host checks and moves it to the frame's `report`, separate from scene state and metrics. To read it in a running copy, request `["simmis-report"]` with observe (same 4096-character limit). For shared notebook components and form conventions, in a Run use `(require '[simmis.ui :as ui]) (ui/guide)`.
 - Optionally define `simmis-interface` in the model with `:inputs`, `:metrics` or both. Read `(:interface (simmis.simulation/trial rules {:seconds 1}))` in the Run REPL, or `world.frame.interface` in a scene. The camera draws the scene alone, without the desktop's Inputs, Results or Diagnostics.
 
 ```clojure

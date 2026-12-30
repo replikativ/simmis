@@ -743,7 +743,12 @@
                                        [(d/q '[:find ?v :where [_ :lab/owner ?v]] db)
                                         (select-keys (d/schema db) [:kg/page :geschichte.commit/id :lab/owner])
                                         (uuid? (d/commit-id db))
-                                        (= #{:db :revision :fields :types} (set (keys s)))]))")
+                                        (set (keys s))
+                                        (:properties s)
+                                        (some (fn [p]
+                                                (when (= \"party/name\" (:key p))
+                                                  [(:kind p) (:required p)]))
+                                              (:properties t))]))")
                      3 (do (write! team "New.md" "Changed")
                            (evaluate (str "[" lookup " (matched (:db t) \"plan\") (matched (:db t) \"changed\")]")))
                      4 (let [example (second (re-find #"Example: (\(defn pages .*?\)\)\)) \(pages " system))]
@@ -766,10 +771,14 @@
               (is (str/includes? (str attr) "Ada") attr)
               (is (str/includes? (str attr) "Entities/") attr)
               (is (str/includes? (str joined) "[\"Plan.md\" \"Study.md\"]") joined)
-              (is (str/includes? (str attrs) ":kg/page") attrs)
-              (is (str/includes? (str attrs) "true true") attrs)
-              (is (str/includes? (str attrs) ":geschichte.commit/id") attrs)
-              (is (str/includes? (str attrs) "studio-reader") attrs)
+              (let [[owners schema commit? exposed studio-properties team-name]
+                    (edn/read-string (str/replace-first (str attrs) #"^=> " ""))]
+                (is (= #{["studio-reader"] ["other-reader"]} owners))
+                (is (= #{:kg/page :geschichte.commit/id :lab/owner} (set (keys schema))))
+                (is (true? commit?))
+                (is (= #{:db :revision :fields :properties :types} exposed))
+                (is (= [] studio-properties))
+                (is (= ["text" true] team-name)))
               (is (= 2 (count (re-seq #"Plan.md" (str pinned)))) pinned)
               (is (= 2 (count (re-seq #"New.md" (str fresh)))) fresh)
               (is (str/includes? (str pinned) "Plan.md") pinned)

@@ -681,7 +681,7 @@ async function contactReview(page) {
     command:uuid(), text}).receipt);
   await page.goto(origin+'/?workspace=memory.'+STUDIO+'!!Overview.md');
   await page.getByRole('button',{name:/Run cell/}).click();
-  const output = page.locator('.saved-cell .notebook-stack');
+  const output = page.locator('.saved-cell .report-stack');
   await output.locator('.collection-card').getByText('Summary',{exact:true}).waitFor();
   await output.getByRole('cell',{name:'Active',exact:true}).waitFor();
   console.log('Composite saved cell rendered a card and table');
@@ -894,7 +894,7 @@ async function notebook(p,restored,open) {
   } finally {
     await Promise.all(peers.map(peer=>peer.close()));
   }
-  const chart = p.locator('.notebook-page .notebook-report');
+  const chart = p.locator('.notebook-page .report-table');
   assert.equal(await chart.getByRole('cell',{name:'Ready'}).innerText(),'Ready');
   assert.equal(await chart.locator('.report-track div').last().evaluate(el=>el.style.width),'5%');
   const scratch=p.locator('.cm-content[aria-label="Scratch Clojure"]');await scratch.click();await p.keyboard.insertText('(inc x)');await scratch.press('Control+Enter');
@@ -2731,7 +2731,10 @@ async function creditAndBooks(page) {
                           (and (= type "open") (boolean? value)) (assoc s :open value)
                           :else s)) s inputs))
         (defn view [s]
-          (assoc s :metrics (cond-> {:far 4.5 :played (:played s) "Other" 153.39999999999998}
+          (assoc s :simmis-report [[:card "Stop" [["Wait" (str (:wait s) " seconds")]]]
+                                   [:table ["Played" "Missing"] [[(:played s) nil]]]
+                                   [:bars ["Stop" "Seconds"] [["Here" (:wait s)]]]]
+                   :metrics (cond-> {:far 4.5 :played (:played s) "Other" 153.39999999999998}
                               (zero? (:played s)) (assoc :near 16.299999999999997))))`);
       save(base+'.assets/marker.glb', 'Ready');
       save(base+'.scene.js', `// @asset marker.glb
@@ -2763,6 +2766,12 @@ async function creditAndBooks(page) {
       const diagnostics = bar.locator('.scene-diagnostics');
       await diagnostics.locator('summary').click();
       await diagnostics.getByText(/Loaded Ready/).waitFor();
+      const report = bar.locator('.scene-report');
+      await report.locator('summary').click();
+      await report.getByText('5 seconds',{exact:true}).waitFor();
+      await report.getByRole('cell',{name:'—'}).waitFor();
+      assert.equal(await report.locator('.report-track').count(),1);
+      await report.locator('summary').click();
       const inputs = bar.locator('.scene-inputs');
       await inputs.locator('summary').click();
       const wait = inputs.getByRole('spinbutton',{name:'Wait in seconds'});
@@ -2806,12 +2815,16 @@ async function creditAndBooks(page) {
       // With one member of the pair absent, show the other as an ordinary measure.
       assert.equal(await results.locator('.scene-compare').count(),0);
       assert.equal(await results.locator('.scene-values dd').count(),3);
+      await report.locator('summary').click();
+      await report.getByText('12 seconds',{exact:true}).waitFor();
       // The live copy has changed. Rewind without changing its current result.
       await slider.evaluate(el => {el.value=el.min; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));});
       await live.waitFor();
       await summary.getByText('No',{exact:true}).waitFor();
       assert.equal(await results.locator('.scene-compare dd').count(),2);
+      await report.getByText('5 seconds',{exact:true}).waitFor();
       await live.click();
+      await report.getByText('12 seconds',{exact:true}).waitFor();
       await summary.getByText('Yes',{exact:true}).waitFor();
       const draft = mcp([['save-draft', {...ref, command:uuid(),
         path:base+'.assets/marker.glb', text:'Changed', basis:mcp([['files',ref]],true)[0].head}]],true)[0];
@@ -2820,6 +2833,10 @@ async function creditAndBooks(page) {
       await page.getByRole('button',{name:'Playtest · '+base+'.scene.js',exact:true}).click();
       await page.frameLocator('.review-playtest .scene-frame').getByText('Changed').waitFor();
       await page.locator('.review-playtest .scene-highlights').getByText('No',{exact:true}).waitFor();
+      const previewReport = page.locator('.review-playtest .scene-report');
+      await previewReport.locator('summary').click();
+      await previewReport.getByText('5 seconds',{exact:true}).waitFor();
+      await previewReport.locator('summary').click();
       await page.locator('.review-playtest .scene-inputs summary').click();
       assert.equal(await page.locator('.review-playtest .scene-inputs input').inputValue(), '5');
       console.log('Scene media, full screen and a playtest changing only a scene asset passed');

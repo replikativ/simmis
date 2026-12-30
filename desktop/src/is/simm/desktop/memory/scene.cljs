@@ -132,8 +132,7 @@
         diagnostics (tag "details" nil "scene-diagnostics")
         status (tag "p" nil) logs (tag "pre" nil)
         received (atom nil) sent (atom nil)
-        controls (tag "details" nil "scene-inputs")
-        fields (tag "div" nil)
+        controls (tag "div" nil "scene-panels")
         pending (atom nil) applied (atom nil)
         numbers (tag "div" nil "scene-results") show-results! (results/mount! numbers)
         issue (tag "p" nil "scene-issue")
@@ -145,7 +144,7 @@
                  (if (> (count text) 4000)
                    (problem! (reset! fault "The scene sent more than 4000 characters at once."))
                    (when-let [{:keys [send!]} @link] (send! text)))))
-        panel (inputs/mount! fields
+        panel (inputs/mount! controls
                 (fn [target value]
                   (when (and @link (not @looking) (not @pending))
                     (let [id (str (random-uuid))]
@@ -310,8 +309,6 @@
                        (problem! (reset! fault "The scene does not respond.")))
                      (.postMessage port #js {:type "ping" :diagnostics (.-open diagnostics)}))))]
       (.append history "Viewing history · read only " live)
-      (.append controls (tag "summary" "Inputs") fields)
-      (set! (.-hidden controls) true)
       (set! (.-hidden history) true)
       (.append diagnostics (tag "summary" "Diagnostics") status logs)
       (set! (.-ontoggle diagnostics) #(when (.-open diagnostics) (pulse!)))

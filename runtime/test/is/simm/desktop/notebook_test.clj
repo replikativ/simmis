@@ -3,6 +3,7 @@
             [is.simm.desktop.files :as files]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.notebook :as nb]
+            [is.simm.presentation :as ui]
             [is.simm.desktop.operations :as ops]))
 
 (deftest exact-units
@@ -66,7 +67,7 @@
                    text (str "(simmis.ui/show " (pr-str view) ")")]
                (is (:receipt (invoke :repl {:room c/room :command show :text text})))
                (join!)
-               (is (= (nb/compose view)
+               (is (= (ui/compose view)
                       (get-in (invoke :execution {:room c/room :command show}) [:execution :report]))))
              (let [scratch (command)]
                (is (:receipt (invoke :repl {:room c/room :command scratch :text "(simmis.wiki/find {})"})))
@@ -100,10 +101,10 @@
 (deftest report-shapes-are-bounded-and-inert
   (is (thrown? Exception (#'nb/emit! :table ["X"] [[1]])))
   (doseq [bad [[["a" -1]] [["a" ##Inf]] [[1 2]] [["a"]] [["a" {:on-click "code"}]]]]
-    (is (thrown? Exception (nb/report :bars ["Name" "Count"] bad))))
-  (is (thrown? Exception (nb/report :table ["Name"] (vec (repeat 51 ["ok"])))))
-  (is (thrown? Exception (nb/report :table ["Name"] [["ok"] [(fn [])]])))
-  (is (thrown? Exception (nb/report :table ["Name" "Name"] [["a" "b"]]))))
+    (is (thrown? Exception (ui/report :bars ["Name" "Count"] bad))))
+  (is (thrown? Exception (ui/report :table ["Name"] (vec (repeat 51 ["ok"])))))
+  (is (thrown? Exception (ui/report :table ["Name"] [["ok"] [(fn [])]])))
+  (is (thrown? Exception (ui/report :table ["Name" "Name"] [["a" "b"]]))))
 
 (deftest a-provider-gets-only-files-of-the-rooms-own-memory
   (c/with-rooms {:rooms [c/room c/other-room]}
@@ -190,11 +191,11 @@
 
 (deftest composed-receipts
   (let [item [:table ["Name"] [["First"]]]
-        view (nb/compose [item [:card "Summary" [["Count" "1"]]]])]
+        view (ui/compose [item [:card "Summary" [["Count" "1"]]]])]
     (is (= :stack (:kind view)))
     (is (= [:table :card] (mapv :kind (:items view))))
     (doseq [bad [[] (repeat item) (vec (repeat 7 item)) [item [:stack [] []]]
                  [item [:action "Run" []]] [(conj item identity)]
                  [[:table ["Name"] [[identity]]]]
                  (vec (repeat 6 [:table ["Name"] (vec (repeat 15 [(apply str (repeat 200 "x"))]))]))]]
-      (is (thrown? Exception (nb/compose bad))))))
+      (is (thrown? Exception (ui/compose bad))))))

@@ -2,7 +2,8 @@
   (:require [clojure.edn :as edn]
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.worlds :as worlds]
-            [is.simm.freight :as freight]))
+            [is.simm.freight :as freight]
+            [jsonista.core :as json]))
 
 (defn- close? [a b] (< (abs (- a b)) 1e-10))
 
@@ -15,6 +16,16 @@
     (is (= {"daily" 0.0 "event" 0.0 "missed" 0.0 "extra" 0.0 "peak" 8.0} (run 0 10)))
     (is (zero? (get (run 1 14) "event")))
     (is (= 1.0 (get (run 0 7) "daily")))))
+
+(deftest freight-report-follows-the-same-day
+  (let [text (slurp "worlds/freight.model.clj")]
+    (doseq [[order middle] [["before" 14] ["after" 2]]]
+      (let [run (worlds/trial text {:seconds 1 :inputs [{:at 0 :value {:type "arrival" :value order}}]})
+            frame (json/read-value (peek (:frames run)))]
+        (is (= [8 middle 8] (get-in frame ["state" "positions"])
+               (mapv second (get-in frame ["report" "items" 1 "rows"]))))
+        (is (= (str (get-in frame ["state" "metrics" "extra"]))
+               (get-in frame ["report" "items" 0 "rows" 2 1])))))))
 
 (deftest freeze-before-scoring
   (let [p (freight/forecast freight/training)

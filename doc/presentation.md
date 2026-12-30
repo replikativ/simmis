@@ -14,7 +14,7 @@ This is the Page in the [specification](spec.md#what-it-is-for).
 |---|---|---|
 | A typed page | Fields, references and the available actions | Submit a named action against a revision for host checks (C2, D2) |
 | A private notebook execution | A stack of cards, tables and bars | Read an inert receipt. Opening it never reruns code |
-| A simulation frame | Inputs and Results beside a custom scene | Submit an input on a live copy. Look back without changing it (S1, S12, S13) |
+| A simulation frame | Inputs, Results and an optional Report beside a custom scene | Submit an input on a live copy. Look back without changing it (S1, S12, S13) |
 | A trial | The same interface data and public frames | Inspect them, supply events to another trial or draw with the camera |
 
 For instance, this works in a personal room REPL today.
@@ -52,29 +52,45 @@ Only the model computes which peak crosses capacity.
   a truck, dragging a stop or submitting a single compound decision. A scene
   has no handle on the desktop, credentials or real-world actions.
 
-## Next consolidation (74, proposed)
+## Shared forms and reports (V6)
 
-1. Extract the existing notebook component validation and rendering into
-   reusable functions. Keep the `simmis.ui/show` entry point and bounded
-   inert receipts. Reuse the value card already shared with collections.
-   Start with the same card and scalar table in a notebook and a simulation.
-   A report bar currently requires nonnegative values. Preserve that
-   constraint and the signed comparison in Results when sharing chart code.
-2. Separate the public reading, display formatting and edit buffer. Reuse
-   field rendering from `memory.forms`, including keyboard operation.
-   Pass a value and a local dispatch function to the host component.
-   Keep the adapters for typed page actions and simulation events separate.
-   The same field can feed a text-based action form and a numeric model input.
-3. Use Spindel to project just the values a component needs. Keep field
-   identity stable across ticks, and scope edits to the source revision
-   or simulation model and copy. Keep rendering on the animation clock
-   inside the scene. Test a remote change while typing, disconnect during
-   Apply, narrow screens, and switching into and out of a playtest.
-4. Test the extracted components by composing a freight dashboard and a
-   business report from ordinary Clojure values. Require the same labels,
-   units, missing-value treatment and accessible names. Check that opening
-   either produces no effects, and that a synthetic event produces the
-   same request as a user gesture.
+A property, an action argument and a model input all reach the desktop
+with `:id`, `:label`, `:kind` and `:required`. The field may also carry
+choices, bounds or a reference target. The host uses one control and keeps
+the submission rules local to each source.
+
+| Source | Identity | Submission |
+|---|---|---|
+| Page property | Stable schema ID, with logical key and role | Save against the revision. Retain cardinality, references and exact decimal text |
+| Action argument | Name in the action | Check the typed arguments and the action on the selected page |
+| Model input | Local ID in the model and copy | Apply one event with a typed value. The model checks its range |
+
+In a Run, `(:properties (mem/open memory-id))` gives the published field
+descriptions alongside the same revision's query bindings in `:fields`.
+Use the label and choices when appropriate. Explicitly choose the mapping,
+units and admissible range for a model. Authored model inputs still take
+`:type :integer`, for example. The compiled field in the frame and trial
+has `:kind "integer"`. The event still carries `:type` naming the input.
+
+The `comparison` function above also works inside a model. Include the
+following in its public view, with `near` and `far` taken from that tick.
+
+```clojure
+{:metrics {:near near :far far}
+ :simmis-report (comparison near far)}
+```
+
+The host checks the component vectors and places the result in `frame.report`,
+separate from `frame.state`. Invalid components fail the view. The desktop
+shows Report even when a model has no inputs. Signed comparisons stay in
+Results. Use the scene for a map, animation or direct manipulation.
+
+In a Run, `(require '[simmis.ui :as ui])` and `(ui/guide)` explain the
+[available components and limits](../runtime/resident/is/simm/desktop/ui.md).
+Test the vectors with `ui/compose`. Pass the original vectors to the
+notebook or model. Only the host decides where the result is visible.
+
+## Further work
 
 Before offering saved interactive pages, specify source admission,
 audiences, evaluation limits and which intents the host can offer. A

@@ -17,6 +17,7 @@
             [clojure.walk :as walk]
             [datahike.api :as d]
             [hasch.core :as hasch]
+            [is.simm.presentation :as ui]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.files :as files]
             [is.simm.schema.crm :as crm]
@@ -82,11 +83,15 @@
   (when-not (and (simple-keyword? id) (<= (count options) 1) (contains? #{nil :optional} option)
                  (or (vector? kind) (keyword? kind)))
     (refuse "An input is written as [:name :kind], with :optional after it if it can be left out."))
-  (merge {:id (name id) :label (str/capitalize (str/replace (name id) "-" " ")) :required (not= :optional option)}
-         (cond (vector? kind) (if (value/choices? kind) {:kind "choice" :choices kind} (refuse "The choices of " id " are not a list of texts."))
-               (value/by-kind (name kind)) {:kind (name kind)}
-               (types kind) {:kind "ref" :target (name kind)}
-               :else (refuse "There is no type or kind of value called " (name kind) "."))))
+  (let [label (str/capitalize (str/replace (name id) "-" " "))
+        field #(ui/field (name id) label % (not= :optional option))]
+    (cond
+      (vector? kind) (if (value/choices? kind)
+                       (assoc (field "choice") :choices kind)
+                       (refuse "The choices of " id " are not a list of texts."))
+      (value/by-kind (name kind)) (field (name kind))
+      (types kind) (assoc (field "ref") :target (name kind))
+      :else (refuse "There is no type or kind of value called " (name kind) "."))))
 
 (defn- complete
   "A map with nothing left to compute in it."
@@ -435,7 +440,7 @@
                      (try (let [{:keys [title on inputs says]} (load-action (source world path) types)]
                             {:action path :title title :on (vec (sort (map name on))) :says says
                              :inputs (mapv (fn [{:keys [target] :as input}]
-                                             (cond-> (dissoc input :label) (and action target) (assoc :pages (mapv #(select-keys % [:title :path]) (options world target)))))
+                                             (cond-> input (and action target) (assoc :pages (mapv #(select-keys % [:title :path]) (options world target)))))
                                            inputs)})
                           (catch clojure.lang.ExceptionInfo e
                             (if-let [problem (:problem (ex-data e))] {:action path :problem problem} (throw e))))))}))
