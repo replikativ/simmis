@@ -536,7 +536,7 @@
              {:id id :author (:author (author names from)) :agent (:agent turn) :text (:message/content m) :reply (:trigger turn)})
       (and (begins? m) (contains? names (some-> from name))
            (contains? #{nil :is.simm.desktop.model-turn/request} (:message/object-kind m)))
-      {:id id :author (get names (name from)) :text (:message/content m)})))
+      {:id id :author (get names (name from)) :by (name from) :text (:message/content m)})))
 
 (defn said
   "What was said aloud after a position, the oldest first, and the position behind it. Without one

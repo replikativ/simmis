@@ -7,6 +7,9 @@
 (defn- stamp [millis] (if (pos? millis) (.toLocaleString (js/Date. millis)) "Date unknown"))
 (defn- title [subject] (if (str/blank? subject) "(No subject)" subject))
 
+(def ^:private changed-thread
+  "Nothing sent. Could not confirm this is the latest message. Check the thread in Gmail and review the latest message.")
+
 (defn- reply-panel [{:keys [request result pane reply-status send-outcome]} dispatch! {:keys [id subject]}]
   (let [{:keys [version state to text at observed]} (get-in result [:replies id])
         busy? (boolean (:pending reply-status))
@@ -70,6 +73,7 @@
         (el/p {:role "alert"}
           (case error
             :invalid "Enter one email address and a nonempty reply."
+            :thread-changed changed-thread
             :stale "This reply has changed. Check the latest version."
             (if (:send-via result)
               "Send unconfirmed. Check Settings → Connections and your sent mail before trying again."
@@ -155,6 +159,7 @@
               pending (if send? "Waiting for terminal confirmation or provider response…" "Saving…")
               uncertain? "This reply may have been sent. Check Settings → Connections and your sent mail before trying again."
               stale? "Someone changed the suggestion. Check the latest version before editing again."
+              (= error :thread-changed) changed-thread
               (= error :declined) "Declined in the terminal."
               (= error :invalid) "Check the recipient or reply text."
               send? "Submission unconfirmed. Check Settings → Connections and your sent mail."

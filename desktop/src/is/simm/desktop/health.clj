@@ -70,14 +70,30 @@
               [(max 0 (- (parse-long (text (io/file group "memory.current"))) idle)) limit])))
         (groups)))
 
-(defn- samples [path {:keys [sessions streams]}]
+(defn- run-summary [desks]
+  ;; Sample the running workers, without opening a room or reading its journal.
+  (let [models (keep :models (vals (desks)))
+        active (keep #(deref (:active %)) models)
+        now (System/nanoTime)]
+    {:blocked (count (filter #(deref (:blocked? %)) models))
+     :active (count active)
+     :waiting (count (filter :waiting-for-helpers? active))
+     :quiet (reduce max 0 (for [worker active :let [at (:progress-ns worker)] :when at]
+                            (/ (- now at) 1e9)))}))
+
+(defn- samples [path {:keys [sessions streams desks]}]
   (let [[left total] (spare path)
         gauge (fn [name help value] {:name name :type :gauge :help help :labels {} :value value})
-        [used limit] (memory)]
+        [used limit] (memory)
+        {:keys [blocked active waiting quiet]} (when desks (run-summary desks))]
     (cond-> [(gauge :simmis_disk_free_bytes "What is left of the disk with the data" left)
              (gauge :simmis_disk_size_bytes "The size of that disk" total)
              (gauge :simmis_sessions "People and programs signed in" (count @sessions))
              (gauge :simmis_streams "People who have it open or had it lately" (count @streams))]
+      desks (conj (gauge :simmis_rooms_blocked "Open rooms blocking new model Runs for recovery" blocked)
+                  (gauge :simmis_runs_active "Active top-level model workers, including those waiting for helpers" active)
+                  (gauge :simmis_runs_waiting_for_helpers "Active model workers waiting for helpers" waiting)
+                  (gauge :simmis_run_silence_seconds "Longest time since a model worker started or reported activity" quiet))
       limit (conj (gauge :simmis_memory_used_bytes "Memory of the server and the programs of rooms, without cached files" used)
                   (gauge :simmis_memory_limit_bytes "The most that they may use together" limit)))))
 
@@ -95,9 +111,10 @@
   []
   (database/describe!)
   (store-metrics/describe!)
-  (metrics/describe! :simmis_runs_total {:type :counter :help "Runs of agents that ended, by how"})
+  (metrics/describe! :simmis_runs_total {:type :counter :help "Execution outcomes before publication and settlement"})
   (metrics/describe! :simmis_log_total {:type :counter :help "Warnings and errors in the log, by kind"})
-  (store/add-sink! ::measure store-metrics/sink)
+  ;; Group before the registry allocates a histogram per store and operation.
+  (store/add-sink! ::measure #(store-metrics/sink (assoc % :store-id "all")))
   (let [write! trove/*log-fn*]
     (trove/set-log-fn! (counting write!))
     #(do (trove/set-log-fn! write!) (store/remove-sink! ::measure))))

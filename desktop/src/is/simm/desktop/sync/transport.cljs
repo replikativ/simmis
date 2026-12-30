@@ -14,7 +14,7 @@
                                    (= path "/google/share") 315000
                                    (= path "/mail-send") 335000
                                    (= path "/google/refresh") 255000
-                                   (or (:proposal data) (#{:save-draft :decide-proposal} (:op data))) 300000
+                                   (or (:proposal data) (#{:save-draft :draft-trial :decide-proposal} (:op data))) 300000
                                    :else 30000)
                                 (quot (count body) 100)))]
     (-> (js/fetch path
@@ -85,7 +85,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/share" "/google/refresh" "/ticket"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/share" "/google/refresh" "/ticket" "/link-card"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -151,5 +151,6 @@
                                     (send-file! (str "/upload/" ticket) file #(swap! requests assoc ticket %)
                                                 #(when (current?) (progress! %))
                                                 #(when (current?) (swap! requests dissoc ticket) (reply! %)))))))))
+       :link-card! (fn [token target reply!] (request! token "/link-card" target reply!))
        :write-down! (fn [token file reply!] (request! token "/transcribe" file reply!))
        :send! (fn [token command reply!] (request! token "/command" command reply!))})))

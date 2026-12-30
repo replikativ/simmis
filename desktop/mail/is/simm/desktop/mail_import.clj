@@ -393,6 +393,28 @@
       (System/exit 1))
     (finally (shutdown-agents))))
 
+(defn- newest-in-thread!
+  "Private send preflight only. A fixed room selection cannot tell us about
+   mail outside its label or window. Never add these IDs to that selection."
+  [fetch {:keys [thread date] target :id}]
+  (let [{:keys [id messages]}
+        (try
+          (google/request fetch (str me "threads/" thread)
+                          {:format "full" :fields "id,messages(id,threadId,internalDate)"})
+          ;; This read precedes the claim. Even a timeout here is a known non-send.
+          (catch Exception _ (google/check false :thread-changed)))
+        ids (when (vector? messages) (set (map :id messages)))]
+    ;; Gmail orders the inbox by internalDate. Do not rely on array order,
+    ;; a sender's Date header, or an arbitrary tie-break between messages.
+    (google/check
+      (and (= thread id) (contains? ids target) (= (count ids) (count messages))
+           (every? (fn [{:keys [id threadId internalDate]}]
+                     (let [at (when (string? internalDate) (parse-long internalDate))]
+                       (and (= thread threadId) (string? id) (seq id) (nat-int? at)
+                            (if (= target id) (= date at) (< at date)))))
+                   messages))
+      :thread-changed)))
+
 (defn reply-headers
   "Read the original again. Keep wire identifiers out of the copy and browser."
   [{:keys [provider address google-account folder sync] :as offer} fetch expected]
@@ -407,4 +429,5 @@
     (check (and message (= (dissoc expected :attachments) (fmt/text-message message))
                 (string? message-id) (re-matches valid message-id) (< (count message-id) 900)
                 (not (re-find #"[\p{Cntrl}]" (:subject message)))))
+    (when (= "gmail" provider) (newest-in-thread! fetch message))
     {:parent message-id}))

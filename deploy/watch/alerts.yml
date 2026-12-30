@@ -22,6 +22,21 @@ groups:
         for: 1h
         labels: {severity: today}
         annotations: {summary: "The certificate of {{ $labels.instance }} ends in {{ $value | humanizeDuration }}"}
+      # The instance can be on another computer or use a separate data disk.
+      - alert: DataSpaceLow
+        expr: simmis_disk_free_bytes < 4 * 1024^3 and simmis_disk_free_bytes >= 2 * 1024^3
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "{{ $labels.instance }} has less than 4 GiB left on its data disk"}
+      - alert: DataSpaceCritical
+        expr: simmis_disk_free_bytes < 2 * 1024^3
+        labels: {severity: now}
+        annotations: {summary: "{{ $labels.instance }} has less than 2 GiB left on its data disk. Free space before writes stop."}
+      - alert: RoomsBlocked
+        expr: simmis_rooms_blocked > 0
+        for: 2m
+        labels: {severity: now}
+        annotations: {summary: "{{ $labels.instance }} has rooms blocking new model Runs pending recovery"}
       - alert: MemoryOfInstance
         expr: simmis_memory_used_bytes / simmis_memory_limit_bytes > 0.9
         for: 10m

@@ -3,6 +3,7 @@
             [is.simm.desktop.chat.activity :as activity-panel]
             [is.simm.desktop.chat.composer :as composer]
             [is.simm.desktop.chat.external :as external]
+            [is.simm.desktop.chat.link-card :as link-card]
             [is.simm.desktop.chat.model-panel :as models]
             [is.simm.desktop.chat.requests :as requests]
             [is.simm.desktop.chat.share :as share]
@@ -366,11 +367,14 @@
                         (when issue (issues/room-card state dispatch! issue))
                         (requests/view state dispatch! asked)
                         (mapv #(reviews/card dispatch! %) cards)
-                        (mapv #(tried/card dispatch! info %) (:tried model-run))
+                        (mapv #(tried/card dispatch! info (assoc % :run (:run model-run))) (:tried model-run))
                         (when (and discussion (not root) (not (session/only-answered? chat message)))
                           (discussion-link pane dispatch! id discussion))
                         (when-let [review (by-id wiki-review)] (reviews/card dispatch! review))
                         (when-not transcript? (library/citation state info id text dispatch!))
+                        ;; An assistant names many sources. A card for each would hide its answer.
+                        (when-not (or author-kind transcript? deleted call shared (:assignment message))
+                          (link-card/view state id text dispatch!))
                         (when-not transcript? (reviews/references proposals text dispatch!))
                         (when (and model-run (= id (:trigger model-run)))
                           (el/div {} (steps/view state dispatch! model-run)

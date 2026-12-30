@@ -125,11 +125,12 @@ added there.
 * **R11** An operator may dedicate a team calendar to one room. Current readers of that room
   can see its schedule. A stale or failed refresh serves no events. An event never issues a
   meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
-  `room_calendar_test/one-complete-room-schedule`
+  `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
 * **R12** A Drive copy is an explicit independent import. The operator reviews a selection
   and stages a bounded batch. Only normal Memory changes and proposals publish files.
   `drive_import_test/selecting-a-drive-is-explicit-and-paginated`,
-  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`
+  `drive_import_test/independent-imports-can-be-versioned-in-a-memory`,
+  `workspace_google_test/nested-drive-folder-import`
 * **R13** Each connected mail copy is a private, read-only conversation Memory.
   Each offer binds one person, provider, address, scope and file. A Gmail
   account copy requires an explicit offer separate from any folder. Its
@@ -298,7 +299,8 @@ file would be exported from, so every part of the tree has a place in the text:
   `server_test/large-files-and-tickets`, `git_server_test/large-files-with-git-lfs`
 * **C12** A large file is erased for good when the owner of its Memory or room asks and an admin approves. Its bytes
   are then gone from every version, and the history says that it was erased. Nobody else, no assistant and no
-  single step does it, and the admin sees only what the request says.
+  single step does it, and the admin sees only what the request says. Whoever brought a file from Telegram can have it erased
+  by themselves (E17), unless the Memory had it before.
   `erasure_test/a-large-file-is-erased-for-good`
 * **C13** With less than 256 MB free on the disk nothing new begins: no messages, files, rooms, proposals or Runs. What makes
   room, ends work or takes a right away still works, and so does reading. A database that could not write takes nothing any more until the
@@ -428,8 +430,13 @@ file would be exported from, so every part of the tree has a place in the text:
   version through the claim. Editing, even back to identical text, or losing
   source access before the claim cancels approval. A claim consumes the
   suggestion. Readers see neither the recipient nor the delivery outcome.
-  This pilot checks the chosen original. Later mail can be missing. Use test
-  mail only. An attachment never forwards posts (C4, C5, D8).
+  For either reply from a Gmail copy, check the live thread after confirmation
+  and before claiming, including when submitting through SMTP. Only the unique
+  latest message by Gmail time is eligible. Never include newly discovered
+  mail in a fixed selection. Mail can still arrive after the check. Briefkasten
+  checks only the original in the local snapshot. Use test mail only.
+  An attachment never forwards posts (C4, C5, D8).
+  `google_test/gmail-reply-and-later-correction`,
   `server_test/google-check-through-a-private-preview`, `desktop/test/shared-reply.cjs`
 * **E10** A call is written down and, with a recorder, its video recorded unless somebody in it turns that off, or the room is set otherwise. Everyone is told
   before they join, also of a recording that somebody ended and that still runs. Each can be turned off without the other. The no of one person counts for the whole call, and what is
@@ -486,6 +493,22 @@ file would be exported from, so every part of the tree has a place in the text:
   is a request of that person, so A1, A3 and A4 decide who may start it, with whose rights and who
   pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
+* **E17** A file that a linked person sends to the group is saved as theirs in the Memory
+  that attachments of the room come from, and named in their message, which waits for it. Whoever connected the group lets
+  people of the room add files so, but not replace any. If this owner could not hide files in that Memory again, it is the room's own. What is said in a voice message
+  stands in the message, which asks an assistant if it begins with its name. A longer recording gets a page beside it. Files of
+  others are only mentioned. Pictures, sound, video and other files that nobody edits here lie beside the history, however small.
+  After /forget they are erased for good. Documents, texts and pages of what is said are ordinary files, so /forget
+  deletes and hides them. What others brought or saved later under the same name stays. A file that a person names in a message of the main chat is sent after it, as far as
+  Telegram takes it. What an assistant names is not. `server_test/a-room-and-its-telegram-group-are-one`
+
+* **E18** A web page linked in a message of a person gets a card with its title and picture. Showing it makes no
+  reader's browser contact the site: the server asks, once for all readers, and keeps the card for up to a day. It asks for https addresses
+  that stand in a message the reader can see, and never for one inside a private network.
+  A video plays only after a click, which contacts YouTube.
+  `server_test/a-linked-page-has-a-card`, `link_card_test/only-public-sites-are-asked`, `link_card_test/a-site-is-asked-once`
+* **E19** A message is Markdown, as written. The box shows its formatting while one types, and changes nothing about it.
+  `server_test/a-message-looks-as-it-will-while-typing`
 
 ## Decisions
 
@@ -683,7 +706,10 @@ the others follow. An organization is such a room together with the rooms that f
   A Run can explicitly include trusted file Memories when loading code in its REPL.
   The selection lasts for the call. Definitions stay in the workspace. Each source
   read sees that Run's own edits and checks its current access, also in a helper.
-  Attaching a Memory alone never loads its code.
+  Attaching a Memory alone never loads its code. A Run can inspect the source
+  and digest of the SCI library shipped with Simmis. The linter uses that same source.
+  `kondo_test/lint-the-same-library-that-runs-in-sci`,
+  `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
 * **A12** An admin allows programs, and the owner of a room chooses which, what they reach, and the image that they are from.
   Only the operator of the server adds images. The programs of a room never run with other files than those of its image, and
@@ -736,6 +762,17 @@ is called a simulation in Simmis becomes a use of these.
   The desktop and the agent camera supply only the declared files from the
   selected source. A playtest pins those bytes to the same commit as the scene.
   Missing media stops loading. Scene assets have no effect on model identity.
+  A Run can also render supplied model and scene text with declared asset bytes
+  through the same trial and camera. It receives the picture and digests for
+  the scene, supplied frames, declared media and PNG without a file write or model call.
+  The trial returns its last three public frames, or fewer when unavailable.
+  A Run can draw several scenes from them or supply synthetic frames. A frame
+  digest identifies the bytes. It proves neither origin nor replay. Drawing
+  supplied frames never creates a room trial or a decision.
+  `world_tools_test/a-run-can-read-the-composition-and-reuse-public-frames`,
+  `world_tools_test/a-supplied-frame-is-data-for-the-camera`,
+  `world_tools_test/capture-a-draft-from-supplied-data`,
+  `world_tools_test/the-sandbox-receives-bytes-without-a-file-write`
   Scenes can address a region of one loaded image in pixels. A region outside
   the image fails. The viewer and the camera use the same texture coordinates.
   Scenes can smooth motion between public ticks on one live copy. Playback never
@@ -762,7 +799,11 @@ is called a simulation in Simmis becomes a use of these.
   angles in one picture, with one model call only when a question is asked.
   `art_test/a-sheet-in-the-runs-interpreter`, `camera_test/several-angles-of-one-frame`,
   `world_tools_test/several-angles-use-one-question`
-* **S4** Copies are never merged. **Planned:** the decisions made in one can be taken out as a proposal. No test.
+* **S4** Copies are never merged. A person can save one action tried at the start of a published model in a new
+  draft (D3). The action and inputs come from the recorded trial, at its Memory revision. A reviewer who can
+  still read the Run sees the figures behind the first draft and comparable trials in that answer. Acceptance
+  checks the action again (C5). **Gap:** selecting several steps or a decision made during live play.
+  `work_test/order-stock-from-a-copy`, `desktop/test/work.cjs`
 * **S5** Rules reach no files, no network, no clock and no chance except the one that Simmis gives them, which
   is the same for the same seed, step and name.
   `worlds_test/rules-know-no-chance-of-their-own`
@@ -846,6 +887,32 @@ What makes a simulation something that others can build on:
 * **V4** The screens use the [words](#words) of this page. **Gap:** approve, fork, world and workspace are still on some.
   No test.
 
+## Operating an instance
+
+* **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
+  databases and checks that local writers still accept work. It makes no test transaction.
+  `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
+* **O2** Measurements are off without a token. With one, the server requires it to read them. A count of
+  warnings and errors carries their kind and level. Keep messages, paths supplied by people, provider
+  output and secrets out of measurements and alerts.
+  `server_test/health-and-measurements`, `server_test/warnings-are-counted-by-kind`. **Gap:** the test covers access but there is
+  no general check on the labels of libraries.
+* **O5** The server groups Konserve measurements across stores before counting. It samples active
+  top-level model workers, including those waiting for helpers, and rooms blocked for recovery. It reports
+  the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
+  Silence alone never declares a failure.
+  `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
+* **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
+  waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
+  recording the result and settling its cost. A scheduled task is overdue only while enabled and due.
+  Report the age of outstanding work, including work that never finishes.
+* **O4 Planned** For an operational failure, count the operation and a bounded reason in the component
+  that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
+  applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
+  people, files and Runs. **Gap:** Datahike metrics still include database ids.
+  Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to
+  read rooms, repeat actions or spend money.
+
 ## One mechanism for each concern
 
 What is in the last column goes. Until then, nothing new is built on it.
@@ -865,7 +932,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Moving files and their links | `arrange` | |
 | Background simulation batches | Dvergr Jobs and `simulation.store` | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
-| Health and measurements | `desktop.health`, with the paths and names of Datahike's server | |
+| Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |
 | State in the browser | `/observe`, and Kabel for a running simulation | |
 
 ## How it is tested
@@ -904,18 +971,20 @@ behind it can be replaced.
   middle and goes on from a copy in another place. What came of the work is read as people read it, and not from the
   script of the agent, so that the same checks can judge a real one (T8).
   `work_test/from-an-inquiry-to-a-tool-that-came-back`, `work_test/an-invoice-is-checked-posted-and-corrected`,
-  `work_test/a-colleague-leaves`
-  The first two leave their company in one folder, and the desktop opens it. Each of its people finds in the browser
+  `work_test/a-colleague-leaves`, `work_test/order-stock-from-a-copy`
+  The desktop opens one company after the first two stories and the stock trials. Each of its people finds in the browser
   what they may see, and goes on with the work (`desktop/test/work.cjs`).
-  **Gap:** stock is not ordered yet.
-* **T8 Planned** An evaluation gives the work of the company to real agents and checks the same results. Its score says
-  whether agents manage with Simmis. It costs money, varies, and never decides about a pull request.
+* **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent the stock
+  comparison from T7 in a fresh company. Its score requires two selectable trials, the right recommendation,
+  no premature change and a reviewed order that survives reopening. The evaluator plays Kim and Sam.
+  It costs credit, varies, and never decides about a pull request. **Gap:** the other four company stories.
+  [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`
 
 | Work of the company | Goes through | Needs |
 |---|---|---|
 | An inquiry becomes a customer record | An agent reads a message and drafts a record, a person corrects and proposes it, another accepts it, others find it (C1, C6, D3) | tested |
 | A tool is lent and comes back | An agent asks, a person says yes, the owner allows it for the room (C2, C3, C5) | tested |
-| Stock is ordered | Two plans meet the same customers in a simulation, and the better one is proposed (S6, D3) | S4 to take the plan over from a copy |
+| A purchase order is prepared | Two packs meet the same demand. Kim proposes the one that fills every request and Sam accepts it (S4, S6, D3, C5) | Sending it to a supplier is a separate effect (C4) |
 | An invoice is checked, posted and corrected | An agent compares it with the order, a person posts it, a second entry corrects it (M4) | tested, C4 and M6 for an agent to post it |
 | A colleague leaves | Their rooms, Memories and recurring work get a new owner, and their agents start afresh (R4, R6, R9, A5) | tested |
 

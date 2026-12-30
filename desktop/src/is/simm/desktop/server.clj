@@ -27,6 +27,8 @@
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.telegram-media :as media]
             [is.simm.desktop.telegram-store :as telegram-store]
+            [is.simm.desktop.link-card :as link-card]
+            [is.simm.desktop.links :as links]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -35,6 +37,7 @@
             [is.simm.desktop.mail-sync :as mail-sync]
             [is.simm.desktop.mail-delivery :as mail-delivery]
             [is.simm.desktop.sharing :as sharing]
+            [is.simm.desktop.speech :as speech]
             [is.simm.desktop.writing-down :as writing-down]
             [is.simm.desktop.screens :as screens]
             [is.simm.desktop.slack :as slack]
@@ -92,7 +95,7 @@
 (defn- page-policy
   "A frame could otherwise carry what it knows to another site by going there."
   []
-  (str/trim (str "frame-src 'self' blob: " (System/getenv "SIMMIS_JITSI_URL"))))
+  (str/trim (str "frame-src 'self' blob: https://www.youtube-nocookie.com " (System/getenv "SIMMIS_JITSI_URL"))))
 
 (defn- policies [uri]
   (cond
@@ -548,6 +551,12 @@
       (respond (mail-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/mail-sync")
       (respond (mail-sync/change! host signed-in #(= signed-in (:actor (active host token))) data))
+      (= uri "/link-card")
+      ;; Only what somebody wrote in a message that this person can read. The site can take its time, so this is outside the fence.
+      (let [{:keys [room message link]} data
+            named? (and (:link-card host) (string? link) (parse-uuid (str message))
+                        (locking fence (some-> (get (ops/words host signed-in room [message]) message) links/in-text (->> (some #{link})))))]
+        (respond (if named? ((:link-card host) link) {:error :invalid})))
       (= uri "/google/refresh")
       (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/share")
@@ -660,13 +669,14 @@
           media (reply! exchange 200 {:assets (:items media)})
           :else (reply! exchange 404 {}))))))
 
-(defn- local-narrator []
+(defn- local-narrator [speech]
   ;; The Dvergr speech chain tries hosted services first. Do not offer
   ;; local-only narration if the host could route microphone audio there.
   ;; A key of Fireworks in OPENAI_API_KEY is for models, and never used for speech.
-  (when (and (not (System/getenv "GROQ_API_KEY"))
-             (str/starts-with? (or (System/getenv "OPENAI_API_KEY") "fw_") "fw_")
-             (some-> (System/getenv "DVERGR_WHISPER_SCRIPT") io/file .isFile))
+  (when (or speech
+            (and (not (System/getenv "GROQ_API_KEY"))
+                 (str/starts-with? (or (System/getenv "OPENAI_API_KEY") "fw_") "fw_")
+                 (some-> (System/getenv "DVERGR_WHISPER_SCRIPT") io/file .isFile)))
     (let [slot (java.util.concurrent.Semaphore. 1)]
       (fn [stream]
         (if-not (.tryAcquire slot 90 java.util.concurrent.TimeUnit/SECONDS)
@@ -674,19 +684,24 @@
           (try
             (let [audio (.readNBytes ^java.io.InputStream stream 4194305)]
               (if (<= 1 (alength audio) 4194304)
-                {:text (stt/transcribe {:mime "audio/webm" :bytes audio})}
+                {:text (if speech
+                         (not-empty (str/join " " (map :text (speech/sentences speech audio :now? true))))
+                         (stt/transcribe {:mime "audio/webm" :bytes audio}))}
                 {:error :limit}))
             (finally (.release slot))))))))
 
 (defn- file-transcriber
-  "One file at a time, in stretches of two minutes, so the page says when."
-  []
+  "One file at a time, in stretches, so the page says when."
+  [speech]
   (let [slot (java.util.concurrent.Semaphore. 1)]
     (fn [bytes]
+      (if speech
+        ;; It puts everything in line itself.
+        {:chunks (speech/paragraphs (speech/sentences speech bytes))}
       (if-not (.tryAcquire slot)
         {:error :busy}
         (try (stt/transcribe {:bytes bytes :chunk {:max-bytes 4194304 :seconds 120}})
-             (finally (.release slot)))))))
+             (finally (.release slot))))))))
 
 (defn- handle! [host ^HttpExchange exchange]
   (let [uri (.getPath (.getRequestURI exchange))
@@ -931,7 +946,8 @@
                     inbox (when issue (not-empty (System/getenv "SIMMIS_TRANSCRIPTS_DIR")))
                     recordings (when issue (not-empty (System/getenv "SIMMIS_RECORDINGS_DIR")))
                     leases (atom {})
-                    narrate (local-narrator)
+                    speech (speech/address (System/getenv "SIMMIS_SPEECH_URL"))
+                    narrate (local-narrator speech)
                     sessions (atom {})
                     signal! (partial ops/call-presence! instance)
                     session-host (assoc instance :sessions sessions)
@@ -968,12 +984,13 @@
                                               (mapv #(slack/configuration reviewers %) (if (map? cfg) [cfg] cfg)))
                                   :telegram-stores (telegram-store/stores path (or credential-key
                                                                     (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id)
-                                  :telegram-audio media/audio
+                                  :link-card (link-card/cards)
+                                  :telegram-files {:fetch media/fetch :send! media/send!}
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
-                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
+                                  :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber speech)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
-                                  :health (health/service path {:sessions sessions :streams streams} metrics-token)})
+                                  :health (health/service path {:sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
                           (parse-long port)
                           (fn [bound]
                             (let [local (str "http://127.0.0.1:" bound)]

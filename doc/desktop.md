@@ -67,6 +67,23 @@ Double-click a tab to close it. You are asked first if a file in it has unsaved
 text. Pin a tab to keep it available. Open room context to inspect participants,
 activity, credit and attached Memories. Use the sliders icon for settings.
 
+## Write a message
+
+Bold text, lists, code and links look like that while you write. Use the buttons below the box, or Ctrl+B, Ctrl+I,
+Ctrl+E for code and Ctrl+K for a link. Text copied from a web page or a document keeps its formatting. Paste an address over selected words
+to link them. The message itself is Markdown, whose marks show on the line of the cursor, so you can type them, too.
+Enter sends, and Shift+Enter begins a new line.
+
+## Links
+
+A web address in a message opens in a new tab. Under a message that a person wrote, up to three
+https links get a card with the title, the site and a picture. The server fetches these, so the site
+does not learn who reads the message, but it does see the address of the server. It asks no address
+inside a private network and forgets a card after a day or a restart. A page that needs a login, or
+answers nobody but browsers, has no card.
+
+A YouTube link shows the picture of the video. The player loads from YouTube when somebody clicks on it.
+
 ## Telegram
 
 In **Room settings → Telegram**, an admin who owns the room can
@@ -222,7 +239,10 @@ who speaks. This needs `ffmpeg`.
 
 ### Speech recognition
 
-`scripts/desktop.sh` uses [faster-whisper](../scripts/transcribe.py) when the host's
+If this computer has the [calls with transcripts](deploy.md#transcripts), use their speech program for files, voice messages
+and shared screens as well: set `SIMMIS_SPEECH_URL=ws://127.0.0.1:8011`. It takes files of up to 64 MiB, needs nothing else on the host, and calls go first.
+
+Otherwise `scripts/desktop.sh` uses [faster-whisper](../scripts/transcribe.py) when the host's
 Python has it (`pip install faster-whisper "av<19"`; version 1.2.1 cannot read sound
 with a newer `av`). The first use downloads the model,
 about 145 MB. `DVERGR_WHISPER_PYTHON` names another Python, `DVERGR_WHISPER_MODEL`
@@ -308,7 +328,10 @@ a paired terminal.
 Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
 Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
-This view doesn't synchronize events with an external calendar.
+When the operator [connects a team calendar](workspace-import.md#a-calendar-for-a-room),
+the schedule also shows Google events. Select a day in the month grid to
+inspect them. Private events show as **Busy**. The view is read-only and
+changes to room messages or the journal never edit Google events.
 
 ## Pay for agents
 
@@ -399,6 +422,7 @@ This book is separate from the credit that pays for agents.
 | `SIMMIS_LUNA`, `SIMMIS_MODELS`, `SIMMIS_AGENT_MODELS` | Models rooms may use. See [agents](room-agents.md#enable-a-provider). |
 | `BRAVE_API_KEY` | Lets agents search the web with [Brave Search](room-agents.md#web-search). |
 | `SIMMIS_START_CREDIT`, `SIMMIS_START_ALLOWANCE` | The credit a new organization starts with and what each person may spend of it per month, in US dollars. The launcher sets 100 and 10. Later starts ignore them. |
+| `SIMMIS_SPEECH_URL` | Address of the [speech program of the calls](#speech-recognition), which then also writes down files, such as `ws://127.0.0.1:8011`. |
 | `SIMMIS_CALL_SPEECH_SECRET` | Lets the transcriber of calls that has it send [what is said](deploy.md#transcripts) during a call, 32 letters or digits or more. |
 | `SIMMIS_METRICS_TOKEN` | Lets who has it read [measurements](deploy.md#watch-it), 32 characters or more. Without it there are none. |
 | `SIMMIS_CREDENTIAL_KEY_FILE` | File containing the server's 32-byte key for [personal GitHub connections](memory.md#personal-github-connections). Disabled by default. |

@@ -49,7 +49,7 @@
   (let [token! (constantly token)
         userinfo (fixed-reader "https://openidconnect.googleapis.com" #"/v1/userinfo" token!)
         gmail (fixed-reader "https://gmail.googleapis.com"
-                            #"/gmail/v1/users/me/(?:profile|history|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
+                            #"/gmail/v1/users/me/(?:profile|history|threads/[A-Za-z0-9_-]+|messages(?:/[A-Za-z0-9_-]+)?)" token!)]
     (fn [path params limit]
       (if (= path userinfo-path)
         (do (check (empty? params) :invalid)

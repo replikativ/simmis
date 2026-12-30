@@ -110,4 +110,6 @@
             {:changed true}))
         {:error :denied})
       {:error :denied})
+    (catch clojure.lang.ExceptionInfo e
+      (if (= :thread-changed (:reason (ex-data e))) {:error :thread-changed} {:error :unavailable}))
     (catch Exception _ {:error :unavailable})))

@@ -303,6 +303,39 @@ simulated seconds without an audience. It reports errors with their line, key
 figures over time and how long a step takes, and takes a picture of the scene.
 The agent can ask its model what the picture shows, which costs a model call.
 
+In the agent's REPL, [capture a draft as bytes](../runtime/resident/is/simm/desktop/worlds.md#capture-a-draft-as-bytes)
+with `simmis.scene/render`. Supply source text and the declared assets directly
+to try a new design before saving any files. The result includes the trial
+summary, camera feedback, a PNG if available and hashes of the scene, used
+assets and picture. A Run can compare images locally and choose which ones
+to save or send for visual review. The camera sees no live room state.
+
+For several pictures of the same moment, run the rules once. For example,
+in an agent REPL with the three sources already in strings:
+
+```clojure
+(require '[simmis.simulation :as sim] '[simmis.camera :as camera])
+(def trial (sim/trial rules {:seconds 6}))
+(when-not (:failure trial)
+  (def front (camera/draw street-code (:frames trial) {}))
+  (def board (camera/draw dashboard-code (:frames trial) {}))
+  (mapv #(select-keys % [:frame-sha256 :scene-sha256 :sha256 :scene]) [front board]))
+```
+
+Each draw uses the supplied JSON strings and the same offline browser as
+`simmis_world`. Keep the seed, model and input IDs and the camera options
+with the hashes. Label invented frames explicitly. A matching frame digest
+shows that the bytes match. It cannot establish where they came from.
+
+The installed `simmis.scene/render` is ordinary SCI code. Inspect it with
+`(simmis.library/source 'simmis.scene)` and list shipped source digests with
+`(simmis.library/source)`. These describe the bundled files, even if you later
+redefine a function in your workspace. To share a variation, put it in your own
+namespace in a Memory, then load it with
+`(simmis.memory/with-sources [id] #(require '[coast.review :as review] :reload))`.
+These functions belong in the agent REPL. Simulation rules still run in their
+own deterministic interpreter.
+
 ## Ask what would happen
 
 Ask an agent about a simulation that the room already has, for example “What would
@@ -319,6 +352,36 @@ difference can be chance.
 A world that runs is not a model that is right. Look for the assumptions in the
 rules file, compare its figures with what you measured, and ask for a source of
 each number.
+
+### Save a decision in a draft
+
+Ask the agent to compare packs of 20 and 40 drill bits in the
+[stock model](../examples/worlds/stock.model.clj). This invented week starts with
+four bits. Each second stands for one day with four to six requests. The larger
+pack fills every request. The smaller one costs less. Choose according to the
+goal of the trial.
+
+For this example publish `Stock.model.clj` and the [order action](../examples/actions/order.action.clj)
+at `Actions/order.action.clj` in the same Memory with a tool type and an order
+type with an integer quantity. Use `simmis_simulation` with `from` set to
+`start`, seven seconds and this JSON as the `inputs` string. Repeat with 20 in
+the same Run.
+
+```json
+[{"at":0,"value":{"action":"Actions/order.action.clj","inputs":{"quantity":40}}}]
+```
+
+**Save action in a draft** on the chosen card runs that action in a new draft.
+Only a single input at time zero qualifies. Its named arguments can be strings,
+integers or booleans, up to 2,048 characters of JSON in all. The Memory must
+still be at the revision used for the trial. If it has changed, try again.
+Through MCP use `simmis_draft-trial` with room, memory, generation, run, trial
+(the card’s decision ID) and a fresh command ID. Reuse that command ID on retry.
+
+Review shows the recorded figures to people who can read the Run. The draft
+contains the order alone. No simulated sales or stock changes enter the Memory.
+Propose it for review as usual. Acceptance records the order internally and
+stops if someone already placed it. Nothing goes to a supplier.
 
 ## Run it on a server
 

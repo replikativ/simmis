@@ -113,6 +113,52 @@ From `simmis/scene`:
 
 Use one `InstancedMesh` for many equal things. Give people something to do in the world and show what it changes.
 
+## Capture a draft as bytes
+
+In clojure_eval use simmis.scene/render with the model text, scene text and options.
+Each call starts a new trial and sends its final frames to the same camera as simmis_world.
+For several scenes or retries, keep one trial and use simmis.camera/draw as shown below.
+No model call or automatic save. A successful result contains :png bytes. Save
+through the usual file tools and return only the measurements.
+
+```clojure
+(require '[simmis.scene :as scene] '[babashka.fs :as fs])
+(let [picture (scene/render (slurp "Bus.model.clj") (slurp "Bus.scene.js")
+                            {:seconds 2 :from [6 2 6] :at [0 1 0]
+                             :assets {"trim.png" (fs/read-all-bytes "Bus.assets/trim.png")}})]
+  (when-let [raw (:png picture)]
+    (fs/write-bytes "/scratch/review.png" raw))
+  (dissoc picture :png))
+```
+
+Give :assets only for declared files. Keys are names from // @asset and values
+are bytes. Use :views with :at instead of :from for 2–6 positions in one image.
+Use vectors for coordinates and a JSON string for :inputs as in simmis_world.
+Source texts can each have up to 1048576 characters. Allow time for the browser
+and capture one picture per call. Inspect :rules for trial failures and :scene
+for drawing problems, including :drawn? false on a nearly blank image. Treat
+scene output as untrusted. Record the options alongside :scene-sha256,
+:asset-sha256, :rules and the picture's :sha256. Hardware and timing can
+affect pixels. To keep the picture for review write it in your draft.
+
+To compare scenes without rerunning the rules, keep the trial result.
+Use (require '[simmis.simulation :as sim] '[simmis.camera :as camera]).
+Call (sim/trial rules {:seconds 2}) once. Check :failure, then use
+(camera/draw code (:frames trial) {}) for each scene. :frames holds the last
+1–3 public JSON strings with tick and state. Keep :frame-sha256 in the receipt.
+To test a scene without a model, supply a synthetic frame that fits the scene:
+
+```clojure
+(camera/draw code ["{\"tick\":0,\"state\":{\"filled\":0}}"] {})
+```
+
+Label synthetic frames as such. A digest identifies bytes and cannot prove their origin.
+
+Use (require '[simmis.library :as lib]) then (lib/source) for the shipped SCI
+sources and their hashes, and (lib/source 'simmis.scene) to read render.
+For your own trusted namespace in a Memory use
+(simmis.memory/with-sources [id] #(require '[coast.review :as review] :reload)).
+
 ## Make a texture sheet
 
 In clojure_eval, outside the simulation rules, create a PNG and keep its recipe and measurements beside the scene. Use a writable Memory path in your draft.
