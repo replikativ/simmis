@@ -907,6 +907,10 @@ is called a simulation in Simmis becomes a use of these.
   A Run can also render supplied model and scene text with declared asset bytes
   through the same trial and camera. It receives the picture and digests for
   the scene, supplied frames, declared media and PNG without a file write or model call.
+  A failed trial reports the phase and, when available, the line in the rules.
+  A stack overflow is reported as `StackOverflowError` even when the JVM adds a diagnostic.
+  `world_tools_test/a-trial-says-what-is-wrong-and-where`,
+  `worlds_test/a-trial-identifies-stack-overflow-with-or-without-a-jvm-message`
   The trial returns its last three public frames, or fewer when unavailable.
   When the summary shortens a map, it records the omitted count as text
   so an agent can save and read the summary as EDN. The frames keep the full view.
