@@ -59,7 +59,7 @@ Calendar and Drive permissions can cover more than one calendar or folder.
 The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
 to offer. The person must own the room and approve sharing there separately.
 For [private mirrors](workspace-import.md#private-file-mirrors), the owner
-approves each refresh. For [file imports](workspace-import.md#copy-through-a-connected-account), the
+approves each refresh or a seven-day schedule. For [file imports](workspace-import.md#copy-through-a-connected-account), the
 host maps a selection to an unattached Memory. Approve each independent copy
 on the paired terminal. Disconnecting cannot recall a copy already made.
 

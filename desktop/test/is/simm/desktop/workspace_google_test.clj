@@ -12,6 +12,7 @@
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
             [is.simm.desktop.mirror-store :as mirror]
+            [is.simm.desktop.mirror-sync :as mirror-sync]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
             [is.simm.desktop.graph-connection :as graph-connection]
@@ -1180,4 +1181,237 @@
         (reset! denied "b")
         (is (thrown? Exception (mirror/inspect host :test scan valid head nil)))
         (is (thrown? Exception (mirror/preview host :test scan valid head "a"))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest approved-mirror-refresh-resumes-and-cancels
+  (let [root (.toFile (Files/createTempDirectory "scheduled" (make-array FileAttribute 0)))
+        clock (atom 100)
+        actor (str (random-uuid))
+        now #(deref clock)
+        answer (atom :id)
+        item {:id "mirror" :revision "one" :label "Private label" :selection {:folder "private-folder"}
+              :target {:provider :example :address "private@example.invalid" :person actor}}
+        roster (atom [item])
+        host (assoc (mirror-host root) :wake! identity :reviewers {actor #(@answer %)}
+                    :reviewing (atom #{}) :external-accounts {:selections #(when (= actor %) @roster)})
+        request (assoc (select-keys item [:id :revision]) :action :schedule)
+        calls (atom 0)
+        work (atom (fn [_ valid?] (when (valid?) (swap! calls inc) {:head "new"})))
+        service #(mirror-sync/service host now (fn [item valid?] (@work item valid?)))
+        first-run (service)
+        approve #((:change! %) actor (constantly true) request)
+        task #((:status %) actor item)]
+    (try
+      ((:tick! first-run))
+      (is (zero? @calls))
+      (is (:error ((:change! first-run) actor (constantly false) request)))
+      (reset! answer (constantly ""))
+      (is (= :declined (:error (approve first-run))))
+      (reset! answer :id)
+      (is (:changed (approve first-run)))
+      (is (nil? ((:status first-run) "someone-else" item)))
+      (is (not (re-find #"private-folder|private@example|Private label" (slurp (io/file root "mirror-sync.sealed")))))
+      ((:stop! first-run))
+      (let [resumed (service)
+            start (task resumed)
+            tick (:tick! resumed)
+            cancel (assoc request :stop (:approval start))]
+        (is (string? (:approval start)))
+        (is (:error (approve resumed)))
+        (is (:error ((:change! resumed) "someone-else" (constantly true) cancel)))
+        (tick)
+        (tick)
+        (is (= 1 @calls))
+        (is (= @clock (:last-success (task resumed))))
+        (reset! work (fn [& _] (throw (ex-info "Offline" {}))))
+        (swap! clock + mirror-sync/interval)
+        (tick)
+        (is (:failed? (task resumed)))
+        (is (= 100 (:last-success (task resumed))))
+        (let [entered (promise) release (promise) delivered (promise)]
+          (reset! work (fn [_ valid?]
+                         (deliver entered (valid?))
+                         (deref release 5000 nil)
+                         (deliver delivered (valid?))
+                         {:head "too late"}))
+          (swap! clock + mirror-sync/interval)
+          (let [pending (future (tick))]
+            (try
+              (is (true? (deref entered 3000 nil)))
+              (is (:changed ((:change! resumed) actor (constantly true) cancel)))
+              (finally (deliver release true)))
+            (is (false? (deref delivered 3000 nil)))
+            (deref pending 3000 nil)))
+        (is (nil? (task (service))))
+        (is (:changed (approve resumed)))
+        (is (:error ((:change! resumed) actor (constantly true) cancel)))
+        (reset! roster [(assoc item :revision "new")])
+        (tick)
+        (is (nil? (task resumed)))
+        (reset! roster [item])
+        (is (:changed (approve resumed)))
+        (swap! clock + mirror-sync/lifetime)
+        (tick)
+        (is (nil? (task (service)))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest schedule-storage-recovery-and-independent-workers
+  (let [clock (atom 100)
+        saved (atom nil)
+        writes (atom 0)
+        fault (atom nil)
+        read! #(if (= :offline @fault) (throw (java.io.IOException.)) @saved)
+        write! (fn [tasks]
+                 (swap! writes inc)
+                 (when (#{:offline :before} @fault) (throw (java.io.IOException.)))
+                 (reset! saved tasks)
+                 (when (= :after @fault) (throw (java.io.IOException.))))
+        owner (str (random-uuid))
+        items (mapv #(hash-map :id % :revision "grant" :target {:person owner}) ["a" "b" "c"])
+        host {:fence (Object.) :wake! identity :reviewers {owner :id} :reviewing (atom #{})
+              :external-accounts {:selections (constantly items)}}
+        calls (atom [])
+        sync (with-redefs [private/snapshot (fn [& _] {:read! read! :write! write!})]
+               (mirror-sync/service host #(deref clock)
+                 (fn [item valid?] (when (valid?) (swap! calls conj (:id item)) {:head "published"}))))
+        approve #((:change! sync) owner (constantly true) {:action :schedule :id % :revision "grant"})
+        status #((:status sync) owner (first items))
+        tick (:tick! sync)]
+    (is (:changed (approve "a")))
+    (reset! fault :offline)
+    (tick)
+    (is (:unavailable? (status)))
+    (is (:error (approve "b")))
+    (reset! fault :before)
+    (swap! clock + 30000)
+    (tick)
+    (is (:storage-error? (status)))
+    (is (= (+ @clock 30000) (:next (status))))
+    (tick)
+    (is (= 3 @writes))
+    (is (empty? @calls))
+    (reset! fault :after)
+    (swap! clock + 30000)
+    (tick)
+    (is (:storage-error? (status)))
+    (is (= (+ @clock mirror-sync/interval) (:next (status))))
+    (is (empty? @calls))
+    (reset! fault nil)
+    (is (:changed (approve "b")))
+    (is (:changed (approve "c")))
+    (is (= #{"a" "b" "c"} (set (keys @saved))))
+    (swap! clock + mirror-sync/interval)
+    (let [queue (atom [])]
+      (tick #(swap! queue conj %))
+      (tick #(swap! queue conj %))
+      (is (= 2 (count @queue)))
+      (doseq [run @queue] (run))
+      (tick)
+      (is (= ["a" "b" "c"] (sort @calls)))
+      (is (nil? (:storage-error? (status)))))))
+
+(deftest resumable-private-mirrors-check-every-reused-revision
+  (let [root (.toFile (Files/createTempDirectory "resume" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        file (fn [id version] {:id id :name id :version version :folders [] :max-bytes 16})
+        rows (atom [(file "a" "1") (file "b" "1") (file "c" "1")])
+        stop (atom "c")
+        reads (atom []) checks (atom [])
+        live! (constantly true)
+        scan (fn [_]
+               {:rows @rows
+                :download! (fn [{:keys [id version]}]
+                             (when (= id @stop) (throw (ex-info "Interrupted" {})))
+                             (swap! reads conj [id version])
+                             (.getBytes (str id version) "UTF-8"))
+                :verify! (fn [{:keys [id]}]
+                           (swap! checks conj id)
+                           (when (= @stop :revoked) (throw (ex-info "Access ended" {}))))
+                :finish! #(if (= :finish @stop) (throw (ex-info "Source changed" {})) {:token "ok"})})
+        refresh #(mirror/refresh! host :original scan live!)
+        state #(#'mirror/with-store host :original (fn [{:keys [head cursor]}] [head cursor]))]
+    (try
+      (is (thrown? Exception (refresh)))
+      (is (= [nil nil] (state)))
+      (is (= [["a" "1"] ["b" "1"]] @reads))
+      (reset! stop :revoked)
+      (is (thrown? Exception (refresh)))
+      (is (= ["a" "b"] (sort @checks)))
+      (is (= [nil nil] (state)))
+      (reset! stop nil)
+      (reset! reads [])
+      (reset! checks [])
+      (swap! rows assoc 1 (file "b" "2"))
+      (let [original (refresh)
+            open #(mirror/preview host :original scan live! (:head %) "a")]
+        (is (= ["a"] @checks))
+        (is (= [["b" "2"] ["c" "1"]] @reads))
+        (is (= "a1" (:text (open original))))
+        ;; Interrupt after staging, then revert one edit and remove two
+        ;; others. None of their scratch bytes may enter the next commit.
+        (reset! rows [(file "a" "2") (file "b" "3") (file "d" "1") (file "e" "1")])
+        (reset! stop :finish)
+        (is (thrown? Exception (refresh)))
+        (is (= [(parse-uuid (:head original)) {:token "ok"}] (state)))
+        (reset! rows [(file "a" "1") (assoc (file "b" "3") :skipped :restricted) (file "d" "1")])
+        (reset! reads [])
+        (reset! checks [])
+        (reset! stop nil)
+        (let [result (refresh)]
+          (is (= ["d"] @checks))
+          (is (empty? @reads))
+          (is (= "a1" (:text (open result))))
+          (is (= "d1" (:text (mirror/preview host :original scan live! (:head result) "d"))))
+          (is (= 3 (#'mirror/with-store host :original (fn [{:keys [conn]}] (count (repo/tree conn :head))))))
+          (is (false? (:updated? (refresh))))
+          (mirror/refresh! host :other-grant scan live!)
+          (is (= [["a" "1"] ["d" "1"]] @reads))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest larger-mirror-inventories-stay-bounded
+  (let [row (fn [i] {:id (str i) :name (str i) :folders [] :max-bytes 1 :version "1"})
+        rows (mapv row (range 2500))
+        large (mapv #(assoc (row %) :max-bytes files/max-bytes) (range 64))]
+    (let [empty-name [(assoc (row 0) :name "")]
+          room (- 2097152 (alength ^bytes (#'mirror/encode empty-name)))
+          exact [(assoc (row 0) :name (.repeat "a" room))]]
+      (is (= 2097152 (alength ^bytes (#'mirror/encode exact))))
+      (is (thrown? Exception (#'mirror/inventory exact))))
+    (is (= 2500 (count (#'mirror/inventory rows))))
+    (is (thrown? Exception (#'mirror/inventory (conj rows (row 2500)))))
+    (is (= 64 (count (#'mirror/inventory large))))
+    (is (thrown? Exception (#'mirror/inventory (conj large (row 64)))))))
+
+(deftest mirror-metadata-checks-run-in-bounded-groups
+  (let [barrier (java.util.concurrent.CyclicBarrier. 8)
+        seen (atom [])
+        verify! (fn [row]
+                  (swap! seen conj row)
+                  (.await barrier 5 java.util.concurrent.TimeUnit/SECONDS))]
+    (#'mirror/verify-rows! verify! (constantly true) (range 16))
+    (is (= (range 8) (sort (take 8 @seen))))
+    (is (= (range 8 16) (sort (drop 8 @seen))))))
+
+(deftest unreadable-scratch-is-replaced-before-staging
+  (let [root (.toFile (Files/createTempDirectory "scratch" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        stop (atom true)
+        reads (atom 0)
+        scan (fn [_]
+               {:rows [{:id "a" :name "a" :folders [] :version "1" :max-bytes 3}]
+                :download! (fn [_] (swap! reads inc) (.getBytes "one" "UTF-8"))
+                :finish! #(if @stop (throw (ex-info "Interrupted" {})) {:token "ok"})})
+        live! (constantly true)
+        refresh #(mirror/refresh! host :test scan live!)
+        write! repo/write!]
+    (try
+      (is (thrown? Exception (refresh)))
+      (reset! stop false)
+      (let [result (with-redefs [repo/read-entry (fn [& _] (throw (ex-info "Missing blob" {})))
+                                 repo/write! (fn [conn path data]
+                                               (is (nil? (get (repo/worktree conn) path)))
+                                               (write! conn path data {}))]
+                     (refresh))]
+        (is (= 2 @reads))
+        (is (= "one" (:text (mirror/preview host :test scan live! (:head result) "a")))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

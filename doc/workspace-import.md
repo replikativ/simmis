@@ -209,6 +209,22 @@ you can add mirrors without changing the host configuration.
    one minute or when you leave Settings. Refresh again to reopen the
    list or see source changes.
 
+### Schedule private refreshes
+
+Under a saved mirror, open **Schedule private refreshes**. Confirm with
+your password or paired terminal. The first check is due immediately.
+The host then checks every 15 minutes for seven days, including after
+you sign out or restart the host. Settings shows the next check, expiry
+and last successful refresh. A failed attempt leaves the published
+version unchanged. Two different mirrors can refresh in the background
+at once. Additional checks wait for capacity. If the host loses access to
+stored approvals, it pauses scheduling and retries the read after 30 seconds.
+Check Settings again to confirm a start or stop after a storage error.
+
+Choose **Stop scheduled refresh** to cancel, including during a download.
+Disconnecting the account or removing the mirror ends the schedule.
+A new version stays private until you review it for a room.
+
 ### Multiple drives and accounts
 
 For example, add your work and consulting accounts in Settings. Choose
@@ -227,9 +243,20 @@ A failed refresh leaves the previous revision in storage. Every preview needs
 a matching current revision and a fresh provider check. A provider scan is
 not a transaction. Changes can take time to appear in the provider's API.
 
-The pilot allows 500 entries, a 2 MiB inventory, 256 MiB of selected content
-and five minutes per request including review. Individual download limits
-are the same as for imports. The host stages one file at a time. Those limits
+After an interruption, choose **Refresh private mirror** again or let the
+next scheduled check run. Simmis asks the provider for the current selection
+again. It can reuse complete encrypted files from the same mirror and grant
+when their revisions and formats still match. Partial files start over.
+No one can preview an unfinished version. The first refresh of a mirror
+from the earlier alpha re-downloads its files to bind each to its revision.
+
+The pilot allows 2,500 entries, a 2 MiB inventory, 1 GiB of selected content
+and five minutes per attempt including review. Provider listing limits
+still apply. The complete listing and final check must fit in each attempt.
+For Microsoft drives, direct metadata checks run up to eight at a time.
+Room reviews have one minute for source checks. Choose a smaller folder
+if repeated attempts time out. Individual download limits match imports. The host stages
+one file at a time. Those limits
 do not bound total disk usage. The host retains encrypted Geschichte history
 and can retain interrupted staging data. Protect the host key and profile.
 Use test data for which this retention is acceptable. Disconnecting ends
@@ -288,8 +315,8 @@ does not read the entire drive. On loss of access, previews fail closed.
 The Drive, Dropbox and Graph fixtures exercise code exchange, renewal, identity
 checks and downloads through the production adapters. Use test accounts to
 verify your deployment. The test transports cannot be selected
-from the browser or host configuration. Scheduled refresh, history browsing,
-controlled sharing and revision-bound reads for Runs remain planned.
+from the browser or host configuration. History browsing and revision-bound
+reads for Runs remain planned.
 
 ### Verify Drive on a test deployment
 

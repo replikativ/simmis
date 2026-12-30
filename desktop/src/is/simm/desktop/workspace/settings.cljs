@@ -614,6 +614,32 @@
         (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) rooms))
       (el/button {:type "submit"} "Review room access"))))
 
+(defn- mirror-schedule [{:keys [schedule password?]} send!]
+  (cond
+    (:unavailable? schedule)
+    (el/p {:role "status"} "Schedule storage unavailable. Refreshes paused until the host can read approvals.")
+    schedule
+    (let [{:keys [until approval failed? last-success next storage-error?]} schedule]
+      (el/div {}
+        (el/p {} (str "Every 15 minutes until " (.toLocaleString (js/Date. until))
+                      (if (< next until)
+                        (str ". Next check due " (.toLocaleString (js/Date. next)))
+                        ". No further checks due")
+                      (when storage-error? ". Could not save schedule progress. Will retry.")
+                      (when last-success (str ". Last refreshed " (.toLocaleString (js/Date. last-success))))
+                      (when failed? ". Last attempt failed. Will retry.")))
+        (el/button {:on-click #(send! {:action :schedule :stop approval})} "Stop scheduled refresh")))
+    :else
+    (el/element :details {}
+      (el/element :summary {} "Schedule private refreshes")
+      (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. New versions stay private and end any room access to earlier versions.")
+      (el/form {:class "settings-rename"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! (confirmation event {:action :schedule})))}
+        (when password? (confirm-password))
+        (el/button {:type "submit"} "Start scheduled refresh")))))
+
 (defn- file-mirrors [offers rooms reply dispatch!]
   (el/section {}
     (el/strong {} "Private file mirrors")
@@ -632,6 +658,7 @@
               (when (:password? item) (confirm-password))
               (el/button {:type "submit" :class "thread-action" :disabled (boolean (:pending reply))}
                 "Refresh private mirror"))
+            (mirror-schedule item send!)
             (el/button {:disabled (boolean (:pending reply))
                         :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
                                      (send! {:action :forget}))}

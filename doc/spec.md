@@ -253,10 +253,13 @@ added there.
   and chooses each location in Settings. Bind
   each choice to the owner and current permission. Saving a selection
   downloads no files. Removing it ends access through that mirror.
-  The owner confirms each refresh as in R16. Keep
+  The owner confirms each manual refresh as in R16, or a schedule under R19. Keep
   encrypted versions in a separate Geschichte repository. Publish a complete
   inventory with explicit skips and its checkpoint together. Interrupted
-  work cannot replace the head. Follow file IDs across renames and remove
+  work cannot replace the head. A newly authorized attempt may reuse complete
+  encrypted downloads only for the same grant, selection, file, representation
+  and revision after rechecking the current source. Drop stale work on
+  removal, restriction or reversion. Follow file IDs across renames and remove
   missing or restricted content from the current tree. Check the session,
   grant and source again for each preview. Never serve a previous revision
   or fall back to cached data on failure. Disconnect closes the mirror.
@@ -288,6 +291,10 @@ added there.
   `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
   `session_test/private-file-previews-leave-with-settings`,
   `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
+  `workspace_google_test/resumable-private-mirrors-check-every-reused-revision`,
+  `workspace_google_test/larger-mirror-inventories-stay-bounded`,
+  `workspace_google_test/mirror-metadata-checks-run-in-bounded-groups`,
+  `workspace_google_test/unreadable-scratch-is-replaced-before-staging`,
   `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
   `workspace_google_test/file-services-follow-the-same-private-history`,
   `workspace_google_test/connected-import-makes-a-draft`
@@ -312,6 +319,20 @@ added there.
   `workspace_google_test/a-mirror-listing-checks-each-disclosed-name`,
   `workspace_google_test/instance-connectors-isolate-people`,
   `session_test/shared-file-previews-leave-with-the-room`
+
+* **R19** A person can approve automatic private refreshes for one saved
+  mirror through R16. Check every 15 minutes for seven days, including
+  after sign-out or restart. Keep the instruction and progress encrypted.
+  Show the owner when the next attempt is due, the last successful refresh
+  and any failure. Pause scheduling if stored approvals cannot be read.
+  Do not replace an unreadable roster. Recheck the selection and grant while reading
+  and before publishing. Withdrawal during a refresh prevents publication.
+  Expiry, disconnection, suspension or removal ends the schedule. Never
+  reuse it after reconnection. A new version remains private and ends
+  approval for the previous one under R18. No scheduled write back.
+  `workspace_google_test/schedule-storage-recovery-and-independent-workers`,
+  `workspace_google_test/approved-mirror-refresh-resumes-and-cancels`,
+  `workspace_google_test/instance-connectors-isolate-people`
 
 ## Pages and blocks
 
@@ -1073,7 +1094,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
-| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

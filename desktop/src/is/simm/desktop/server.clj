@@ -23,6 +23,7 @@
             [is.simm.desktop.connectors :as connectors]
             [is.simm.desktop.file-import :as file-import]
             [is.simm.desktop.file-mirror :as file-mirror]
+            [is.simm.desktop.mirror-sync :as mirror-sync]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.git-sync :as git-sync]
@@ -925,6 +926,7 @@
                                   (:worlds host)))
           host (connections/start! host executor)
           host (mail-sync/start! host executor)
+          host (mirror-sync/start! host executor)
           host (assoc host :delivery (mail-delivery/service host))
           host (cond-> host
                  (:account-mail host)
@@ -940,6 +942,7 @@
       (try
         (ready! (.getPort (.getAddress server)))
         (finally
+          (when-let [stop! (get-in host [:mirrors :sync :stop!])] (stop!))
           (when-let [stop! (get-in host [:mail-sync :stop!])] (stop!))
           (connections/stop! host)
           (reset! (:sessions host) {})

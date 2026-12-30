@@ -79,7 +79,7 @@
           (doseq [entry entries]
             (check (and (string? (:path_lower entry)) (str/starts-with? (:path_lower entry) prefix))))
           (let [nodes (reduce apply-entry nodes entries)]
-            (check (<= (count nodes) 500))
+            (check (<= (count nodes) 2500))
             (if has_more
               (recur cursor nodes (conj seen token))
               {:token cursor :nodes nodes})))))))

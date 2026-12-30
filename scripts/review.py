@@ -77,6 +77,11 @@ def show(tty, review):
             field("File", row)
         print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
         return "Type SHARE to allow this room to read these files", "SHARE"
+    if review["action"] == "mirror-sync-v1":
+        for name in ("provider", "address", "label", "selection", "minutes", "days"):
+            field(name, review[name])
+        print("Refresh this private mirror after sign-out and restart. New versions end prior room access.", file=tty)
+        return "Type SCHEDULE to enable automatic refresh", "SCHEDULE"
     if review["action"] == "file-mirror-v1":
         for name in ("provider", "address", "label", "selection"):
             field(name, review[name])
