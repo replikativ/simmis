@@ -69,3 +69,33 @@ tests:
           - exp_labels: {instance: a, severity: today, phase: due}
             exp_annotations: {summary: "A scheduled activity on a remains overdue. Check the room clock."}
       - {eval_time: 6m, alertname: ScheduleOverdue, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'simmis_dispatch_oldest_seconds{instance="a"}'
+        values: '0 6 7 8 0'
+      - series: 'simmis_pool_refusals_total{instance="a"}'
+        values: '0+1x7 7+0x6'
+      - series: 'simmis_pool_refusals_total{instance="b"}'
+        values: '0 1+0x12'
+      - series: 'simmis_diagnostics_disk_free_bytes{instance="b"}'
+        values: '50000000+0x6 90000000'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: RoomDispatchDelayed, exp_alerts: []}
+      - eval_time: 3m
+        alertname: RoomDispatchDelayed
+        exp_alerts:
+          - exp_labels: {instance: a, severity: now}
+            exp_annotations: {summary: "Room work on a keeps waiting for a worker. Check CPU throttling and thread dumps."}
+      - {eval_time: 4m, alertname: RoomDispatchDelayed, exp_alerts: []}
+      - eval_time: 7m
+        alertname: MachinePoolBusy
+        exp_alerts:
+          - exp_labels: {instance: a, severity: today}
+            exp_annotations: {summary: "Machine slots on a repeatedly refused work. Check resident accounts."}
+      - {eval_time: 12m, alertname: MachinePoolBusy, exp_alerts: []}
+      - eval_time: 6m
+        alertname: DiagnosticSpaceLow
+        exp_alerts:
+          - exp_labels: {instance: b, severity: today}
+            exp_annotations: {summary: "Less than one journal segment fits on the diagnostic volume of b."}
+      - {eval_time: 7m, alertname: DiagnosticSpaceLow, exp_alerts: []}

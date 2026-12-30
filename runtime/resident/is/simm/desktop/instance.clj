@@ -67,6 +67,7 @@
    `operations/invoke!` takes. Options:
    :organization  its database, by default the one of the Dvergr home
    :wake!         called with a person's id when something they see changed
+   :room-dispatch?  share Spindel dispatch across rooms, one account per room
    :draft-checks  approved local checkers by [room-id memory-id path]
    :credit :allowance  what a new instance starts with, in microdollars: the
                   company's credit and what each person may spend of it a month
@@ -100,7 +101,7 @@
                         (add-assistant! base room desk)
                         (start-model! base room desk)
                         (ready! desk))))))]
-          (rooms/with-registry path base with-desk
+          (rooms/with-registry path (assoc base :room-dispatch? (:room-dispatch? options)) with-desk
             (fn [registry]
               (let [host (merge base registry)]
                 (doseq [room (organization/rooms @organization)] (ops/open-room! host (:id room)))

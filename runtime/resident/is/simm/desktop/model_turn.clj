@@ -271,6 +271,11 @@
                      (assoc % :phase phase :since-ns (System/nanoTime))
                      %))))
 
+(defn- stage! [host run stage elapsed-ns]
+  (phase! host run (if elapsed-ns :execute stage))
+  (when elapsed-ns
+    (metrics/observe! :simmis_run_stage_seconds {:stage stage} (/ elapsed-ns 1e9))))
+
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
   (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
     (phase! host run :publish)
@@ -532,6 +537,7 @@
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
                         nil nil {:id id :allocation (allowance/draw-policy control)
                                  :guidance-ready? (:guidance-ready? @(:active (:models host)))
+                                 :on-stage (operation/named ::stage (partial stage! host (:run turn)))
                                  :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
                                  :on-text (operation/named ::preview (partial preview! host (:run turn)))
                                  :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]

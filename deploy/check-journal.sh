@@ -17,6 +17,7 @@ SH
 compose a exec -T simmis bash -ec 'test "$(stat -f -c %T /data/journal)" = tmpfs; dd if=/dev/zero of=/data/journal/fill bs=4096 count=2050 || test "$(stat -c %s /data/journal/fill)" = 8388608'
 signal a dropped | tee "$lab/loss"
 grep -qx 'simmis_diagnostics_dropped_total 1' "$lab/loss"
+grep -qx 'simmis_diagnostics_disk_free_bytes 0' "$lab/loss"
 probe a "$(cat /proc/sys/kernel/random/uuid)" >/dev/null
 signal b written | tee "$lab/other"
 grep -qx 'simmis_diagnostics_written_total 1' "$lab/other"
@@ -25,6 +26,7 @@ probe b "$(cat /proc/sys/kernel/random/uuid)" >/dev/null
 compose a exec -T simmis rm /data/journal/fill
 signal a written | tee "$lab/recovered"
 grep -qx 'simmis_diagnostics_written_total 1' "$lab/recovered"
+grep -Eq '^simmis_diagnostics_disk_free_bytes [1-9][0-9]*$' "$lab/recovered"
 for project in a b; do
   if [[ -n ${SIMMIS_TEST_JOURNALS:-} ]]; then
     mkdir -m700 "$SIMMIS_TEST_JOURNALS/$project"

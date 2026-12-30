@@ -18,6 +18,7 @@ services:
     network_mode: none
     restart: "no"
     environment:
+      SIMMIS_ROOM_DISPATCH: "1"
       SIMMIS_HEAP: 1280m
       SIMMIS_PROCESSORS: "1"
       JAVA_TOOL_OPTIONS: "-XX:TieredStopAtLevel=1"
@@ -71,7 +72,14 @@ curl -fsS "$url/health/ready" >/dev/null
 test "$(cat /sys/fs/cgroup/machines/memory.max)" = 536870912
 test "$(cat /sys/fs/cgroup/machines/cpu.max)" = '50000 100000'
 test "$(cat /sys/fs/cgroup/cpu.max)" = '100000 100000'
-curl -fsS -H "Authorization: Bearer $SIMMIS_METRICS_TOKEN" "$url/prometheus" | grep -x 'simmis_memory_limit_bytes 2415919104' >/dev/null
+metrics=$(curl -fsS -H "Authorization: Bearer $SIMMIS_METRICS_TOKEN" "$url/prometheus")
+grep -qx 'simmis_memory_limit_bytes 2415919104' <<<"$metrics"
+grep -qx 'simmis_pool_memory_limit_bytes 536870912' <<<"$metrics"
+grep -q '^simmis_dispatch_queued ' <<<"$metrics"
+grep -Fxq 'simmis_cpu_limit_cores{scope="pool"} 0.5' <<<"$metrics"
+if [[ -n ${SIMMIS_POOL_SLOTS:-} ]]; then
+  grep -qx "simmis_pool_slots $SIMMIS_POOL_SLOTS" <<<"$metrics"
+fi
 post() {
   curl -fsS -H 'Content-Type: application/edn' -H "Origin: $url" -H "Authorization: Bearer ${token:-}" --data-binary @- "$url/$1"
 }

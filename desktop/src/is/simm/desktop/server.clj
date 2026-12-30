@@ -1020,6 +1020,7 @@
    Nobody can use a paid model without credit."
   []
   {:luna? (= "1" (System/getenv "SIMMIS_LUNA"))
+   :room-dispatch? (= "1" (System/getenv "SIMMIS_ROOM_DISPATCH"))
    :models (models/configured (System/getenv "SIMMIS_MODELS"))
    :preferences (setting "SIMMIS_AGENT_MODELS"
                          #(and (map? %) (every? (set agents/personas) (keys %)) (every? string? (vals %)))
@@ -1029,7 +1030,7 @@
 
 (defn- keep-programs!
   "Run the programs of rooms in gVisor, where they go on after a command, if SIMMIS_MACHINES has what
-   `ableger.dvergr/open!` takes, and the directory of `:images` (deploy/add-image.sh). Answers with what ends that."
+   `ableger.dvergr/open!` takes, and the directory of `:images` (deploy/add-image.sh). Return sampling and shutdown hooks."
   []
   (if-let [options (setting "SIMMIS_MACHINES" #(and (map? %) (every? string? (map % [:runsc :store :cgroup])))
                             "a map with the paths :runsc, :store and :cgroup")]
@@ -1037,8 +1038,9 @@
                     (throw (ex-info "SIMMIS_MACHINES needs the Ableger library, see the alias :machines" {})))
           {:keys [close!] :as keeper} (open! (dissoc options :images))]
       (programs/keep-in! (assoc keeper :images (:images options)))
-      (fn [] (programs/keep-in! nil) (close!)))
-    (fn [])))
+      {:close! (fn [] (programs/keep-in! nil) (close!))
+       :pool-stats (:pool keeper) :machine-group (:cgroup options)})
+    {:close! (fn [])}))
 
 (defn- address
   "The public address, when a proxy serves this instance under another name."
@@ -1078,7 +1080,7 @@
         stop (promise)
         closed (promise)
         observer (health/observe! metrics-token (System/getenv "SIMMIS_DIAGNOSTICS_DIR"))
-        end-programs! (try (keep-programs!) (catch Throwable t ((:stop! observer)) (throw t)))]
+        machines (try (keep-programs!) (catch Throwable t ((:stop! observer)) (throw t)))]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. ^Runnable (fn [] (deliver stop true) @closed)))
     (try
@@ -1146,6 +1148,9 @@
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
                                   :health (health/service path {:diagnostic-stats (:stats observer)
+                                                               :machine-group (:machine-group machines)
+                                                               :pool-stats (:pool-stats machines)
+                                                               :dispatch-stats (:dispatch-stats instance)
                                                                :sessions sessions :streams streams :desks (:desks instance)} metrics-token)})
                           (parse-long port)
                           (fn [bound]
@@ -1158,7 +1163,7 @@
       (println "Simmis desktop closed")
       (flush)
       (finally
-        (try (end-programs!)
+        (try ((:close! machines))
              (finally
                (try ((:stop! observer))
                     (finally (deliver closed true)))))))))

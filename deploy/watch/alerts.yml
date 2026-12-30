@@ -18,6 +18,21 @@ groups:
         for: 10m
         labels: {severity: today}
         annotations: {summary: "There are no measurements of {{ $labels.instance }}"}
+      - alert: RoomDispatchDelayed
+        expr: simmis_dispatch_oldest_seconds > 5
+        for: 2m
+        labels: {severity: now}
+        annotations: {summary: "Room work on {{ $labels.instance }} keeps waiting for a worker. Check CPU throttling and thread dumps."}
+      - alert: MachinePoolBusy
+        expr: increase(simmis_pool_refusals_total[5m]) > 0
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "Machine slots on {{ $labels.instance }} repeatedly refused work. Check resident accounts."}
+      - alert: DiagnosticSpaceLow
+        expr: simmis_diagnostics_disk_free_bytes < 64 * 1024^2
+        for: 5m
+        labels: {severity: today}
+        annotations: {summary: "Less than one journal segment fits on the diagnostic volume of {{ $labels.instance }}."}
       - alert: DiagnosticWriterStopped
         expr: simmis_diagnostics_up == 0
         for: 2m

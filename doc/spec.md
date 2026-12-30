@@ -1164,8 +1164,13 @@ What makes a simulation something that others can build on:
   restart. `room_memory_test/programs-have-a-limit-of-their-own` checks room limits.
   On the server, each room asks Spindel to yield between work items after 5 ms, even before
   the item budget is spent. A single callback can run longer. This sets no latency guarantee.
-  The pressure test checks per-account CPU and memory ceilings. It does not establish a bound
-  on waiting time for a room when all slots are occupied.
+  An instance can opt into Spindel's round-robin JVM dispatcher. Allocate one executor account
+  when opening each room, keep it for its forks and close the dispatcher after all owners join.
+  It orders worker entry. Inline turns, machine slots and monetary accounts remain independent.
+  `scheduling_test/a-fork-submits-through-its-rooms-account`, `scheduling_test/queued-until-entry`.
+  The pressure test checks per-account CPU and memory ceilings, refuses a third account while
+  both slots are busy, and checks the occupancy and refusal counters on both instances. It does
+  not establish a bound on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
@@ -1187,8 +1192,11 @@ What makes a simulation something that others can build on:
   (using the recorded result time), and lateness from the effective schedule including idle wakeups.
   A source read is outstanding only on the clock performing it. A lost result never restarts a read.
   `server_test/outstanding-work-has-bounded-labels`, `automation_test/scheduled-waits`.
-  **Gap:** the execution phase includes model transport and tools. Dvergr does not signal those
-  boundaries separately here.
+  During execution, distinguish Dvergr's tracked model calls, individual tool executions and
+  checkpoint attempts of the top-level Run. Time each to exit including errors. Measurement
+  cannot turn a completed call into a retry. Count pending dispatcher submissions until entry.
+  Report kernel pressure separately for the instance and machine pool, and slot occupancy
+  and refusals from Ableger's admission state. `server_test/instance-and-machine-pressure`.
 * **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
@@ -1199,7 +1207,8 @@ What makes a simulation something that others can build on:
 * **O8** An instance can keep a local diagnostic journal on a separate volume. The journal
   receives selected fields from the existing log handler. It excludes message text and arbitrary
   event data. If enabled, its health and losses appear in the measurements without Run ids.
-  It is best effort and never determines settlement or recovery. `diagnostics_test/independent-journals`.
+  Sample queue capacity and usable space on the journal volume independently of the data disk.
+  The journal is best effort and never determines settlement or recovery. `diagnostics_test/independent-journals`.
 
 ## One mechanism for each concern
 

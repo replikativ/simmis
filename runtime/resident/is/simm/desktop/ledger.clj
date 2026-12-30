@@ -81,7 +81,8 @@
                                       :id (hasch/uuid [::scratch profile])})]
                       (when-not (dh/database-exists? cfg) (dh/create-database cfg))
                       (dh/connect cfg)))
-          w (ctx/world {:slice-ms 5})
+          w (ctx/world (cond-> {:slice-ms 5}
+                         (:room-executor! host) (assoc :executor ((:room-executor! host)))))
           room (volatile! nil)]
       (try
         (vreset! room (provision! w conn profile room-id title scratch directory incarnation host))

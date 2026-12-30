@@ -22,6 +22,13 @@ pair() {
   wait "$child"
   cat "$lab"/{a,b}.out
 }
+check_pool() {
+  compose "$1" exec -T simmis bash -se -- "$2" "$3" <<'SH'
+metrics=$(curl -fsS -H "Authorization: Bearer $SIMMIS_METRICS_TOKEN" http://127.0.0.1:47295/prometheus)
+grep -x "simmis_pool_occupied $1" <<<"$metrics"
+grep -x "simmis_pool_refusals_total $2" <<<"$metrics"
+SH
+}
 echo "Baseline A and B"
 pair
 trial a guest >"$lab/guest" & guest_pid=$!
@@ -33,11 +40,19 @@ pressure() {
     done
     (( count >= 2 ))'
 }
-for _ in {1..90}; do pressure && break; sleep 1; done
+for _ in {1..90}; do
+  pressure && break
+  if ! kill -0 "$guest_pid" 2>/dev/null; then cat "$lab/guest"; exit 1; fi
+  sleep 1
+done
 pressure
+trial a refuse
+check_pool a 2 1
+check_pool b 0 0
 echo "Two guests on A, writes on A and B"
 pair
 pressure
 wait "$guest_pid"
 cat "$lab/guest"
+check_pool a 0 1
 compose a exec -T simmis cat /sys/fs/cgroup/machines/cpu.stat
