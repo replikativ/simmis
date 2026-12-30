@@ -28,6 +28,7 @@
     (is (= [false true] (map :room-call? (:events view))))
     (is (not (re-find #"Do not disclose|company.invalid|second" (pr-str snapshot))))
     (is (empty? (:events (calendar/project snapshot (period/coordinates {:date "2026-04-03"}) now))))
+    (is (= 10 (:remaining-ms (calendar/project snapshot interval (+ now 599990)))))
     (is (:unavailable? (calendar/project snapshot interval (+ now 600001))))
     (is (:partial? (calendar/project snapshot (period/coordinates {:date "2026-04-01" :level "year"}) now)))
     (is (= ["Busy" "Busy"] (map :title (:events (google-calendar/observe fetch (select-keys selection [:calendar]) now)))))

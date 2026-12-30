@@ -4,7 +4,9 @@
             [is.simm.desktop.workspace.layout :as panes]))
 
 (defn forget-sources [state]
-  (update state :enquiries dissoc :room-mail :external))
+  (cond-> (update state :enquiries dissoc :room-mail :external)
+    (get-in state [:enquiries :activity :data :schedule])
+    (update-in [:enquiries :activity :data] dissoc :schedule)))
 
 (defn change-window [state pane window]
   (-> state

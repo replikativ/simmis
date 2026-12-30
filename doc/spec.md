@@ -218,7 +218,8 @@ added there.
   A connection alone starts no work and shares nothing. Checking it verifies the
   same account and permission. Removing access here, changing identity or permission,
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
-  A private mail sync (R13) can use a matching read connection by separate approval.
+  A private mail sync (R13) or a shared team calendar (R11) can use a matching
+  read connection by separate approval.
   Each real reply (E9) still needs its own review and separate sending permission.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers

@@ -166,7 +166,8 @@
               ((:subscribe! transport) (:token @link) (if (get-in @state [:enquiries :directory]) (session/interests @state) {})
                (fn [result]
                  (js/clearTimeout @source-expiry)
-                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)]))]
+                 (when-let [limits (seq (keep :remaining-ms [(:room-mail result) (:external result)
+                                                             (get-in result [:activity :data :schedule])]))]
                    ;; The provider's freshness limit can precede the next poll.
                    ;; Drop the projection even when the server cannot be reached.
                    (reset! source-expiry

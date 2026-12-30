@@ -30,6 +30,7 @@
             [is.simm.desktop.operations :as operations]
             is.simm.desktop.live-test
             is.simm.desktop.camera-test
+            [is.simm.desktop.room-calendar :as calendar]
             is.simm.desktop.room-calendar-test
             is.simm.desktop.drive-import-test
             [is.simm.desktop.mail :as mail]
@@ -1359,6 +1360,7 @@
         answer (atom :id)
         opened (promise)
         release (promise)
+        completed (promise)
         attempts (atom 0)
         owner #(str (:id (organization/account @% "ada@example.invalid")))
         account (fn [conn] {:person (owner conn) :provider :example :address "Scheduling"})
@@ -1409,7 +1411,10 @@
                              (is (= ["team-calendar-v1" "planning" "Operations" true]
                                     ((juxt :action :calendar :room :titles?) review)))
                              id))
-            (is (:changed (start)))
+            (let [schedule! @#'calendar/schedule!]
+              (with-redefs [calendar/schedule! (fn [workers refresh!]
+                                                 (schedule! workers #(do (refresh!) (deliver completed true))))]
+                (is (:changed (start)))))
             (is (= {:calendar "planning" :titles? true} (deref opened 5000 nil)))
             (let [stop {:room room :stop (:sharing (settings post ada))}]
               (is (:changed (change ada stop)))
@@ -1419,12 +1424,21 @@
                 (when-not (get-in view [:settings :calendars room :observed])
                   (is (get-in (post "/observe" ada {:cursor (:cursor view)}) [:settings :calendars room :observed]))))
               (deliver release true)
+              (is (true? (deref completed 5000 false)))
               (is (:error (change ada stop))))
             (is (= :denied (:error (post "/command" kim request))))
             (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
             (is (nil? (settings post kim)))
             (is (= ["Design"] (mapv :title (:events (schedule post kim)))))
             (is (not (re-find #"Scheduling|planning" (pr-str (schedule post kim)))))
+            (testing "the schedule expires while assembling the rest of the timeline"
+              (let [elapsed (atom 0) fresh? @#'calendar/fresh? project calendar/project]
+                (with-redefs [calendar/fresh? (fn [snapshot now] (fresh? snapshot (+ now @elapsed)))
+                              calendar/project (fn [& args]
+                                                 (let [view (apply project args)]
+                                                   (reset! elapsed 600001)
+                                                   view))]
+                  (is (= :changed (:error (post "/command" kim request)))))))
             (is (:error (change kim {:room room :stop (:sharing (settings post ada))})))
             (is (:changed (account! (assoc (select-keys (item) [:id :revision]) :action :remove))))
             (is (nil? (schedule post kim)))

@@ -809,3 +809,9 @@
                                  [:editors :file :program])))
     (is (= preview (get-in (session/finish-command state cmd {:error :unavailable} true)
                            [:editors :file :program])))))
+
+(deftest resync-forgets-only-the-external-part-of-a-timeline
+  (let [local {:enquiries {:activity {:data {:journal ["local"]}}}}
+        shown (assoc-in local [:enquiries :activity :data :schedule] {:events [{:title "Planning"}]})]
+    (is (= local (session/forget-sources shown)))
+    (is (= local (session/forget-sources local)))))

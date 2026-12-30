@@ -4,18 +4,21 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.trusted-review :as review])
-  (:import [java.util.concurrent Executors ScheduledFuture TimeUnit]))
+  (:import [java.util.concurrent Executors ScheduledExecutorService ScheduledFuture TimeUnit]))
+
+(def ^:private max-age-ms 600000)
 
 (defn- fresh? [snapshot now]
-  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) 600000)))
+  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) max-age-ms)))
 
 (defn project [snapshot interval now]
   (if (fresh? snapshot now)
     (let [start (max (:from interval) (:from snapshot))
           end (min (:until interval) (:until snapshot))
           events (take 201 (filter #(and (< (:from %) end) (> (:until %) start)) (:events snapshot)))]
-      {:observed (:observed snapshot) :partial? (or (> (count events) 200)
-                                                   (> start (:from interval)) (< end (:until interval)))
+      {:observed (:observed snapshot)
+       :remaining-ms (- max-age-ms (- now (:observed snapshot)))
+       :partial? (or (> (count events) 200) (> start (:from interval)) (< end (:until interval)))
        :events (if (< start end) (vec (take 200 events)) [])})
     {:unavailable? true}))
 
@@ -38,6 +41,9 @@
 (defn- audience [db owner room]
   (try (org/room-audience db (parse-uuid owner) (parse-uuid room) :members)
        (catch clojure.lang.ExceptionInfo _ nil)))
+
+(defn- schedule! [^ScheduledExecutorService workers refresh!]
+  (.scheduleWithFixedDelay workers ^Runnable refresh! 0 300 TimeUnit/SECONDS))
 
 (defn service
   "The host offers a fixed calendar and disclosure options. The browser can
@@ -82,7 +88,7 @@
                         (wake!)))))))
             (start! [room approval]
               (let [id (str (random-uuid))
-                    task (.scheduleWithFixedDelay workers ^Runnable #(refresh! room id) 0 300 TimeUnit/SECONDS)]
+                    task (schedule! workers #(refresh! room id))]
                 (swap! states assoc room {:id id :approval approval :task task})
                 (wake!)
                 {:changed true}))

@@ -531,9 +531,10 @@
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp"} uri) (active host token)))
         calendar-request (case uri "/observe" (:activity data) "/command" data nil)
+        calendar? (and (:calendars host) (= :calendar (:op calendar-request)))
         version #(cond-> {:directory (ops/directory-version host)
                            :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
-                   (and (:calendars host) (= :calendar (:op calendar-request)))
+                   calendar?
                    (assoc :schedule ((get-in host [:calendars :version]) (:room calendar-request)))
                    (= uri "/observe")
                    (assoc :controlled (controlled-mail/observations host signed-in data)
@@ -673,8 +674,10 @@
       (respond
         (locking fence
           (when-let [{:keys [actor mcp]} (active host token)]
+            ;; Time alone can expire a schedule while the journal is being read.
+            (when calendar? (vreset! cut (version)))
             (let [result (run actor mcp)]
-              (vreset! cut (version))
+              (when-not @cut (vreset! cut (version)))
               result)))))))
 
 (defn- world-source
