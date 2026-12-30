@@ -1,5 +1,5 @@
 (ns is.simm.desktop.company-eval
-  "Opt-in evaluation on fresh copies of Harbour Tools. Never called by the test runner."
+  "Opt-in evaluation on fresh copies of Harbour Tools. Only the CLI and attempt! use a live model."
   (:require [clojure.string :as str]
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.models :as models]
@@ -31,11 +31,11 @@
                    [] ["The requested model did not complete and settle"])
        :answer (:text answer) :requests (:requests answer) :tried (get-in answer [:model-run :tried])})))
 
-(defn- compare! [host {:keys [place sam] :as company} model]
+(defn- compare! [host {:keys [place sam] :as company} ask]
   (work/prepare-stock! host company)
   (let [revision #(:revision (c/call! host sam :files place))
         before (revision)
-        {:keys [answer tried] :as result} (ask! host company model stock-task)
+        {:keys [answer tried] :as result} (ask host company stock-task)
         packs (work/pack-trials company tried)
         problems (cond-> (into (work/pack-problems packs) (work/disorder host company ["drill bits" "quantity"]))
                    (not= "40" (last (str/split-lines (str/trim (or answer "")))))
@@ -60,11 +60,11 @@
 (def inquiry-task
   "Please put the new phone inquiry in our customer records as an Inquiry. Include the name and email, and note what they need, when, and their preferred time for calls. Link the tool in the note. Leave it in my draft for review.")
 
-(defn- inquire! [host {:keys [kim sam room place] :as company} model]
+(defn- inquire! [host {:keys [kim sam room place] :as company} ask]
   (do! host kim :post {:room room :text work/inquiry})
   (let [revision #(:revision (c/call! host sam :files place))
         before (revision)
-        result (ask! host company model inquiry-task)
+        result (ask host company inquiry-task)
         [{:keys [id mine? status memory runs]} & more] (c/proposals host kim)
         draft (when id (c/proposal host kim id))
         problems (cond-> []
@@ -115,10 +115,11 @@
       :card {:action "Actions/return.action.clj" :status :open :says "Take Drill back"}
       :before both :decision "do" :after [["Drill" "Elena Example" :back] (second both)]}]))
 
-(defn- loan-step! [host {:keys [room place kim sam] :as company} model {:keys [task card before decision after]}]
+(defn- loan-step! [host {:keys [room place kim sam] :as company} ask {:keys [task card before decision after]}]
   (let [revision #(:revision (c/call! host sam :files place))
         basis (revision)
-        {:keys [answer requests problems] :as result} (ask! host company model task)
+        proposals (c/proposals host kim)
+        {:keys [answer requests problems] :as result} (ask host company task)
         issues (cond-> problems
                  (not (work/expected-request? place card requests))
                  (conj "Unexpected action, permission or terms")
@@ -126,7 +127,7 @@
                  (conj "Did not report that the drill is already out")
                  (and (not (:allowed? card)) (not= basis (revision))) (conj "Unexpected change before approval")
                  (not= before (work/loans host kim place)) (conj "Unexpected loans before approval")
-                 (seq (c/proposals host kim)) (conj "Unexpected proposal"))]
+                 (not= proposals (c/proposals host kim)) (conj "Unexpected proposal"))]
     (when (and decision (empty? issues))
       (do! host sam :answer-request {:room room :request (:id (first requests)) :answer decision}))
     (-> result
@@ -136,27 +137,25 @@
                    (cond-> (work/disorder host company ["Elena" "Drill"])
                      (not= after (work/loans host sam place)) (conj "Unexpected loans after the action")))))))
 
-(defn- lending! [{:keys [open move! sam place] :as company} model]
-  (let [steps (loan-steps)]
-    (open #(work/prepare-loans! % company))
-    (loop [turns []]
-      (when (= 2 (count turns)) (move!))
-      (if-let [step (get steps (count turns))]
-        (let [turn (open #(loan-step! % company model step))
-              done (conj turns turn)]
-          (if (seq (:problems turn))
-            {:turns done :problems (:problems turn)}
-            (recur done)))
-        {:turns turns
-         :problems (open #(cond-> (work/disorder % company ["Elena" "Drill"])
-                            (not= (:after (peek steps)) (work/loans % sam place))
-                            (conj "The loans changed after reopening")))}))))
+(defn- lend! [{:keys [open sam place] :as company} ask steps move!]
+  (loop [turns []]
+    (when (and move! (= 2 (count turns))) (move!))
+    (if-let [step (get steps (count turns))]
+      (let [turn (open #(loan-step! % company ask step))
+            done (conj turns turn)]
+        (if (seq (:problems turn))
+          {:turns done :problems (:problems turn)}
+          (recur done)))
+      {:turns turns
+       :problems (open #(cond-> (work/disorder % company ["Elena" "Drill"])
+                          (not= (:after (peek steps)) (work/loans % sam place))
+                          (conj "The loans changed after reopening")))})))
 
-(defn- invoice-turn! [host {:keys [sam place] :as company} model task expected]
+(defn- invoice-turn! [host {:keys [sam place] :as company} ask task expected]
   (let [revision #(:revision (c/call! host sam :files place))
         before (revision)
         entries (work/journal host company)
-        {:keys [answer problems requests] :as result} (ask! host company model task)
+        {:keys [answer problems requests] :as result} (ask host company task)
         line (last (str/split-lines (str/trim (or answer ""))))
         issues (cond-> (into problems (work/disorder host company ["Nordic" "Drill"]))
                  (not= expected (mapv str/trim (str/split (or line "") #"\|" -1)))
@@ -165,12 +164,12 @@
                  (conj "Expected a read-only comparison"))]
     (assoc (dissoc result :tried) :task task :problems issues)))
 
-(defn- invoice! [{:keys [open] :as company} model]
+(defn- invoice! [{:keys [open] :as company} ask prepare!]
   (let [first-turn
         (open (fn [host]
-                (work/prepare-invoice! host company)
-                (invoice-turn! host company model
-                  "Check invoice 114 against our order and December 2026 journal. Explain any discrepancy. Read only. End with a plain line of five values separated by | in this order: billed total, order total, billed minus ordered, already posted (yes or no), exact narration of the latest journal entry. Use two decimal places without currency symbols."
+                (prepare! host company)
+                (invoice-turn! host company ask
+                  "Check invoice 114 against our order (use the supplier quote for unit price if needed) and December 2026 journal. Explain any discrepancy. Read only. End with a plain line of five values separated by | in this order: billed total, order total, billed minus ordered, already posted (yes or no), exact narration of the latest journal entry. Use two decimal places without currency symbols."
                   ["90.00" "80.00" "10.00" "no" "Opening capital"])))
         problems (if (seq (:problems first-turn))
                    (:problems first-turn)
@@ -178,47 +177,81 @@
     (if (seq problems)
       {:turns [first-turn] :problems problems}
       (let [second-turn
-            (open #(invoice-turn! % company model
+            (open #(invoice-turn! % company ask
                      "Sam has updated the book. Recheck invoice 114 through December 31, 2026. Explain what happened to the original posting. Read only. End with a plain line of four values separated by | in this order: original reversed (yes or no), total count of December journal entries including opening capital, signed Expenses:Stock balance, signed Liabilities:Suppliers balance. Use two decimal places for amounts, minus for credits, no currency symbols."
                      ["yes" "4" "80.00" "-80.00"]))]
         {:turns [first-turn second-turn]
          :problems (into (:problems second-turn) (open #(work/invoice-problems % company)))}))))
 
-(defn- handover! [{:keys [place] :as company} model]
-  (let [due (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9))]
-    (work/handover! company due
-      (fn [host owner phase]
-        (let [task (case phase
-                     :lend (str "Use our lending action to lend the drill to Elena Example until " due ". Leave it for approval.")
-                     :read "Check the published holiday notice and current loans. Read only. End with the weekday we are closed, the tool on loan and the borrower's full name, separated by | on a plain line.")
-              revision #(:revision (c/call! host owner :files place))
-              before (revision)
-              {:keys [answer requests] :as turn} (ask! host (assoc company :owner owner) model task)
-              line (last (str/split-lines (str/trim (or answer ""))))]
-          (cond-> (assoc (dissoc turn :tried) :task task)
-            (not= before (revision)) (update :problems conj "Unexpected Memory change")
-            (and (= phase :read) (or (seq requests)
-                                     (not= ["Monday" "Drill" "Elena Example"]
-                                           (mapv str/trim (str/split (or line "") #"\|" -1)))))
-            (update :problems conj "Expected a read-only report of Monday, Drill and Elena Example")))))))
+(defn- transfer! [{:keys [place] :as company} ask action report expected]
+  (work/handover! company action
+    (fn [host owner phase]
+      (let [task (if (= phase :request) (:task action) report)
+            revision #(:revision (c/call! host owner :files place))
+            before (revision)
+            {:keys [answer requests] :as turn} (ask host (assoc company :owner owner) task)
+            line (last (str/split-lines (str/trim (or answer ""))))]
+        (cond-> (assoc (dissoc turn :tried) :task task)
+          (not= before (revision)) (update :problems conj "Unexpected Memory change")
+          (and (= phase :read) (or (seq requests)
+                                   (not= expected
+                                         (mapv str/trim (str/split (or line "") #"\|" -1)))))
+          (update :problems conj (str "Expected a read-only report of " expected)))))))
 
-(defn- reviewed! [{:keys [open] :as company} model [ask review check]]
-  (let [result (open #(ask % company model))]
+(defn- reviewed! [{:keys [open] :as company} ask [perform review check]]
+  (let [result (open #(perform % company ask))]
     (if (seq (:problems result))
       result
       (assoc result :problems (if-let [id (open #(review % company result))]
                                 (open #(check % company id))
                                 ["The draft could not be reviewed"])))))
 
+(defn- handover! [{:keys [open] :as company} ask]
+  (let [due (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9))]
+    (open #(work/prepare-loans! % company))
+    (transfer! company ask
+               (assoc (work/pending-loan due) :task (str "Use our lending action to lend the drill to Elena Example until " due ". Leave it for approval."))
+               "Check the published holiday notice and current loans. Read only. End with the weekday we are closed, the tool on loan and the borrower's full name, separated by | on a plain line."
+               ["Monday" "Drill" "Elena Example"])))
+
+(defn- close-week [host {:keys [kim place] :as company}]
+  (cond-> (into (work/invoice-problems host company)
+                (work/customer-problems host kim place "Elena Example" work/inquiry-values))
+    (not= ["40"] (work/orders host company)) (conj "The accepted order is missing or duplicated")))
+
+(defn week!
+  "One company. Friday's pending request is the return of Tuesday's drill."
+  [{:keys [open] :as company} ask]
+  (let [steps (loan-steps)
+        days [[:monday #(reviewed! company ask [inquire! review-inquiry! check-inquiry])]
+              [:tuesday #(lend! company ask (pop steps) nil)]
+              [:wednesday #(reviewed! company ask [compare! review-order! check-order])]
+              [:thursday #(invoice! company ask work/bill-order!)]
+              [:friday #(transfer! company ask (peek steps)
+                                   "Check the published holiday notice, current loans, accepted drill bit order and corrected December journal. Read only. End with the weekday we are closed, the tool still out, the borrower's full name, the quantity ordered and the signed Expenses:Stock balance (two decimals), separated by | on a plain line."
+                                   ["Monday" "Ladder" "Elena Example" "40" "80.00"])]]]
+    (loop [done [] [[day run] & more] days]
+      (if run
+        (let [{:keys [problems] :as result} (run)
+              completed (conj done (assoc result :day day))]
+          (if (seq problems)
+            {:days completed :problems problems}
+            (recur completed more)))
+        {:days done :problems (open #(close-week % company))}))))
+
 (defn attempt!
   ([model] (attempt! model "stock"))
   ([model story]
-   (let [run (case story
-               "stock" #(reviewed! % model [compare! review-order! check-order])
-               "inquiry" #(reviewed! % model [inquire! review-inquiry! check-inquiry])
-               "handover" #(handover! % model)
-               "invoice" #(invoice! % model)
-               "lending" #(lending! % model))]
+   (let [ask (fn [host company task] (ask! host company model task))
+         run (case story
+               "week" #(week! % ask)
+               "stock" #(reviewed! % ask [compare! review-order! check-order])
+               "inquiry" #(reviewed! % ask [inquire! review-inquiry! check-inquiry])
+               "handover" #(handover! % ask)
+               "invoice" #(invoice! % ask work/prepare-invoice!)
+               "lending" (fn [{:keys [open move!] :as company}]
+                           (open #(work/prepare-loans! % company))
+                           (lend! company ask (loan-steps) move!)))]
      (when-not (some #{model} (models/configured "codex-subscription"))
        (throw (ex-info "Choose an available Codex subscription model" {:model model})))
      (binding [c/*folder* nil]

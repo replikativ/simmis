@@ -176,14 +176,14 @@
 
 (defn- write-down
   "Read the inquiry in the room, and prepare a record of it."
-  [memory path]
+  [memory path note]
   [(constantly ["simmis_chat" {:search "inquiry"}])
    (constantly ["simmis_wiki" {:memory memory}])
    (fn [[chat records]]
      (let [said #(some (fn [{:keys [text]}] (second (re-find (re-pattern (str "(?m)^" % ": (.+)$")) text))) (:messages chat))]
        ["simmis_wiki" {:memory memory :path path :kind "create" :revision (:revision records)
                        :text (json/write-value-as-string
-                              {:roles ["customer"] :body "Needs a [[Drill]]. Prefers calls after 4 am."
+                              {:roles ["customer"] :body note
                                :set {"party/name" (said "Name") "person/email" (said "Email") "customer/status" "Inquiry"}})}]))
    (fn [results] (let [{:keys [destination text]} (peek results)] ["write_file" {:path destination :content text}]))
    (constantly "I wrote down Elena. Please check it.")])
@@ -212,7 +212,7 @@
          (fn [host]
            (testing "an inquiry becomes a customer record"
              (do! host kim :post {:room room :text inquiry})
-             (ask! host kim company "Write down the new inquiry" (write-down memory path))
+             (ask! host kim company "Write down the new inquiry" (write-down memory path "Needs a [[Drill]]. Prefers calls after 4 am."))
              (let [[{:keys [id status mine?]} & more] (c/proposals host kim)
                    in-draft {:proposal id}]
                (is (= "Elena Example" (:file-title (first (c/proposals host kim)))))
@@ -268,6 +268,11 @@
                  (answer! host sam request "do")))
              (is (= [["Drill" "Elena Example" :back] ["Ladder" "Elena Example" :out]] (loans host sam place)))
              (in-order host))))))))
+
+(defn bill-order! [host {:keys [sam place]}]
+  (write! host sam place :save-file
+          {:path "Invoices/Nordic 114.md"
+           :text "# Invoice 114\n\n40 drill bits at 2.25 each. Total: 90.00\n"}))
 
 (defn prepare-invoice! [host {:keys [sam place]}]
   (write! host sam place :save-file {:path "Orders/Drill bits.md" :text "# Drill bits\n\n10 boxes at 8.00 from Nordic Tools.\n\nTotal: 80.00\n"})
@@ -332,13 +337,12 @@
 (defn- activities [view]
   (frequencies (map #(get-in % [:plan :state]) (get-in view [:automations :monitor :activities]))))
 
-(defn- prepare-handover! [host {:keys [sam room place] :as company}]
+(defn- prepare-handover! [host {:keys [sam room place]}]
   (let [suppliers (get-in (do! host sam :create-memory {:title "Suppliers"}) [:receipt :id])]
     (do! host sam :link-memory {:destination room :memory suppliers :mode "attach" :permission "read"})
     (do! host sam :set-monitor {:room room :action "start" :basis 0})
     (write! host sam place :save-file {:path "Holidays.md" :text "# Holidays\n\nClosed on Monday." :proposal "new"})
-    (prepare-loans! host company)
-    {:suppliers suppliers :draft (:id (first (c/proposals host sam)))}))
+    {:suppliers suppliers :draft (:id (first (filter #(= :draft (:status %)) (c/proposals host sam))))}))
 
 (defn- transfer! [host {:keys [admin sam kim room]} suppliers]
   (let [give #(ops/invoke! host admin :transfer (merge {:command (c/id) :person kim} %))]
@@ -351,7 +355,7 @@
         (into [] (for [what [{:room room} {:memory suppliers}] :when (not (:receipt (give what)))]
                    (str "Transfer refused for " what)))))))
 
-(defn- inherited-problems [host {:keys [sam kim room place] :as company} {:keys [suppliers draft due]}]
+(defn- inherited-problems [host {:keys [sam kim room place] :as company} {:keys [suppliers draft before card]}]
   (let [view (workspace host kim room)]
     (cond-> []
       (not (:manage-room? (c/entry host kim room))) (conj "Kim cannot manage the room")
@@ -359,9 +363,9 @@
       (not= {:error :denied} (workspace host sam room)) (conj "Sam can still open the room")
       (not= {:held 1} (activities view)) (conj "Sam's recurring work must stay on hold")
       (not= {} (get-in view [:models :workspaces])) (conj "The new owner inherited an agent workspace")
-      (seq (loans host kim place)) (conj "The drill was lent before approval")
-      (not= [draft] (map :id (c/proposals host kim))) (conj "Expected only Sam's draft")
-      (not= ["Nobody decided: Holidays" (str "Nobody answered: " (lend-sentence "Drill" due))]
+      (not= before (loans host kim place)) (conj "The loans changed before approval")
+      (not= [draft] (map :id (filter #(#{:open :draft} (:status %)) (c/proposals host kim)))) (conj "Expected only Sam's draft")
+      (not= ["Nobody decided: Holidays" (str "Nobody answered: " (:says card))]
             (disorder host company [])) (conj "Expected the holiday draft and pending loan"))))
 
 (defn- finish-handover! [host {:keys [kim room]} {:keys [draft request]}]
@@ -373,25 +377,24 @@
       [])
     ["Kim could not propose and accept the holiday draft"]))
 
-(defn- handover-problems [host {:keys [kim room place] :as company} charge]
+(defn- handover-problems [host {:keys [kim room place] :as company} after charge]
   (cond-> (disorder host company ["Elena" "Holidays"])
     (not (str/includes? (str (get-in (files host kim place {:path "Holidays.md"}) [:document :text])) "Closed on Monday"))
     (conj "The holiday change is missing")
-    (not= [["Drill" "Elena Example" :out]] (loans host kim place)) (conj "Expected one loan to Elena")
+    (not= after (loans host kim place)) (conj "Unexpected loans after transfer")
     (not= {:held 1 :enabled 1} (activities (workspace host kim room))) (conj "Only Kim's recurring work should run")
     (not= [{:room room :title "Launch" :spent charge}]
           (get-in (ops/invoke! host kim :rooms {}) [:settings :personal :credit :rooms]))
     (conj "Kim should pay for the new Run alone")))
 
-(defn- leave-work! [host {:keys [sam kim place] :as company} due ask]
+(defn- leave-work! [host {:keys [sam kim place] :as company} {:keys [card before]} ask]
   (let [{:keys [suppliers] :as pending} (prepare-handover! host company)
-        turn (ask host sam :lend)
-        expected {:action lend :status :open :says (lend-sentence "Drill" due)}
+        turn (ask host sam :request)
         issues (cond-> (:problems turn)
-                 (not (expected-request? place expected (:requests turn)))
-                 (conj "Expected one pending drill loan")
-                 (seq (loans host kim place)) (conj "The loan needs approval"))]
-    (assoc pending :due due :turn turn :request (get-in turn [:requests 0 :id])
+                 (not (expected-request? place card (:requests turn)))
+                 (conj "Expected one pending loan action")
+                 (not= before (loans host kim place)) (conj "The loan action needs approval"))]
+    (assoc pending :card card :before before :turn turn :request (get-in turn [:requests 0 :id])
            :problems (if (seq issues) issues (transfer! host company suppliers)))))
 
 (defn- resume-work! [host {:keys [kim] :as company} kept ask]
@@ -401,11 +404,15 @@
       {:problems issues}
       {:turn (ask host kim :read)})))
 
+(defn pending-loan [due]
+  {:card {:action lend :status :open :says (lend-sentence "Drill" due)}
+   :before [] :after [["Drill" "Elena Example" :out]]})
+
 (defn handover!
   "Run the same transfer and decisions with scripted or live answers. Stop
    before acting on a missing, extra or different request."
-  [{:keys [open move!] :as company} due ask]
-  (let [{first-turn :turn issues :problems :as kept} (open #(leave-work! % company due ask))]
+  [{:keys [open move!] :as company} action ask]
+  (let [{first-turn :turn issues :problems :as kept} (open #(leave-work! % company action ask))]
     (if (seq issues)
       {:turns [first-turn] :problems issues}
       (do
@@ -415,30 +422,32 @@
             {:turns [first-turn] :problems problems}
             {:turns [first-turn turn]
              :problems (into (:problems turn)
-                             (open #(handover-problems % company (get-in turn [:receipt :charged]))))}))))))
+                             (open #(handover-problems % company (:after action) (get-in turn [:receipt :charged]))))}))))))
 
 (deftest a-colleague-leaves
   (c/with-company {:prepare front-desk}
     (fn [{:keys [kim place] :as company}]
       (let [ask (fn [host _ phase]
                   (case phase
-                    :lend (assoc (ask! host kim company "Lend the drill to Elena"
+                    :request (assoc (ask! host kim company "Lend the drill to Elena"
                                        (use-action (:memory place) lend {:tool "Drill" :to "Elena Example"} {:until until}))
                                  :problems [])
                     :read (let [answer (ask! host kim company "Hello" [(constantly "Hello.")])]
                             (is (= "Hello." (:text answer)))
                             {:problems [] :receipt {:charged 50}})))]
-        (is (= [] (:problems (handover! company until ask))))))))
+        ((:open company) #(prepare-loans! % company))
+        (is (= [] (:problems (handover! company (pending-loan until) ask))))))))
 
 (defn prepare-stock! [host {:keys [place sam]}]
   (let [action "Actions/order.action.clj" model "Stock.model.clj"]
     (write! host sam place :extend-crm {:path types :kind "type" :property "order"})
     (write! host sam place :extend-crm {:path types :kind "integer" :as-type "order" :property "quantity"})
     (write! host sam place :save-file {:path action :text (actions-test/example "order.action.clj")})
+    (write! host sam place :save-file {:path "Nordic quote.md" :text "Nordic Tools offers drill bits at 2.00 each for either pack."})
     (write! host sam place :save-file {:path model :text (actions-test/example "../worlds/stock.model.clj")})))
 
-(defn orders [host {:keys [sam place]}]
-  (let [{:keys [fields table]} (domain host sam place "order")
+(defn orders [host {:keys [kim place]}]
+  (let [{:keys [fields table]} (domain host kim place "order")
         quantity (some #(when (= "order/quantity" (:key %)) (:id %)) fields)]
     (mapv #(get-in % [:cells quantity 0]) (:rows table))))
 
@@ -471,7 +480,7 @@
     (and small (not (pos? (get-in small [:with "missed"] 0)))) (conj "20 should miss requests")
     (and large (not= 0 (get-in large [:with "missed"]))) (conj "40 should fill every request")))
 
-(defn- compare-packs! [host {:keys [place kim] :as company}]
+(defn- pack-steps [place answer]
   (let [action "Actions/order.action.clj"
         model "Stock.model.clj"
         trial (fn [n]
@@ -480,9 +489,33 @@
                               :from "start" :seconds 7 :title (str "Order " n)
                               :inputs (json/write-value-as-string
                                        [{:at 0 :value {:action action :inputs {:quantity n}}}])}]))]
-    (prepare-stock! host company)
-    (:model-run (ask! host kim company "Compare both packs. Fill every request."
-                      [(trial 20) (trial 40) (constantly "Two plans for drill bits.")]))))
+    [(trial 20) (trial 40) (constantly answer)]))
+
+(defn- compare-packs! [host {:keys [place kim] :as company}]
+  (prepare-stock! host company)
+  (:model-run (ask! host kim company "Compare both packs. Fill every request."
+                    (pack-steps place "Two plans for drill bits."))))
+
+(defn scripted-week
+  "Give Mira the nine parts in order. The company still has to do the work."
+  []
+  (let [index (atom -1)]
+    (fn [host {:keys [kim place] :as company} task]
+      (let [memory (:memory place)
+            loan #(use-action memory lend {:tool % :to "Elena Example"} {:until (re-find #"\d{4}-\d{2}-\d{2}" task)})
+            steps (case (swap! index inc)
+                    0 (write-down memory (str "Entities/" (c/id) ".md") "Needs a [[Drill]] next week. Call after 4 pm.")
+                    1 (loan "Drill")
+                    2 (loan "Ladder")
+                    3 [(constantly "ALREADY OUT")]
+                    4 (pack-steps place "40")
+                    5 [(constantly "90.00 | 80.00 | 10.00 | no | Opening capital")]
+                    6 [(constantly "yes | 4 | 80.00 | -80.00")]
+                    7 (use-action memory take-back {:tool "Drill"} {})
+                    8 [(constantly "Monday | Ladder | Elena Example | 40 | 80.00")])
+            {:keys [model-run text requests]} (ask! host kim company task steps)]
+        {:receipt (:run (c/call! host (or (:owner company) (:sam company)) :model-run {:room (:room company) :run (:run model-run)}))
+         :answer text :requests requests :tried (:tried model-run) :problems []}))))
 
 (defn leave-trials!
   "Leave the choice for Kim in the browser."
