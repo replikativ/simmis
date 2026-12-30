@@ -50,6 +50,20 @@ journal unchanged. The evaluator checks the final lines in the requested
 format and independently reads the journal and ledgers after reopening.
 Review the explanation separately.
 
+**Employee handover** (`handover`). Sam leaves a draft holiday notice and
+Mira requests a loan of the drill to Elena. The evaluator verifies that the
+admin cannot transfer the room while Sam is active. It suspends Sam,
+transfers the room and Suppliers Memory to Kim, then moves the company to
+a new folder and reopens it. Sam must lose access. Kim must see both pending
+decisions, an empty agent workspace list and Sam’s recurring work on hold.
+
+Kim proposes and accepts the notice, approves the loan once and authorizes
+new recurring work. Mira must read back the closure day, tool and borrower
+without changing anything. The final line must be `Monday | Drill | Elena Example`.
+After reopening, the evaluator checks the published notice, loan, recurring
+work and Kim’s charge for the second Run alone. The evaluator plays the
+admin and both owners. Mira has no role in granting access.
+
 **Stock planning** (`stock`). Kim asks Mira to compare two packs of drill bits over one simulated week.
 Mira must leave both orders selectable in the room and put the recommended
 quantity alone on the last line. The evaluator reads the recorded trials,
@@ -58,8 +72,8 @@ company test, and checks for changes before review. It then plays Kim and
 Sam through the usual draft, proposal and acceptance commands. Nothing is
 sent to a supplier.
 
-The final EDN map includes the story, problems and score. Lending and invoice
-review list each task, answer, request cards and Run receipt under `:turns`. The other
+The final EDN map includes the story, problems and score. Lending, invoice
+review and handover list each task, answer, request cards and Run receipt under `:turns`. The other
 stories give one answer and receipt with trial cards or a draft ID and path.
 A score of 1 means all checks passed, including those after reopening. A score of 0 records a failed attempt. A setup
 error without a report is not a score. The receipt includes elapsed
