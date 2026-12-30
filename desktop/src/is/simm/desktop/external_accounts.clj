@@ -73,6 +73,17 @@
               (retire! [entry]
                 ((:save! entry) nil)
                 (when (:personal? entry) (swap! entries dissoc (:id entry))))
+              (replace! [entry previous next]
+                (try
+                  ((:save! entry) next)
+                  (catch Exception failure
+                    ;; Atomic replacement can fail before or after the rename.
+                    ;; Accept only the two verified states of this same grant.
+                    (let [saved ((:read! entry))]
+                      (when (or (= previous saved) (= next saved))
+                        (reset! (:current entry) (dissoc saved :credential))))
+                    (wake! (:person entry))
+                    (throw failure))))
               (renew! [entry rev allowed?]
                 (let [valid? #(locking fence (and (allowed?) rev (= rev (:revision (grant entry)))))
                       {:keys [subject credential]} (locking fence
@@ -94,7 +105,7 @@
                       (when (= rev (:revision (grant entry)))
                         (let [latest ((:read! entry))]
                           (check (= (grant entry) (dissoc latest :credential)))
-                          ((:save! entry) (assoc latest :credential replacement)))))
+                          (replace! entry latest (assoc latest :credential replacement)))))
                     (check (valid?))
                     (:transport result))))
               (open! [entry rev allowed?]
@@ -131,18 +142,9 @@
                         _ (check entry)
                         g ((:read! entry))]
                     (check (= (grant entry) (dissoc g :credential)))
-                    (let [edited (update g :mirrors (fnil f []))]
-                      (try
-                        ((:save! entry) edited)
-                        {:changed true}
-                        (catch Exception failure
-                          ;; An atomic write can fail before or after replacement.
-                          ;; An edit cannot change the credential or permission.
-                          (let [saved ((:read! entry))]
-                            (when (or (= g saved) (= edited saved))
-                              (reset! (:current entry) (dissoc saved :credential))))
-                          (throw failure))
-                        (finally (wake! actor)))))))
+                    (replace! entry g (update g :mirrors (fnil f [])))
+                    (wake! actor)
+                    {:changed true})))
               (change! [actor live? {:keys [id action revision address confirm] :as data}]
                 (let [data (if (= :connect action) (dissoc data :confirm) data)
                       template (some #(when (= id (:id %)) %) templates)
@@ -162,7 +164,10 @@
                       available? #(and (not (grant entry))
                                        (if template
                                          (and (not (contains? @entries (:id entry)))
-                                              (< (count (filter (fn [e] (and (:personal? e) (= actor (:person e))))
+                                              (< (count (filter (fn [e]
+                                                                  (and (:personal? e)
+                                                                       (= (:provider e) (:provider template))
+                                                                       (= (:permission e) (:permission template))))
                                                                 (vals @entries))) 32))
                                          (not (:personal? entry))))]
                   (check (and (= actor person) (live?)

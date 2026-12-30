@@ -654,7 +654,9 @@
                     (el/p {} (str (:files result) (if (= 1 (:files result)) " file in " " files in ")
                                   (:batches result) (if (= 1 (:batches result)) " batch · " " batches · ")
                                   (:skipped result) " skipped · up to " (:max-bytes result) " bytes"))
-                    (when (pos? (:batches result))
+                    (when (:needs-terminal? item)
+                      (el/p {:class "team-note"} "Pair a local terminal before copying into a Memory."))
+                    (when (and (not (:needs-terminal? item)) (pos? (:batches result)))
                       (el/form {:on-submit (fn [event]
                                              (.preventDefault event)
                                              (let [data (js/FormData. (.-currentTarget event))]

@@ -100,5 +100,7 @@
       (check (= (count items) (count (set (map :id items)))))
       (sources/service host (constantly items)
                        (fn [host actor item]
-                         (when-let [dest (destination host actor item)] {:destination (:title dest)}))
+                         (when-let [dest (destination host actor item)]
+                           (cond-> {:destination (:title dest)}
+                             (not (contains? (:reviewers host) actor)) (assoc :needs-terminal? true))))
                        import!))))

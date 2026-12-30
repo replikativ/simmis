@@ -732,16 +732,27 @@
     (fn [_ _ _ _]
       (let [config {:permission :drive-read :client-id "client" :client-secret "private"}
             renewed (atom [])
+            fail (atom nil)
+            snapshot private/snapshot
             login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
             settings #(get-in (%1 "/observe" %2 {}) [:settings :personal])
             target #(select-keys % [:id :revision])
             first-account #(first (:external-accounts (settings %1 %2)))]
-        (with-redefs [connection/exchange!
+        (with-redefs [private/snapshot
+                      (fn [& args]
+                        (update (apply snapshot args) :write!
+                                (fn [write!]
+                                  (fn [value]
+                                    (when (= :before @fail) (throw (java.io.IOException. "before")))
+                                    (write! value)
+                                    (when (= :after @fail) (throw (java.io.IOException. "after")))))))
+                      connection/exchange!
                       (fn [{:keys [code refresh_token]}]
                         (swap! renewed conj (or code refresh_token))
                         (cond-> {:access_token "fixture" :expires_in 3600 :token_type "Bearer"
                                  :scope "openid email https://www.googleapis.com/auth/drive.readonly"}
-                          code (assoc :refresh_token "start")))
+                          code (assoc :refresh_token "start")
+                          (= refresh_token "start") (assoc :refresh_token "replacement")))
                       google/gmail-token-reader
                       (fn [_] (fn [_ _ _] (json/write-value-as-bytes
                                            {:email_verified true :email "fixture@example.invalid" :sub "fixture"})))
@@ -770,6 +781,15 @@
                       state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
                   (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=ok&state=" state)
                                               (str "Cookie: " cookie) nil)) "/connections/connected")))
+                (let [before (first-account post ada)
+                      request (assoc (target before) :action :browse)]
+                  (doseq [phase [:before :after]]
+                    (reset! fail phase)
+                    (is (:error (post "/file-mirror" ada request)))
+                    (is (= before (first-account post ada))))
+                  (reset! fail nil)
+                  (is (:page (post "/file-mirror" ada request)))
+                  (is (= ["ok" "start" "start" "replacement"] @renewed)))
                 (let [{:keys [exit err]} (shell/sh "node" "test/workspace/picker.cjs" (str port) "hosted")]
                   (is (zero? exit) err))
                 (let [mirror (first (:file-mirrors (settings post ada)))
@@ -788,4 +808,6 @@
              :again (fn [post _]
                       (let [ada (login post)]
                         (is (:revision (first-account post ada)))
+                        (is (:page (post "/file-mirror" ada (assoc (target (first-account post ada)) :action :browse))))
+                        (is (= "replacement" (last @renewed)))
                         (is (= ["Quarterly plans"] (mapv :label (:file-mirrors (settings post ada)))))))}))))))

@@ -319,7 +319,12 @@
            :open! (fn [credential valid?]
                     (check (valid?))
                     (try
-                      (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?)
+                      (let [{:keys [refresh_token] :as reply}
+                            (exchange {:refresh_token credential :grant_type "refresh_token"})]
+                        (when (contains? reply :refresh_token)
+                          (check (and (string? refresh_token) (re-matches #"[!-~]+" refresh_token))))
+                        (cond-> (verify (dissoc reply :refresh_token) valid?)
+                          refresh_token (assoc :credential refresh_token)))
                       (catch clojure.lang.ExceptionInfo e
                         (if (#{:identity :scope-changed :invalid-grant} (:reason (ex-data e)))
                           {:retired? true}

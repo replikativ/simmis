@@ -107,6 +107,7 @@
                      [room (merge (select-keys selection [:calendar :room-calls? :titles?])
                                   (select-keys connection [:address :provider])
                                   (select-keys (basis room) [:revision])
+                                  (when-not (contains? (:reviewers host) actor) {:needs-terminal? true})
                                   (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])}))])))))
             (prepare [actor live? room revision]
               (let [{:keys [connection] :as selection} (get selections room)
