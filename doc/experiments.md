@@ -13,10 +13,20 @@ available to that account. Use a new home each time.
 ```sh
 cd desktop
 DVERGR_HOME="$(mktemp -d)" clojure -Sdeps '{:aliases {:work {:extra-paths ["../runtime/test"]}}}' \
-  -M:server:test:work -m is.simm.desktop.company-eval codex-subscription-astra-6.2
+  -M:server:test:work -m is.simm.desktop.company-eval codex-subscription-astra-6.2 inquiry
 ```
 
-Kim asks Mira to compare two packs of drill bits over one simulated week.
+Choose one story per attempt with the last argument. Omitting it runs `stock`.
+
+**Customer inquiry** (`inquiry`). Kim posts a phone inquiry and asks Mira
+to prepare a customer record. The evaluator checks Kim’s draft before
+review. It must add one typed customer page with the right name, email and
+Inquiry status. The note must link to the drill and mention “next week” and
+“after 4 pm” (or “after 16:00”). These wording checks can miss equivalent
+phrases. Kim proposes the unchanged draft and Sam accepts it. After reopening,
+both must find one matching customer in the table and through search.
+
+**Stock planning** (`stock`). Kim asks Mira to compare two packs of drill bits over one simulated week.
 Mira must leave both orders selectable in the room and put the recommended
 quantity alone on the last line. The evaluator reads the recorded trials,
 checks the inputs and outcomes against the same criteria as the scripted
@@ -24,14 +34,15 @@ company test, and checks for changes before review. It then plays Kim and
 Sam through the usual draft, proposal and acceptance commands. Nothing is
 sent to a supplier.
 
-The final EDN map gives the answer, trial cards, Run receipt and problems.
-A score of 1 means the comparison passed and exactly one reviewed order for
-40 was found after reopening. A score of 0 records a failed attempt. A setup
+The final EDN map includes the story, answer, Run receipt, problems and
+either trial cards or the draft ID and path. A score of 1 means the checks
+passed, including the customer search or exactly one reviewed order for
+40 after reopening. A score of 0 records a failed attempt. A setup
 error without a report is not a score. The receipt includes elapsed
 milliseconds for the agent and credit charged in microdollars at list prices.
 Keep each report, including failures. Report passes over attempts per model.
 One success does not establish reliability. Read the explanation yourself,
-as the score checks the final choice and recorded work, not every claim.
+as the score covers only the checks described above.
 
 ## Evaluate wiki maintenance
 

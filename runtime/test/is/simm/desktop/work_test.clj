@@ -12,6 +12,7 @@
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.scripted :as scripted]
+            [is.simm.schema.page :as page]
             [jsonista.core :as json])
   (:import [java.time LocalDate ZoneOffset]
            [java.time.format DateTimeFormatter]
@@ -22,7 +23,7 @@
 (def ^:private take-back "Actions/return.action.clj")
 (def ^:private until (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9)))
 (def ^:private day (DateTimeFormatter/ofPattern "d MMMM yyyy" Locale/ENGLISH))
-(def ^:private inquiry
+(def inquiry
   "New inquiry by phone.\nName: Elena Example\nEmail: elena@example.invalid\nShe needs a drill next week, and prefers calls after 4 pm.")
 
 ;; What people do with the pages of a room
@@ -66,7 +67,25 @@
 
 ;; What the people see of the result. Each returns what is wrong, in words.
 
-(defn- customer-problems
+(def inquiry-values
+  {"party/name" "Elena Example" "person/email" "elena@example.invalid" "customer/status" "Inquiry"})
+
+(defn inquiry-problems
+  "Grade the page as submitted, before Kim can correct it. Both named pages
+   and generated record paths have the same properties in review."
+  [{:keys [changes]}]
+  (let [{:keys [comparison after change]} (first changes)
+        fields (into {} (map (juxt :label #(peek (:values %)))) (get-in comparison [:properties :rows]))
+        body (or (some-> after page/declared :body) "")]
+    (cond-> []
+      (not= [1 :added] [(count changes) change]) (conj "Expected one new page")
+      (not= ["customer"] (fields "Types")) (conj "Expected a customer")
+      (not= inquiry-values (select-keys fields (keys inquiry-values))) (conj "Check the name, email and inquiry status")
+      (not (re-find #"\[\[(?:Tools/)?Drill(?:\.md)?(?:\|[^\]]+)?\]\]" body)) (conj "Missing drill link")
+      (not (re-find #"(?i)\bnext week\b" body)) (conj "Missing next week")
+      (not (re-find #"(?i)\bafter\s+(?:4(?::00)?\s*p\.?m|16:00)\b" body)) (conj "Missing calls after 4 pm"))))
+
+(defn customer-problems
   "Whether `actor` finds exactly one record of this customer, with `values`."
   [host actor place title values]
   (let [rows (filter #(= title (:title %)) (:rows (ops/invoke! host actor :wiki (assoc place :as-type "customer"))))
@@ -170,7 +189,7 @@
     (fn [{:keys [sam kim room place open move!] :as company}]
       (let [memory (:memory place)
             path (str "Entities/" (c/id) ".md")
-            elena {"party/name" "Elena Example" "person/email" "elena@example.invalid" "customer/status" "Active"}
+            elena (assoc inquiry-values "customer/status" "Active")
             lend-it (fn [tool] (use-action memory lend {:tool tool :to "Elena Example"} {:until until}))
             in-order (fn [host] (is (= [] (disorder host company ["Elena" "Drill" "inquiry"]))))
             answer! (fn [host actor request answer] (do! host actor :answer-request {:room room :request (:id request) :answer answer}))]
@@ -183,6 +202,8 @@
                    in-draft {:proposal id}]
                (is (= "Elena Example" (:file-title (first (c/proposals host kim)))))
                (is (= "Elena Example" (get-in (c/proposal host kim id) [:changes 0 :comparison :properties :record-title])))
+               (is (= ["Missing next week" "Missing calls after 4 pm"]
+                      (inquiry-problems (c/proposal host kim id))))
                (is (= [:draft true nil] [status mine? more]) "what Kim asked for is Kim's draft")
                (is (= ["Nobody decided: Write down the new inquiry" "Nobody decided: Write down the new inquiry"] (disorder host company [])))
                (is (= "0 customers are called Elena Example" (first (customer-problems host sam place "Elena Example" elena))))
