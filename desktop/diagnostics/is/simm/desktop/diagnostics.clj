@@ -1,12 +1,12 @@
 (ns is.simm.desktop.diagnostics
   "One optional local diagnostic journal per server JVM."
   (:require [replikativ.logging.diagnostics :as diagnostics]
-            [replikativ.logging.lmdb :as lmdb]
+            [replikativ.logging.journal :as journal]
             [taoensso.trove :as trove]))
 
 (defn start! [dir]
   (let [previous trove/*log-fn*
-        writer (lmdb/start! dir)]
+        writer (journal/start! dir)]
     (try
       (let [handler (diagnostics/handler
                      {:next previous

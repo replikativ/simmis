@@ -219,7 +219,7 @@ The others are those of [Datahike](https://github.com/replikativ/datahike/blob/m
 
 ### Optional local diagnostic journal
 
-For a source installation with JDK 22+ and native LMDB, set
+For a source installation, set
 `SIMMIS_DIAGNOSTICS_DIR` before running `scripts/desktop.sh`. Create a
 private local directory for each server, owned by its service account,
 on storage with its own quota outside the data volume. An invalid directory
@@ -234,10 +234,10 @@ check `simmis_diagnostics_up`, `simmis_diagnostics_queued` and increases in
 
 To count recent incidents, SSH to the host and start a separate
 `clojure -M:diagnostics` from `desktop/` with the same directory setting.
-Keep reductions short because a reader can defer segment rotation.
+This scans retained EDN files. A rotation can remove older files during the scan.
 
 ```clojure
-(require '[replikativ.logging.lmdb :as journal])
+(require '[replikativ.logging.journal :as journal])
 (let [end (System/currentTimeMillis)]
   (journal/project-reduce (System/getenv "SIMMIS_DIAGNOSTICS_DIR")
                           (- end 3600000) end [[:kind] [:stage] [:reason]]

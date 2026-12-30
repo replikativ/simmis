@@ -3,7 +3,7 @@
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.health :as health]
             [replikativ.logging :as log]
-            [replikativ.logging.lmdb :as lmdb]
+            [replikativ.logging.journal :as journal]
             [taoensso.trove :as trove])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -34,7 +34,7 @@
           (is (= 1 (:written (stats))))))
       (doseq [id runs]
         (is (= [[id :post :busy nil]]
-               (lmdb/project-reduce (io/file root (str id)) 0 Long/MAX_VALUE
+               (journal/project-reduce (io/file root (str id)) 0 Long/MAX_VALUE
                                     [[:run] [:stage] [:reason] [:body]] conj []))))
       (is (thrown? IllegalArgumentException (health/observe! "token" (str (io/file root "missing")))))
       (is (identical? old trove/*log-fn*))
