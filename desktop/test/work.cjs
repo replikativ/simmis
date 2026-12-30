@@ -104,6 +104,19 @@ async function administrator(page, address) {
   try {
     const kim = await signIn(browser,'kim.edn');
     await customerService(kim);
+    await room(kim).click();
+    const pack = kim.locator('.conversation-log .tried').filter({hasText:'Order 40'});
+    await pack.waitFor();
+    assert.equal(await pack.getByText('Open the copy').count(),0);
+    await pack.getByRole('button',{name:'Save action in a draft'}).click();
+    const draft = kim.locator('.review-content');
+    await draft.getByText('Simulation behind the first draft').waitFor();
+    await draft.getByText('Order 40 drill bits for next week',{exact:true}).first().waitFor();
+    await draft.locator('.tried').getByText('Order 40',{exact:true}).waitFor();
+    await draft.getByText('Other trials from this Run').click();
+    await draft.locator('.tried').getByText('Order 20',{exact:true}).waitFor();
+    assert.equal(await draft.getByText('Save action in a draft').count(),0);
+    console.log('Kim saves only the selected order and can review its evidence');
     await owner(await signIn(browser,'sam.edn'), kim);
     await administrator(await signIn(browser,'account.edn'), await room(kim).evaluate(a => a.href));
     assert.deepEqual(errors, []);
