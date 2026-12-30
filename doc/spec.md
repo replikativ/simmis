@@ -1205,7 +1205,9 @@ What makes a simulation something that others can build on:
   when opening each room, keep it for its forks and close the dispatcher after all owners join.
   It orders worker entry. Inline turns, machine slots and monetary accounts remain independent.
   `scheduling_test/a-fork-submits-through-its-rooms-account`, `scheduling_test/queued-until-entry`.
-  The pressure test can repeat both measurement periods for a given duration. It checks
+  With a duration, the pressure test uses normal JVM compilation and runs a warm-up,
+  a baseline, guest load and recovery. For each period it reports request latency, server
+  and guest CPU use and how often the instance hit its CPU quota. It checks
   per-account CPU and memory ceilings, refuses a third account while
   both slots are busy, and checks the occupancy and refusal counters on both instances. It does
   not establish a bound on waiting time for a room when all slots are occupied.

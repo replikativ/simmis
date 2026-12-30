@@ -87,13 +87,25 @@ print(len(data))" (str (+ seconds 45))]}]
      :p95 (ordered (dec (quot (+ (* 95 n) 99) 100)))
      :max (peek ordered)}))
 
+(defn cpu []
+  ;; Sample the same controller as the server metrics. Only this rehearsal
+  ;; knows the two child groups and guarantees a finite instance quota.
+  (let [stat #(#'health/fields (io/file "/sys/fs/cgroup" %) "cpu.stat")
+        instance (stat "")]
+    {:server-us (get (stat "server") "usage_usec")
+     :guest-us (get (stat "machines") "usage_usec")
+     :periods (get instance "nr_periods")
+     :throttled-periods (get instance "nr_throttled")}))
+
 (defn measure [step]
-  (let [start (System/nanoTime)]
+  (let [before (cpu)
+        start (System/nanoTime)]
     (loop [samples []]
       (let [samples (conj samples (step))
             elapsed (quot (- (System/nanoTime) start) 1000000)]
         (if (if (pos? seconds) (>= elapsed (* 1000 seconds)) (= 8 (count samples)))
           {:cycles (count samples) :elapsed-ms elapsed
+           :cpu (merge-with - (cpu) before)
            :post-ms (latency (map :post samples))
            :save-ms (latency (map :save samples))
            :read-ms (latency (map :read samples))}
