@@ -163,7 +163,7 @@
                   (gauge :simmis_runs_waiting_for_helpers "Active model workers waiting for helpers" waiting)
                   (gauge :simmis_run_silence_seconds "Longest time since a model worker started or reported activity" quiet))
       desks
-      (into (for [phase [:prepare :execute :provider :tool :checkpoint :helpers :record :publish :settle :evaluate
+      (into (for [phase [:prepare :restore :execute :provider :tool :checkpoint :handover :helpers :record :publish :settle :evaluate
                          :answer :recovery :due :source :capacity :review :held]
                   :let [rows (get work phase)]
                   sample [(gauge :simmis_work "Current work and outstanding waits by phase" (count rows))

@@ -1209,8 +1209,14 @@ What makes a simulation something that others can build on:
 * **O4** For failures in model workers, credit return and scheduled observations, count the operation and a bounded reason in the component
   that can identify it. Correlate the instance, time and event kind with a restricted log entry and, where
   applicable, an opaque Run or operation id there. Keep new metric labels independent of the number of rooms,
-  people, files and Runs. Measure personal connection and private mirror attempts by stage,
-  outcome and duration. Omit identities, addresses, file details and provider messages.
+  people, files and Runs. Use the same stage and reason vocabulary for counters and the restricted journal.
+  Measure personal connection and private mirror attempts by stage, outcome and duration.
+  Omit identities, addresses, file details and provider messages from these measurements.
+  Distinguish program restoration before hire from handover after execution, and result recording
+  from reply insertion and publication acknowledgement. On recovery, reuse the recorded response
+  identity. Reporting a failure must never dispatch work again or change settlement.
+  `runs_test/failed-boundaries-preserve-the-error-without-logging-its-contents`,
+  `runs_test/lost-publication-acknowledgement-replays-neither-hire-nor-post`,
   `diagnostics_test/independent-journals`. **Gap:** Datahike metrics still
   include database ids. Other operations do not all classify failures yet.
   Diagnosis inside Simmis follows the same rights as the underlying work. Monitoring grants no rights to

@@ -7,7 +7,8 @@
             [is.simm.desktop.credit :as credit]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.programs :as programs]
-            [is.simm.desktop.usage :as usage])
+            [is.simm.desktop.usage :as usage]
+            [taoensso.trove :as trove])
   (:import [java.time Instant]))
 
 (def ^:private none (zipmap usage/measures (repeat 0)))
@@ -109,3 +110,13 @@
                       (is (not (re-find (re-pattern room) (pr-str (dissoc (settings admin) :personal)))) "an admin does not learn where")
                       (is (not-any? :usage (:people (settings sam))))))))))
       (finally (programs/keep-in! nil)))))
+
+(deftest usage-errors-omit-exception-contents
+  (let [events (atom [])
+        stop! (usage/start! nil {:spent (constantly {}) :rooms (constantly [])})]
+    (binding [trove/*log-fn* (fn [_ _ level _ event] (swap! events conj [level @event]))]
+      (with-redefs [usage/write! (fn [& _] (throw (java.io.IOException. "private path")))]
+        (stop!)))
+    (is (= [[:error {:stage :usage :reason :io :exception "java.io.IOException"}]]
+           (mapv (fn [[level event]] [level (:data event)]) @events)))
+    (is (not (.contains (pr-str @events) "private path")))))

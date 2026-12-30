@@ -236,7 +236,7 @@ For the measurements put `SIMMIS_METRICS_TOKEN` into `.env`, for example from `o
   `is.simm.desktop.server/request`. The text is only in the log of the server, because it can tell what people wrote.
 
 Use `simmis_work{phase="…"}` for counts and `simmis_work_oldest_seconds` for ages on open rooms.
-A worker moves through `prepare`, `execute`, optional `helpers`,
+A worker moves through `prepare` (including optional program `restore`), `execute`, optional `helpers` and `handover`,
 `record`, optional `publish`, `settle` and optional `evaluate`. The other phases count separate
 obligations. Do not add them up as a Run count.
 
@@ -253,6 +253,26 @@ obligations. Do not add them up as a Run count.
 - Check increases in `simmis_operation_failures_total` by `stage` and `reason`, then look for
   `is.simm.desktop.incident/failure` in that instance's journal at the same time. Repeated clock
   faults are logged on transition. The counts do not establish whether an effect took place.
+
+### Investigate a missing reply
+
+Use the operation failures panel to find the stage and reason on the affected instance. The
+counter resets on restart. Match the incident time and Run ID in the restricted journal to
+the Run receipt and room history before deciding whether to intervene.
+
+| Failed stage | What to check |
+|---|---|
+| `restore` | The agent could not resume its programs before hire. Check the workspace. |
+| `handover` | The agent finished. Verify the saved program state before resuming. |
+| `evidence`, `receipt`, `record-result` | Execution may have settled. Check the native receipt and whether the room journal already contains the result. |
+| `publish`, `request`, `reply` | Check access, the original request and reply construction. Scheduled source reads can also report `request`. |
+| `post` | Delivery is uncertain. Check the recorded response ID in the room. |
+| `acknowledge` | Insertion returned successfully. The journal may lack confirmation. Recovery reuses the response ID. |
+
+A missing reply alone is never a reason to hire the agent again. A `usage` failure concerns
+the periodic instance meter. Check writes to the usage database separately from Run settlement.
+
+### Diagnose scheduling and machine pressure
 
 With `SIMMIS_ROOM_DISPATCH=1`, Spindel rotates between rooms with pending submissions. Forking
 does not buy another place. The queue includes drainers and submitted operations. Inline turns

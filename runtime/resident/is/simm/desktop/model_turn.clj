@@ -277,12 +277,15 @@
     (metrics/observe! :simmis_run_stage_seconds {:stage stage} (/ elapsed-ns 1e9))))
 
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
-  (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
+  (when (and (= status :completed) (not (:silent? turn)) (not published?)
+             (incident/at! :publish run #(entitled? host turn)))
     (phase! host run :publish)
-    (let [parent (request! control turn)
-          reply (d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)})]
-      (speaker/ensure-post! control (assoc reply :id (parse-uuid response)))
-      (journal/record! host fold {:op :model-published :run run}))))
+    (let [parent (incident/at! :request run #(request! control turn))
+          reply (incident/at! :reply run #(d/reply endpoint :team answer parent
+                                                   {:role :assistant :run-id (parse-uuid run)}))]
+      ;; The post may already exist even when its acknowledgement is lost.
+      (incident/at! :post run #(speaker/ensure-post! control (assoc reply :id (parse-uuid response))))
+      (incident/at! :acknowledge run #(journal/record! host fold {:op :model-published :run run})))))
 
 (defn- reconcile
   "A Run can finish before the answer reaches the journal. Report the
@@ -295,13 +298,17 @@
   (phase! host id :record)
   (let [run-id (parse-uuid id)
         turn (get-in @state [:turns id])
-        events (tool-events turn (d/messages control {:run-ids #{run-id} :limit 32}))
-        receipt (cond-> (reconcile control run-id result)
-                  (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events))
-        receipt (cond-> receipt
-                  (and (= :credit (steps/failure receipt)) (:limited? (allowance/funds host)))
-                  (assoc :room-limit? true))]
-    (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))}))
+        events (incident/at! :evidence id #(tool-events turn (d/messages control {:run-ids #{run-id} :limit 32})))
+        receipt (incident/at!
+                 :receipt id
+                 #(let [r (reconcile control run-id result)]
+                    (cond-> r
+                      (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events)
+                      (and (= :credit (steps/failure r)) (:limited? (allowance/funds host)))
+                      (assoc :room-limit? true))))]
+    (incident/at! :record-result id
+                  #(journal/record! host fold {:op :model-result :run id
+                                               :result (assoc receipt :ended (System/currentTimeMillis))})))
   (publish! host (get-in @state [:turns id])))
 
 (defn- changed-hands?
@@ -510,7 +517,7 @@
           (notify!)
           (str/join "\n\n" (map :text notes)))))))
 
-(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? hiring!]
+(defn- work! [{:keys [control workspace!] :as host} {:keys [endpoint] :as turn} stop? enter!]
   (let [id (parse-uuid (:run turn))]
     (request! control turn)
     (let [[system & conversation] (context/messages host turn)
@@ -519,7 +526,10 @@
       (swap! suggestions assoc id nil)
       (requests/open! id)
       (try
-        (when-not (context/separate? turn) (programs/go-on! host w endpoint))
+        (when-not (context/separate? turn)
+          (enter! :restore)
+          (programs/go-on! host w endpoint)
+          (enter! :prepare))
         (memory-fs/catch-up! w (:file-conn host) (memory-fs/writable (:memory-authority turn)))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
@@ -528,7 +538,7 @@
               definition (if workflow
                            (context/workflow-agent turn (memory-fs/seeded-file w seed (:path workflow)))
                            (context/agent-def turn (context/prompt host w system (:memory-authority turn))))
-              _ (hiring!)
+              _ (enter! :execute)
               handle (sp/with-world (:ctx control)
                        ;; One journaled identity for admission, the Run and its wallet.
                        (program/hire-prepared-in!
@@ -552,7 +562,9 @@
                   (harness/abandon-automatic! control id))
                 ;; Like its files and its REPL session, what it left running is there for the next Run.
                 (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
-                  (programs/hand-over! host id w endpoint))
+                  (enter! :handover)
+                  (programs/hand-over! host id w endpoint)
+                  (enter! :execute))
                 (let [reply (merge (outcome result (get @suggestions id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
@@ -586,11 +598,11 @@
   "Do the work of a Run. What goes wrong before the hire is a failure like any
    other: nothing was sent that needs recovery, and other Runs can go on."
   [host turn stop?]
-  (let [hiring? (volatile! false)]
-    (try (work! host turn stop? #(do (phase! host (:run turn) :execute) (vreset! hiring? true)))
+  (let [stage (volatile! :prepare)]
+    (try (work! host turn stop? #(do (phase! host (:run turn) %) (vreset! stage %)))
          (catch Exception e
-           (when @hiring? (throw e))
-           (incident/report! :prepare (:run turn) e)
+           (when-not (#{:prepare :restore} @stage) (throw e))
+           (incident/report! @stage (:run turn) e)
            ;; `:invalid` would say that the answer was too long.
            {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
 
@@ -607,7 +619,10 @@
 
 (defn record-measurement! [{:keys [state measure! notify!] :as host} {:keys [run measurement] :as turn}]
   (let [result (try (measure! turn)
-                    (catch Exception _ {:phase :check-failed}))]
+                    (catch Exception e
+                      (when-not (= :check-failed (:phase measurement))
+                        (incident/report! :evaluate run e))
+                      {:phase :check-failed}))]
     (when (not= result measurement)
       (locking state
         (journal/record! host fold {:op :model-evaluated :run run :result result}))
@@ -637,12 +652,10 @@
                  ;; verified batches from publication, even after a reopen.
                  (when (and (:evaluation turn) (not (:batch-basis turn)))
                    (phase! host run :evaluate)
-                   (notify!)
-                   (record-measurement! host turn))
+                   (incident/at! :evaluate run #(do (notify!) (record-measurement! host turn))))
                  (catch Throwable failure
                    ;; A lost journal acknowledgement requires recovery before another hire.
                    (block! models)
-                   (incident/report! (:phase @active) run failure)
                    (throw failure))
                  (finally
                    (locking state

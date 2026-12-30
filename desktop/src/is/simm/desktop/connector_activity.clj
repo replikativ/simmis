@@ -11,7 +11,8 @@
     :else :ok))
 
 (defn measure! [stage f]
-  (let [start (System/nanoTime)
+  (let [stage (or (incident/stages stage) :unknown)
+        start (System/nanoTime)
         record! (fn [result]
                   (try
                     (metrics/inc! :simmis_connector_operations_total {:stage stage :outcome result})
