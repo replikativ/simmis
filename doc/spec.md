@@ -996,9 +996,10 @@ behind it can be replaced.
 * **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
   T7 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
   inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
-  Both leave the Memory unchanged until review. The evaluator plays Kim and Sam and checks the result after
-  reopening. It costs credit, varies, and never decides about a pull request.
-  **Gap:** lending, invoices and handover.
+  Both leave the Memory unchanged until review. Lending requires an exact request for the drill, a ladder loan
+  under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
+  The evaluator plays Kim and Sam and checks the result after reopening. It costs credit, varies, and never
+  decides about a pull request. **Gap:** invoices and handover.
   [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
   `work_test/from-an-inquiry-to-a-tool-that-came-back`
 

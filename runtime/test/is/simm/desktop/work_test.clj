@@ -22,7 +22,18 @@
 (def ^:private lend "Actions/lend.action.clj")
 (def ^:private take-back "Actions/return.action.clj")
 (def ^:private until (str (.plusDays (LocalDate/now ZoneOffset/UTC) 9)))
-(def ^:private day (DateTimeFormatter/ofPattern "d MMMM yyyy" Locale/ENGLISH))
+(defn lend-sentence [tool due]
+  (let [date (LocalDate/parse due)
+        same-year? (= (.getYear date) (.getYear (LocalDate/now ZoneOffset/UTC)))
+        format (DateTimeFormatter/ofPattern (if same-year? "d MMMM" "d MMMM yyyy") Locale/ENGLISH)]
+    (str "Lend " tool " to Elena Example until " (.format date format))))
+
+(defn expected-request? [place card requests]
+  (if card
+    (let [expected (merge card (select-keys place [:memory :generation]))]
+      (= [expected] (mapv #(select-keys % (keys expected)) requests)))
+    (empty? requests)))
+
 (def inquiry
   "New inquiry by phone.\nName: Elena Example\nEmail: elena@example.invalid\nShe needs a drill next week, and prefers calls after 4 pm.")
 
@@ -97,12 +108,16 @@
       (not-any? #{(:path (first rows))} found)
       (conj "The search does not find it"))))
 
-(defn- loans
+(defn prepare-loans! [host {:keys [sam place]}]
+  (record! host sam place (str "Entities/" (c/id) ".md") ["customer"]
+           (assoc inquiry-values "customer/status" "Active") "Needs a [[Drill]]. Prefers calls after 4 pm."))
+
+(defn loans
   "What is lent: the tool, to whom, and whether it came back."
   [host actor place]
   (let [ids (into {} (map (juxt :id :key)) (:fields (domain host actor place)))
         text #(str/join ", " (map (fn [v] (or (:title v) v)) %))]
-    (set (for [{:keys [cells]} (get-in (domain host actor place "loan") [:table :rows]) :let [cells (update-keys cells ids)]]
+    (sort (for [{:keys [cells]} (get-in (domain host actor place "loan") [:table :rows]) :let [cells (update-keys cells ids)]]
            [(text (cells "loan/tool")) (text (cells "loan/to")) (if (seq (cells "loan/returned")) :back :out)]))))
 
 (defn disorder
@@ -224,14 +239,19 @@
                (is (= "Needs a [[Drill]]. Prefers calls after 4 pm." (:snippet hit))))
              (in-order host))
            (testing "a tool is lent to this customer"
-             (let [[request & more] (:requests (ask! host kim company "Lend the drill to Elena for nine days" (lend-it "Drill")))]
-               (is (nil? more))
-               (is (str/starts-with? (str (:says request)) "Lend Drill to Elena Example until "))
-               (is (= #{} (loans host kim place)) "nothing happens before somebody says yes")
+             (let [requests (:requests (ask! host kim company "Lend the drill to Elena for nine days" (lend-it "Drill")))
+                   request (first requests)
+                   card {:action lend :status :open :says (lend-sentence "Drill" until)}]
+               (is (expected-request? place card requests))
+               (is (not (expected-request? place card [request request])))
+               (is (not (expected-request? place (assoc card :action take-back) requests)))
+               (is (= [] (loans host kim place)) "nothing happens before somebody says yes")
                (is (= [(str "Nobody answered: " (:says request))] (disorder host company [])))
                (answer! host sam request "always"))
-             (is (= [:done] (mapv :status (:requests (ask! host kim company "And the ladder" (lend-it "Ladder"))))) "Sam allowed it for the room")
-             (is (= #{["Drill" "Elena Example" :out] ["Ladder" "Elena Example" :out]} (loans host kim place)))
+             (is (expected-request? place {:action lend :status :done :allowed? true :says (lend-sentence "Ladder" until)}
+                                    (:requests (ask! host kim company "And the ladder" (lend-it "Ladder"))))
+                 "Sam allowed it for the room")
+             (is (= [["Drill" "Elena Example" :out] ["Ladder" "Elena Example" :out]] (loans host kim place)))
              (in-order host))))
         (move!)
         (open
@@ -246,7 +266,7 @@
                (let [[request] (:requests (ask! host kim company "The drill is back" (use-action memory take-back {:tool "Drill"} {})))]
                  (is (= [:open "Take Drill back"] ((juxt :status :says) request)))
                  (answer! host sam request "do")))
-             (is (= #{["Drill" "Elena Example" :back] ["Ladder" "Elena Example" :out]} (loans host sam place)))
+             (is (= [["Drill" "Elena Example" :back] ["Ladder" "Elena Example" :out]] (loans host sam place)))
              (in-order host))))))))
 
 (deftest an-invoice-is-checked-posted-and-corrected
@@ -312,13 +332,13 @@
                (is (= [suppliers] (map :id (:owned (ops/invoke! host kim :rooms {})))))
                (is (= {:error :denied} (ops/invoke! host sam :workspace {:room room}))))
              (testing "and sees what was left waiting"
-               (is (= ["Nobody decided: Holidays" (str "Nobody answered: Lend Drill to Elena Example until " (.format (LocalDate/parse until) day))]
+               (is (= ["Nobody decided: Holidays" (str "Nobody answered: " (lend-sentence "Drill" until))]
                       (disorder host company [])))
                (doseq [decision ["proposed" "accepted"]]
                  (is (:receipt (c/decide! host kim (first (c/proposals host kim)) decision)) decision))
                (is (str/includes? (get-in (files host kim place {:path "Holidays.md"}) [:document :text]) "Closed on Monday"))
                (do! host kim :answer-request {:room room :request request :answer "do"})
-               (is (= #{["Drill" "Elena Example" :out]} (loans host kim place))))
+               (is (= [["Drill" "Elena Example" :out]] (loans host kim place))))
              (testing "what ran again and again waits for the new owner to approve it"
                (is (= {:held 1} (recurring host kim)))
                (do! host kim :set-monitor {:room room :action "start" :basis (get-in (workspace host kim) [:automations :monitor :basis])})
