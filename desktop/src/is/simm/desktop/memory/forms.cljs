@@ -5,13 +5,13 @@
 
 (defn shown
   "A value as people read it."
-  [type value]
-  (if (= "boolean" type) (get {"true" "Yes" "false" "No"} (str value) value) value))
+  [kind value]
+  (if (= "boolean" kind) (get {"true" "Yes" "false" "No"} (str value) value) value))
 
 (defn control
   "A single field. The caller owns the text being edited and decides when to submit."
-  [{:keys [label type required choices many targets min max]} value disabled? change! candidates]
-  (let [options (case type "boolean" ["true" "false"] "choice" choices nil)
+  [{:keys [label kind required choices many targets min max]} value disabled? change! candidates]
+  (let [options (case kind "boolean" ["true" "false"] "choice" choices nil)
         required? (and required (not many))
         input! #(change! (.. % -target -value))]
     (cond
@@ -28,16 +28,16 @@
       ;; the select's live value reliably follows a reset or a newer reading.
       (el/element :select {:aria-label label :value value :required required? :disabled disabled? :on-input input!}
         (el/element :option {:value "" :selected (empty? value)} "Choose…")
-        (mapv #(el/element :option {:key (str %) :value (str %) :selected (= value (str %))} (shown type (str %))) options))
+        (mapv #(el/element :option {:key (str %) :value (str %) :selected (= value (str %))} (shown kind (str %))) options))
       :else
       (el/input {:aria-label label :required required? :disabled disabled? :on-input input!
-                 :type (case type ("integer" "decimal") "number" "date" "date" "text")
-                 :min min :max max :step (when (= type "decimal") "any")
+                 :type (case kind ("integer" "decimal") "number" "date" "date" "text")
+                 :min min :max max :step (when (= kind "decimal") "any")
                  :maxlength 2000 :value value
-                 :list (when (#{"ref" "file"} type) candidates)
-                 :placeholder (when (#{"ref" "file"} type) "Path in this Memory")}))))
+                 :list (when (#{"ref" "file"} kind) candidates)
+                 :placeholder (when (#{"ref" "file"} kind) "Path in this Memory")}))))
 
-(defn property-input [{:keys [id label required many type] :as field} values disabled? change! candidates open!]
+(defn property-input [{:keys [id label required many kind] :as field} values disabled? change! candidates open!]
   (let [v (get values id)
         xs (if many (vec v) [v])
         rows (if (seq xs) xs [""])]
@@ -47,7 +47,7 @@
               (el/div {:class "property-row" :key i}
                 (control field (str x) disabled?
                          #(change! id (if many (assoc rows i %) %)) candidates)
-                (when (and (#{"ref" "file"} type) (seq x))
+                (when (and (#{"ref" "file"} kind) (seq x))
                   (el/button {:type "button" :on-click #(open! x)} "Open"))
                 (when (and many (not disabled?))
                   (el/button {:type "button" :aria-label (str "Remove " label)

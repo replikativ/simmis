@@ -22,6 +22,17 @@
     (is (identical? index (coverage/admit index (batch 10000))))
     (is (thrown? clojure.lang.ExceptionInfo (coverage/page state "missing")))))
 
+(deftest weeks-cross-month-and-year-boundaries
+  (let [week #(period/coordinates {:date % :level "week"})
+        {:keys [from until previous next]} (week "2026-01-01")]
+    (is (= ["2025-12-22" "2026-01-05"] [previous next]))
+    (is (= from (:from (period/coordinates {:date "2025-12-29"}))))
+    (is (= until (:until (week "2026-01-04"))))
+    (is (= until (:from (week next))))
+    (is (nil? (:previous (week "0001-01-01"))))
+    (is (= (:until (period/coordinates {:date "9999-12-31"})) (:until (week "9999-12-31"))))
+    (is (nil? (:next (week "9999-12-31"))))))
+
 (deftest calendar-boundaries
   (let [{:keys [from until previous next] :as month}
         (period/coordinates {:date "2024-02-29" :level "month"})

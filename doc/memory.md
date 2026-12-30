@@ -468,6 +468,18 @@ Saving never evaluates code. Expect a bar chart and 12. To reuse the
 value, open **Document context → Personal REPL** and evaluate
 `(simmis.report/table ["Queue" "Cases"] queue)`.
 
+To show several readings together, evaluate this in the same personal REPL.
+
+```clojure
+(simmis.ui/show
+  [[:card "Review" [["Cases" (str (reduce + (map second queue)))]]]
+   [:table ["Queue" "Cases"] queue]])
+```
+
+The [same report components](presentation.md) work in a simulation. A saved
+notebook result stays private. A report returned by a model is visible to
+everyone watching that simulation.
+
 ## Give pages types
 
 A type says what a page is about, and which properties it has. Open any

@@ -1,0 +1,175 @@
+(ns is.simm.desktop.review.calendar
+  "One UTC interval for messages, published journals, planned work and optional team events."
+  (:require [clojure.string :as str]
+            [is.simm.desktop.ui.date-picker :as dates]
+            [is.simm.desktop.ui.icons :as icons]
+            [is.simm.desktop.ui.controls :refer [choice jump]]
+            [is.simm.desktop.workspace.layout :as layout]
+            [org.replikativ.spindel.dom.elements :as el]))
+
+(def ^:private day 86400000)
+
+(defn- date-label [ms]
+  (.toLocaleDateString (js/Date. ms) "en-GB"
+                       #js {:timeZone "UTC" :weekday "short" :day "numeric" :month "short" :year "numeric"}))
+
+(defn- clock [ms] (subs (.toISOString (js/Date. ms)) 11 16))
+
+(defn- period-title [{:keys [date level from until]}]
+  (case level
+    "year" (subs date 0 4)
+    "month" (.toLocaleDateString (js/Date. from) "en-GB" #js {:timeZone "UTC" :month "long" :year "numeric"})
+    "week" (let [label #(.toLocaleDateString (js/Date. %) "en-GB"
+                                               #js {:timeZone "UTC" :day "numeric" :month "short" :year "numeric"})]
+             (str (label from) " – " (label (dec until))))
+    (date-label from)))
+
+(defn- day-button [ms today {:keys [date schedule]} journals checks messages move]
+  (let [d (dates/day ms)
+        events (filterv #(and (< (:from %) (+ ms day)) (> (:until %) ms)) (:events schedule))
+        known? (and schedule (not (:unavailable? schedule)))
+        n (count events)
+        preview (or (some #(when (not= "Busy" (:title %)) (:title %)) events) (:title (first events)))
+        markers (cond-> []
+                  (journals d) (conj [:note "Journal"])
+                  (checks d) (conj [:history "Scheduled check"])
+                  (messages d) (conj [:room "Messages on this page"]))]
+    (el/button {:key d :class "calendar-day" :aria-pressed (str (= d date))
+                :aria-current (when (= today d) "date")
+                :aria-label (str d
+                                 (when known? (str ", " n (if (= 1 n) " listed event" " listed events")
+                                                   (when (:partial? schedule) ", partial results")))
+                                 (when preview (str ", " preview))
+                                 (when (seq markers) (str ", " (str/join ", " (mapv second markers)))))
+                :on-click #(move d "day")}
+      (el/span {:class "calendar-day-number"} (str (.getUTCDate (js/Date. ms))))
+      (when (pos? n)
+        (el/span {:class "calendar-count"} (str n (when (:partial? schedule) "+"))))
+      (when preview (el/span {:class "calendar-preview"} preview))
+      (when (seq markers)
+        (el/span {:class "calendar-activity"}
+          (mapv (fn [[kind label]]
+                  (el/span {:key kind :title label} (icons/icon kind))) markers))))))
+
+(defn- date-grid [{:keys [from until journal planned rows] :as result} move]
+  (let [today (dates/day (js/Date.now))
+        offset (mod (+ 6 (.getUTCDay (js/Date. from))) 7)
+        journals (set (map :date (:children journal)))
+        checks (set (map #(dates/day (:time %)) planned))
+        messages (set (map #(dates/day (:time %)) rows))]
+    (el/div {:class "calendar-grid" :role "group" :aria-label "Calendar in UTC"}
+      (mapv #(el/span {:key %} %) ["Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"])
+      (mapv #(el/span {:key %} "") (range offset))
+      (mapv #(day-button % today result journals checks messages move)
+            (range from until day)))))
+
+(defn- event-time [{:keys [from until all-day?]}]
+  (if all-day?
+    (str "All day" (when (not= (dates/day from) (dates/day (dec until)))
+                     (str " · through " (date-label (dec until)))))
+    (str (clock from) " – "
+         (when (not= (dates/day from) (dates/day until)) (str (date-label until) " "))
+         (clock until) " UTC")))
+
+(defn- local-time [{:keys [from until all-day?]}]
+  (let [start (js/Date. from) end (js/Date. until)]
+    (when-not (or all-day? (and (zero? (.getTimezoneOffset start)) (zero? (.getTimezoneOffset end))))
+      (let [format #(.toLocaleString % "en-GB" #js {:month "short" :day "numeric" :hour "2-digit"
+                                                    :minute "2-digit" :timeZoneName "short"})]
+        (if (and (= (.toDateString start) (.toDateString end))
+                 (= (.getTimezoneOffset start) (.getTimezoneOffset end)))
+          (str (.toLocaleString start "en-GB" #js {:month "short" :day "numeric" :hour "2-digit" :minute "2-digit"})
+               " – " (.toLocaleTimeString end "en-GB" #js {:hour "2-digit" :minute "2-digit" :timeZoneName "short"}))
+          (str (format start) " – " (format end)))))))
+
+(defn- agenda-day [desk group dispatch!]
+  (let [start (:from (first group))]
+    (el/div {:class "agenda-day" :key (dates/day start)}
+      (el/strong {} (date-label start))
+      (mapv (fn [{:keys [id title room-call?] :as event}]
+              (el/div {:key id :class "agenda-event"}
+                (el/div {:class "agenda-details"}
+                  (el/span {:class "agenda-title"} title)
+                  (el/element :time {} (event-time event))
+                  (when-let [local (local-time event)]
+                    (el/element :small {} (str "Your time · " local))))
+                (when (and room-call? (:meeting? desk))
+                  (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
+                    "Join room call")))) group))))
+
+(defn- schedule [desk {:keys [events partial? unavailable? observed]} dispatch!]
+  (let [days (partition-by #(dates/day (:from %)) events)]
+    (el/section {:class "calendar-agenda"}
+      (el/div {:class "calendar-heading"}
+        (el/h3 {} "Team calendar")
+        (when observed
+          (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
+      (cond
+        unavailable? (el/p {:class "team-note" :role "status"} "Calendar unavailable. Check the connection.")
+        partial? (el/p {:class "team-note" :role "status"}
+                   "Only part of this period is available. Unlisted times may still be busy.")
+        (empty? events) (el/p {:class "team-note"} "No events in this period."))
+      (mapv #(agenda-day desk % dispatch!) days))))
+
+(defn view [{:keys [desk mount result trail cursor picker]} dispatch! select!]
+  (let [{:keys [date level previous next journal rows after]} result
+        room (:id desk)
+        move (fn [d l] (select! {:cursor {:date d :level l}}))
+        page (:page journal)
+        open (fn [{:keys [path]} label]
+               (jump dispatch! (layout/address (layout/attachment room mount)
+                                               {:path path :revision (:revision journal)}) label))]
+    (el/div {:class "room-calendar"}
+      (el/div {:class "calendar-heading"}
+        (el/strong {:aria-live "polite"} (period-title result))
+        (choice "Period" level [["day" "Day"] ["week" "Week"] ["month" "Month"] ["year" "Year"]] #(move date %)))
+      (el/div {:class "activity-links calendar-controls"}
+        (el/button {:class "thread-action" :disabled (nil? previous)
+                    :aria-label "Previous period" :on-click #(move previous level)} "‹")
+        (dates/field "Calendar date (UTC)" date picker
+                     #(select! {:cursor cursor :trail trail :picker %})
+                     #(if % (move % "day") (select! {})))
+        (el/button {:class "thread-action" :disabled (nil? next)
+                    :aria-label "Next period" :on-click #(move next level)} "›")
+        (el/button {:class "thread-action" :on-click #(select! {:cursor {:level level}})} "Today")
+        (el/span {} "UTC"))
+      (when (#{"month" "week"} level) (date-grid result move))
+      (when-let [data (:schedule result)] (schedule desk data dispatch!))
+      (when page
+        (el/div {:class "briefing-row"}
+          (open page "Open published journal")
+          (el/p {} (:excerpt page))))
+      (when (seq (:children journal))
+        (el/div {}
+          (el/h3 {} "Published summaries")
+          (mapv (fn [{child :date :as item}]
+                  (el/div {:key child :class "briefing-row"}
+                    (el/button {:class "thread-action"
+                                :on-click #(move child (if (= level "year") "month" "day"))}
+                      (subs child 0 (if (= level "year") 7 10)))
+                    (open item (or (not-empty (:excerpt item)) "Open journal"))))
+                (:children journal))))
+      (when (seq (:planned result))
+        (el/div {}
+          (el/h3 {} "Scheduled checks")
+          (mapv (fn [{:keys [id time label]}]
+                  (el/div {:class "briefing-row" :key id}
+                    (el/element :small {} (str (subs (.toISOString (js/Date. time)) 0 16) " UTC"))
+                    (el/span {} label))) (:planned result))))
+      (el/h3 {} "Recorded messages")
+      (when (seq trail)
+        (el/button {:class "thread-action"
+                    :on-click #(select! {:cursor (peek trail) :trail (pop trail)})} "Earlier in period"))
+      (if (seq rows)
+        (mapv (fn [{:keys [id author time summary]}]
+                (let [stamp (.toISOString (js/Date. time))]
+                  (el/div {:key id :class "briefing-row"}
+                    (el/element :small {} (str (subs stamp 0 10) " · " (subs stamp 11 16) " · " author))
+                    (jump dispatch! (layout/address (layout/pane :room room) {:anchor id})
+                          (or (not-empty summary) "Open message"))))) rows)
+        (el/p {:class "team-note"} "No messages in this period."))
+      (when after
+        (el/button {:class "thread-action"
+                    :on-click #(select! {:cursor {:date date :level level :after after}
+                                         :trail (conj (vec trail) (or cursor {:date date :level level}))})}
+          "Later in period")))))

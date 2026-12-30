@@ -69,7 +69,8 @@
           (let [[tool to until] (:inputs (first (offer "Tools/Drill.md")))]
             (is (= [drill [{:id drill :title "Drill"}]] ((juxt :value :targets) tool)))
             (is (= [nil [{:id ana :title "Ana"}] true] ((juxt :value :targets :required) to)))
-            (is (= ["date" "Until"] ((juxt :kind :label) until)))))
+            (is (= ["date" "Until"] ((juxt :kind :label) until)))
+            (is (= until (get-in (actions/catalog conn "Actions/lend.action.clj") [:actions 0 :inputs 2])))))
         (testing "what the rules or the types refuse changes nothing"
           (let [head (files/head conn)]
             (is (= "It is not on loan." (run! "return" {:tool drill})))

@@ -49,9 +49,11 @@ copies and rotate it externally. The same file precautions apply to Drive below.
 
 ### Read the schedule
 
-Open **Timelines → Calendar**. Month shows event counts and opens a day. The
+Open **Timelines → Calendar**. Week and Month show counts and open a day. The
 host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
-for 31 past days, today and 90 future days. Times are UTC. All-day end dates
+for 31 past days, today and 90 future days. The grid uses UTC. Timed events also
+show local time when it differs. An [event](https://developers.google.com/workspace/calendar/api/v3/reference/events)
+needs an offset or a named zone that identifies one instant. All-day end dates
 are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a
 snapshot older than ten minutes stops serving events. A period shows at most
 200 entries and indicates partial coverage. No events enter the room journal.
@@ -63,6 +65,16 @@ host with [Jitsi configured](desktop.md). It opens the existing room call.
 Invitations cannot redirect participants or start recording. People still
 choose whether to request transcription. Jigasi delivers transcripts to actual
 calls. There is no automatic match to a calendar event or outbound calendar edit.
+
+### Check a Workspace connection
+
+1. Use a test room and a dedicated team calendar. Confirm another room shows no events.
+2. Add a timed series, move one occurrence and cancel another. After refresh,
+   check both the UTC date and your local time in Week.
+3. Add a two-day all-day event and a private event. Check the two day cells,
+   one agenda entry for the multi-day event, and **Busy** for the private event.
+4. Stop sharing and reopen the room calendar. The room history remains available
+   without the team schedule.
 
 ## Copy Drive files for independent versioning
 

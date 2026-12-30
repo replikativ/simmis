@@ -334,11 +334,15 @@ before proposing them. Copies remain independent after disconnecting.
 
 ## Calendar
 
-Open **Timelines → Calendar**. Choose a room and a UTC year, month or day.
+Open **Timelines → Calendar**. Choose a room, then Day, Week, Month
+or Year. Weeks start on Monday. Week and Month show which days have a published
+journal, a scheduled check you can see or messages on the current page.
+Select a day for details. **Today** keeps the selected period.
 Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
 If a [team calendar](workspace-import.md#a-calendar-for-a-room) is shared,
-select a day in the month grid to inspect its events. Private events show as
+the grid counts events by UTC day. Timed events also show your local time when
+it differs from UTC. All-day dates stay the same. Private events show as
 **Busy**. The schedule is read-only.
 
 When the host offers a calendar through your connected account and you own

@@ -7,6 +7,7 @@
             [datahike.api :as d]
             [geschichte.repo :as repo]
             [hasch.core :as hasch]
+            [is.simm.presentation :as ui]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.knowledge :as kg]
@@ -87,10 +88,8 @@
 
 (defn fields [{:keys [ids]} plan]
   (mapv (fn [{:keys [name dom codom required cardinality] :as f}]
-          (cond-> {:id (str (ids name)) :key (subs (str name) 1) :role (clojure.core/name dom)
-                   :label (or (:label f) (label name))
-                   :many (= cardinality :many) :required (boolean required)
-                   :kind (value/kind f)}
+          (cond-> (ui/field (str (ids name)) (or (:label f) (label name)) (value/kind f) required)
+            true (assoc :key (subs (str name) 1) :role (clojure.core/name dom) :many (= cardinality :many))
             (:choices f) (assoc :choices (:choices f))
             (ids codom) (assoc :target (clojure.core/name codom))))
         (:fields plan)))

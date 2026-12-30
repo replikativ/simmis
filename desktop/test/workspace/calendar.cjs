@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({timezoneId:'America/Vancouver', viewport:{width:1280, height:900}});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    page.setDefaultTimeout(15000);
-    const [port, day, room, mode] = process.argv.slice(2);
+    page.setDefaultTimeout(20000);
+    const [port, day, room, target] = process.argv.slice(2);
     await page.goto('http://127.0.0.1:' + Number(port));
     await page.locator('#login-email').fill('ada@example.invalid');
     await page.locator('#login-password').fill('correct horse');
@@ -18,16 +18,17 @@ async function run() {
       await page.getByRole('link', {name:'Operations', exact:true}).click();
       await button('Room settings').first().click();
     };
-    if (mode === 'review') {
+    if (target === 'review') {
       await settings();
       await button('Share calendar in Timelines').click();
       await button('Stop sharing calendar').waitFor();
     }
     await page.getByRole('link', {name:'Timelines', exact:true}).click();
-    await page.getByLabel('History room', {exact:true}).selectOption(room);
+    const rooms = page.getByLabel('History room', {exact:true});
+    await rooms.selectOption(room);
     await page.getByLabel('Calendar date (UTC)', {exact:true}).fill(day);
     const calendar = page.locator('.room-calendar');
-    if (mode === 'review') {
+    if (target === 'review') {
       await calendar.getByText('Design', {exact:true}).waitFor();
       await settings();
       await button('Stop sharing calendar').click();
@@ -38,8 +39,61 @@ async function run() {
     await calendar.getByText('Planning', {exact:true}).waitFor();
     await calendar.getByText('Busy', {exact:true}).waitFor();
     assert.equal(await page.getByText('Private appointment').count(), 0);
-    await page.getByLabel('Period', {exact:true}).selectOption('month');
-    await calendar.getByRole('button', {name:day + ', 2 listed events', exact:true}).click();
+    const period = page.getByLabel('Period', {exact:true});
+    const grid = calendar.getByRole('group', {name:'Calendar in UTC'});
+    const cell = date => grid.getByRole('button', {name:new RegExp('^' + date)});
+    const agenda = calendar.locator('.calendar-agenda');
+    await agenda.getByText('06:30 – 07:30 UTC', {exact:true}).waitFor();
+    await agenda.getByText(/Your time .*1 Apr.*23:30.*2 Apr.*00:30/).waitFor();
+    assert.equal(await agenda.locator('small').count(), 1);
+    await period.selectOption('week');
+    await cell('2026-03-30').waitFor();
+    assert.equal(await grid.getByRole('button').count(), 7);
+    assert.equal(await cell(day).getAttribute('aria-pressed'), 'true');
+    assert.equal(await cell('2026-04-05').getAttribute('aria-pressed'), 'false');
+    assert.equal(await cell(day).locator('.calendar-preview').innerText(), 'Planning');
+    await agenda.getByText(/All day .*through Sat, 4 Apr 2026/).waitFor();
+    assert.equal(await agenda.getByText('Team retreat').count(), 1);
+    assert.match(await cell('2026-04-04').textContent(), /Team retreat/);
+    assert.match(await cell('2026-04-05').getAttribute('aria-label'), /0 listed/);
+    await button('Next period').click();
+    await cell('2026-04-06').waitFor();
+    await agenda.getByText('No events in this period.').waitFor();
+    await button('Previous period').click();
+    await cell(day).waitFor();
+    await period.selectOption('year');
+    await agenda.getByRole('status').filter({hasText:'Only part'}).waitFor();
+    await period.selectOption('month');
+    await cell('2026-03-31').waitFor();
+    await button('Next period').click();
+    await cell(day).click();
+    await agenda.getByText('Planning', {exact:true}).waitFor();
+    await period.selectOption('month');
+    await cell('2026-04-30').waitFor();
+    assert.equal(await grid.getByRole('button').count(), 30);
+    await page.setViewportSize({width:390, height:844});
+    assert.ok(await calendar.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+    await cell(day).click();
+    await grid.waitFor({state:'detached'});
+    assert.equal(await period.inputValue(), 'day');
+    await agenda.getByText('Busy', {exact:true}).waitFor();
+    assert.equal(await calendar.getByText('Private appointment').count(), 0);
+    await rooms.selectOption(target);
+    await agenda.waitFor({state:'detached'});
+    await period.selectOption('week');
+    await grid.waitFor();
+    assert.equal(await grid.getByRole('button').count(), 7);
+    await button('Previous period').click();
+    await grid.locator('[aria-current=date]').waitFor({state:'detached'});
+    await button('Today').click();
+    const today = grid.locator('[aria-current=date][aria-pressed=true]');
+    await today.waitFor();
+    assert.deepEqual(await today.locator('.calendar-activity span').evaluateAll(items => items.map(item => item.title)),
+      ['Journal', 'Scheduled check', 'Messages on this page']);
+    assert.ok(await today.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await period.inputValue(), 'week');
+    assert.equal(await agenda.count(), 0);
+    assert.equal(await calendar.getByText('Planning').count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

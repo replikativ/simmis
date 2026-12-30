@@ -8,6 +8,7 @@
             [dvergr.sandbox :as sandbox]
             [dvergr.tools :as tools]
             [is.simm.desktop.library :as library]
+            [is.simm.presentation :as ui]
             [is.simm.desktop.scene-assets :as assets]
             [is.simm.desktop.world-tools :as world-tools]
             [is.simm.desktop.worlds :as worlds]
@@ -69,6 +70,41 @@
         (is (= :load (:in failure)))
         (is (str/includes? (:message failure) "simmis-interface"))))))
 
+(deftest one-report-in-a-run-and-a-public-frame
+  (let [ctx (sandbox/create-base-ctx)
+        _ (library/inject! ctx nil)
+        guide (:value (sandbox/eval-code ctx "(require '[simmis.ui :as ui]) (ui/guide)"))
+        reading (second (re-find #"(?s)```clojure\n(\(defn reading .*?)\n```" guide))
+        preview (:value (sandbox/eval-code ctx (str reading "(ui/compose (reading 12))")))
+        run #(worlds/trial (rules reading "(defn step [s _ _] s)"
+                                  (str "(defn view [s] (assoc s :simmis-report " % "))")) {:seconds 1})
+        frame (json/read-value (peek (:frames (run "(reading 12)"))))]
+    (is (str/includes? guide "simmis.ui/show"))
+    (is (= (ui/compose [[:card "Dock" [["Waiting" "12 pallets"]]]
+                        [:table ["Stage" "Pallets"] [["Waiting" 12] ["Shipped" nil]]]
+                        [:bars ["Stage" "Pallets"] [["Waiting" 12]]]]) preview))
+    (is (= (json/read-value (json/write-value-as-string preview)) (get frame "report")))
+    (is (= {"n" 1} (get frame "state")))
+    (is (nil? (get frame "interface")))
+    (doseq [bad ["nil" "[[:button inc []]]" "[[:table [\"A\"] [[inc]]]]" "(vec (repeat 7 (first (reading 12))))"]]
+      (is (= :view (get-in (run bad) [:failure :in])) bad))))
+
+(deftest preview-the-opening-frame-before-any-step
+  (let [ctx (sandbox/create-base-ctx)
+        _ (library/inject! ctx nil)
+        text (rules "(defn step [s _ _] (update s :n inc))"
+                    "(defn view [s] {:simmis-report [[:table [\"Count\"] [[(:n s)]]]]})")
+        preview (:value (sandbox/eval-code ctx (str "(require '[simmis.simulation :as sim])"
+                                                    "(sim/trial " (pr-str text) " {:seconds 0})")))
+        frame (json/read-value (first (:frames preview)))]
+    (is (= [0 1 0 [[1]]]
+           [(:checked-steps preview) (count (:frames preview)) (get frame "tick")
+            (get-in frame ["report" "items" 0 "rows"])]))
+    (is (thrown-with-msg? Exception #"precedes all inputs"
+                          (world-tools/trial text {:seconds 0 :inputs "[{\"at\":0,\"value\":{}}]"})))
+    (doseq [seconds [-1 0.5 601]]
+      (is (thrown? Exception (world-tools/trial text {:seconds seconds}))))))
+
 (deftest an-input-is-the-same-event-in-a-run-and-a-batch
   (let [ctx (sandbox/create-base-ctx)
         program (rules "(defn step [s inputs _]
@@ -91,6 +127,8 @@
     (is (nil? error))
     (is (= ["n" "bay" "ratio" "open"] (mapv :id (get-in value [:interface :inputs]))
            (mapv #(get % "id") (get-in frame ["interface" "inputs"]))))
+    (is (= {:id "n" :kind "integer" :label "Number" :required true :min 0 :max 10}
+           (first (get-in value [:interface :inputs]))))
     (is (= (:model-id value) (get frame "modelId")))
     (is (= 0 (get-in frame ["state" "n"])))
     (is (= {"n" 0.0} (:metrics (worlds/verified-sample text 7 1 [event]))
@@ -246,7 +284,8 @@
   (world-tools/register!)
   (let [service (worlds/service nil) run (random-uuid)
         code (rules "(defn step [s inputs _] (update s :n + (count inputs)))"
-                    "(defn view [s] {:flags [(:n s)] :on false :empty nil :large (vec (range 2000))})")
+                    "(defn view [s] {:flags [(:n s)] :on false :empty nil :large (vec (range 2000))
+                                     :simmis-report [[:table [\"Count\"] [[(:n s)]]]]})")
         published (atom code)
         pin {:proposal (str (random-uuid)) :version 2 :tip (apply str (repeat 40 "a"))}
         token (world-tools/bind!
@@ -269,6 +308,8 @@
     (try
       (is (= {:copy 0 :tick 0 :hz worlds/hz :view {"flags" [1] "on" false "empty" nil} :missing ["n"]}
              (observe {})))
+      (is (= [[1]] (get-in (observe {:observe "[\"simmis-report\"]"})
+                           [:view "simmis-report" "items" 0 "rows"])))
       (is (nil? (world-tools/tried run)))
       (is (= 1 (:id (call {:path "lab.model.clj" :title "Add one" :seconds 1
                            :inputs "[{\"at\":0,\"value\":{}}]"}))))

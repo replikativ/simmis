@@ -1,6 +1,7 @@
 (ns is.simm.simulation.presentation
   "Optional descriptions of the public measures and inputs of one model."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [is.simm.presentation :as ui]))
 
 (defn- check [ok message]
   (when-not ok (throw (ex-info (str "simmis-interface " message) {:type ::invalid}))))
@@ -44,7 +45,7 @@
                   :else (= type :boolean)))
            (str "input " id " needs a label and :integer or :decimal with :min < :max, "
                 ":choice with 2–32 distinct strings or integers, or :boolean"))
-    (assoc field-spec :id id)))
+    (merge (ui/field id label (name type) true) (select-keys field-spec [:min :max :choices]))))
 
 (defn validate [{:keys [metrics inputs] :as spec}]
   (check (and (map? spec) (every? #{:metrics :summary :compare :inputs} (keys spec))

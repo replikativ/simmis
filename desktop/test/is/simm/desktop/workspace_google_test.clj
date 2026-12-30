@@ -85,8 +85,19 @@
               (is (= ["Busy" false true] ((juxt :title :room-call? :all-day?) busy)))
               (is (= ["Planning" true] ((juxt :title :room-call?) meeting)))
               (is (not (re-find #"Private appointment|@group.calendar" (pr-str first-view))))
-              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) day room)]
-                (is (zero? exit) err))
+              ;; The other room has native activity without a team calendar.
+              (is (:receipt (post "/command" token {:op :post :room home :command (str (random-uuid))
+                                                    :text "Prepare the weekly review"})))
+              (let [today (:date (period/coordinates {}))
+                    check (:from (period/coordinates {:date today}))]
+                (with-redefs [period/journal-view (fn [_ _ {:keys [date level]}]
+                                                   (when (and (= today date) (= "week" level))
+                                                     {:revision "fixture" :children [{:date today :path "today.md"}]}))
+                              period/planned (fn [{:keys [from until]} _]
+                                               (when (<= from check (dec until))
+                                                 [{:id "review" :time check :label "Weekly review"}]))]
+                  (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) day room home)]
+                    (is (zero? exit) err))))
               (advance!)
               (reset! snapshot (refresh))
               (let [events (:events (view))]

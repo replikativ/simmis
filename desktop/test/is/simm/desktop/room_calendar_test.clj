@@ -23,6 +23,7 @@
         snapshot (google-calendar/observe fetch selection now)
         view (calendar/project snapshot interval now)]
     (is (= 2 (count @requests)))
+    (is (every? #(= [true "UTC"] ((juxt :singleEvents :timeZone) (second %))) @requests))
     (is (= "/calendar/v3/calendars/room%40company.invalid/events" (ffirst @requests)))
     (is (= ["Busy" "Design"] (map :title (:events view))))
     (is (= [false true] (map :room-call? (:events view))))
@@ -51,3 +52,35 @@
     (is (empty? @requests))
     (is (thrown? clojure.lang.ExceptionInfo (observe {:calendar "team@group.calendar.google.com"} 0)))
     (is (= ["/calendar/v3/calendars/team%40group.calendar.google.com/events"] @requests))))
+
+(deftest calendar-instances-use-their-own-offset
+  (let [time #(hash-map :dateTime % :timeZone "America/New_York")
+        instance (fn [id start end]
+                   {:id id :summary "Shift" :location "Simmis" :start (time start) :end (time end)})
+        first-shift (instance "1" "2026-03-08T01:30:00" "2026-03-08T03:30:00")
+        second-shift (instance "2" "2026-03-15T01:30:00" "2026-03-15T03:30:00")
+        now (:from (period/coordinates {:date "2026-03-08"}))
+        observe #(google-calendar/observe (constantly (json/write-value-as-bytes {:items %}))
+                                           {:calendar "team" :titles? true :room-calls? true} now)
+        snapshot (observe [first-shift second-shift])
+        [a b] (:events snapshot)]
+    (is (not= (:id a) (:id b)))
+    (is (= [3600000 7200000] (map #(- (:until %) (:from %)) [a b])))
+    (is (= [a] (:events (calendar/project snapshot (period/coordinates {:date "2026-03-08" :level "week"}) now))))
+    (is (= ["Busy" false] ((juxt :title :room-call?) (first (:events (observe [(assoc first-shift :visibility "unknown")]))))))
+    (let [fall (instance "3" "2026-11-01T01:30:00-04:00" "2026-11-01T01:30:00-05:00")
+          event (first (:events (observe [fall])))]
+      (is (= 3600000 (- (:until event) (:from event))))
+      (doseq [invalid [(assoc fall :start (time "2026-11-01T01:30:00"))
+                       (assoc first-shift :start (time "2026-03-08T02:30:00"))
+                       (assoc first-shift :start {:dateTime "2026-03-08T01:30:00"})
+                       (assoc-in first-shift [:start :date] "2026-03-08")]]
+        (is (thrown? clojure.lang.ExceptionInfo (observe [invalid])))))))
+
+(deftest busy-weeks-stay-bounded
+  (let [{:keys [from] :as week} (period/coordinates {:date "2026-04-02" :level "week"})
+        event {:from from :until (inc from)}
+        snapshot (assoc week :events (mapv #(assoc event :id %) (range 201)) :observed from)
+        result (calendar/project snapshot week from)]
+    (is (:partial? result))
+    (is (= 200 (count (:events result))))))

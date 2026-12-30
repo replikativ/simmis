@@ -174,8 +174,11 @@
              "For views give 2–6 camera positions, one at target different from each position, and no from"))
     {:from from :at at :views views}))
 
-(defn- duration [seconds]
-  (check (or (nil? seconds) (and (number? seconds) (<= 1 seconds 600))) "seconds must be from 1 to 600")
+(defn- duration [seconds inputs]
+  (check (or (nil? seconds) (and (number? seconds) (or (zero? seconds) (<= 1 seconds 600))))
+         "Use 0 seconds for the opening frame or 1 to 600 seconds for a run")
+  (check (or (nil? seconds) (pos? seconds) (empty? inputs))
+         "The opening frame precedes all inputs. Omit inputs or run for at least one second.")
   (or seconds 20))
 
 (defn- attempt! [input ctx]
@@ -187,7 +190,7 @@
       {:type :success :content @guide}
       (do
         (check base "path must end in .model.clj or .scene.js")
-        (let [seconds (duration seconds)
+        (let [seconds (duration seconds inputs)
               rules (text-of ctx (str base ".model.clj"))
               _ (check rules (str "There is no file " base ".model.clj"))
               {:keys [frames] :as ran} (worlds/trial rules {:seconds seconds :inputs inputs})]
@@ -197,16 +200,17 @@
   (and (string? text) (<= 1 (count text) 1048576)))
 
 (defn trial
-  "Run model source with :seconds (1–600) and optional :inputs (JSON). Check :failure first. When declared, [:interface :inputs] describes ordinary {:type id :value x} events. :frames contains the last one to three public frames as JSON strings for simmis.camera/draw."
+  "Run model source with :seconds (1–600) and optional :inputs (JSON). Use {:seconds 0} alone to check the opening frame before any step. Check :failure first. When declared, [:interface :inputs] describes ordinary {:type id :value x} events. :frames contains the last one to three public frames as JSON strings for simmis.camera/draw. Read report on the frame for the checked :simmis-report from view. See simmis.ui/guide."
   [rules options]
   (host/refuse-in-body! "simmis.simulation/trial" {})
   (check (source-text? rules) "Supply model text of up to 1048576 characters")
   (check (and (map? options) (every? #{:seconds :inputs} (keys options)))
-         "Use :seconds or :inputs for a trial")
+         "Pass only {:seconds 0} for the opening frame or {:seconds 1 :inputs json-text} for a trial. Inputs are optional.")
   (let [{:keys [seconds inputs]} options]
     (check (or (nil? inputs) (and (string? inputs) (<= (count inputs) 20000)))
            "Give inputs as JSON of up to 20000 characters")
-    (worlds/trial rules {:seconds (duration seconds) :inputs (inputs-of options)})))
+    (let [events (inputs-of options)]
+      (worlds/trial rules {:seconds (duration seconds events) :inputs events}))))
 
 (def ^:private frame-mapper
   (doto (json/object-mapper)
@@ -277,7 +281,7 @@
    :effect effect
    :parameters {:type "object"
                 :properties {:path {:type "string" :description "The .model.clj or .scene.js file, as for read_file."}
-                             :seconds {:type "number" :description "Simulated seconds, 20 when omitted, at most 600."}
+                             :seconds {:type "number" :description "Use 0 for the opening frame without inputs, or 1 to 600 simulated seconds. Defaults to 20."}
                              :inputs {:type "string" :maxLength 20000
                                       :description (str "What people do meanwhile, as JSON: when in seconds, and the value that the scene sends. "
                                                         "Example: [{\"at\": 5, \"value\": {\"type\": \"bread\", \"x\": 3, \"z\": 3}}]")}
@@ -339,7 +343,9 @@
                 (every? #(and (string? %) (<= 1 (count %) 100)) fields)) message)
     (check (or (nil? recent) (and (pos-int? recent) (<= recent 8))) "recent must be 1 to 8")
     (let [{:keys [frame failure] :as observation} (worlds/observe service key text copy recent)
-          shown (when-not failure (public-fields (:state frame) fields))
+          ;; Restore the public view key for selection, as in recent ticks.
+          view (cond-> (:state frame) (:report frame) (assoc :simmis-report (:report frame)))
+          shown (when-not failure (public-fields view fields))
           _ (check (or failure (map? shown)) "This model's view has no named fields")
           missing (remove #(contains? shown %) fields)
           result (cond-> (dissoc observation :frame)

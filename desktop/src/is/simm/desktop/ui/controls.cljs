@@ -4,6 +4,11 @@
             [is.simm.desktop.ui.icons :as icons]
             [org.replikativ.spindel.dom.elements :as el]))
 
+(defn choice [label value choices choose!]
+  (el/element :select {:aria-label label :on-change #(choose! (.. % -target -value))}
+    (mapv (fn [[id title]]
+            (el/element :option {:key id :value id :selected (= id value)} title)) choices)))
+
 (defn jump [dispatch! tab label]
   (el/a {:href (layout/link tab) :title "Shift-click to open alongside"
          :on-click (fn [e]

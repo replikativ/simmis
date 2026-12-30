@@ -55,5 +55,12 @@
         event (max daily middle)
         overflow #(if (> % capacity) 1 0)]
     {:arrival arrival :probability probability :capacity capacity :early early? :positions [opening middle closing]
+     :simmis-report
+     [[:card "Receiving day" [["Capacity" (str capacity " pallet positions")]
+                              ["Peak" (str event " pallets")]
+                              ["Extra positions needed" (str (max 0 (- event capacity)))]]]
+      [:bars ["Stage" "Pallets"] [["Opening" opening]
+                                   [(if early? "After receipt" "After dispatch") middle]
+                                   ["Closing" closing]]]]
      :metrics {:daily (overflow daily) :event (overflow event)
                :peak event :extra (max 0 (- event capacity))}}))

@@ -31,6 +31,7 @@
   (:require [clojure.math]
             [clojure.string :as str]
             [hasch.core :as hasch]
+            [is.simm.presentation :as ui]
             [is.simm.simulation.dynamics :as dynamics]
             [is.simm.simulation.presentation :as presentation]
             [is.simm.simulation.store :as store]
@@ -89,11 +90,15 @@
                    (or (some-> (lookup name) deref)
                        (throw (ex-info (str "The rules define no function " name) {:type ::rules}))))
         view (or (some-> (lookup "view") deref) identity)
-        comparisons (:comparisons definition)]
+        comparisons (:comparisons definition)
+        public-view (fn [world]
+                      (let [v (view world)
+                            v (if (seq comparisons) (study/compare-view comparisons v) v)]
+                        (if (and (map? v) (contains? v :simmis-report))
+                          (update v :simmis-report ui/compose)
+                          v)))]
     (cond-> {:init (timed (required "init")) :step (timed (required "step"))
-             :view (timed (if (seq comparisons)
-                            #(study/compare-view comparisons (view %))
-                            view))}
+             :view (timed public-view)}
       definition (assoc :study definition)
       interface (assoc :interface interface)
       (:inputs interface) (assoc :model-id (str (hasch/uuid text))))))
@@ -274,7 +279,8 @@
                                       (:state b) (assoc :tick (get-in b [:state :tick]) :metrics (get-in views [id :state :metrics]))))
                        branches)
        :viewers (mapv (fn [[k v]] {:id k :name (:name v) :at (:at v) :branch (first (looking-at {:branches branches} v))}) viewers)
-       :state state}
+       :state (if (:simmis-report state) (dissoc state :simmis-report) state)}
+      (:simmis-report state) (assoc :report (:simmis-report state))
       (:interface rules) (assoc :interface (:interface rules))
       (:model-id rules) (assoc :modelId (:model-id rules)))))
 

@@ -3,19 +3,30 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.google-read :as google]
             [hasch.core :as hasch])
-  (:import [java.time Instant LocalDate OffsetDateTime ZoneOffset]))
+  (:import [java.time Instant LocalDate LocalDateTime OffsetDateTime ZoneId ZoneOffset]
+           [java.time.format DateTimeParseException]))
 
 (def ^:private day 86400000)
 
-(defn- millis [{:keys [date dateTime]}]
-  (if date
-    (.toEpochMilli (.toInstant (.atStartOfDay (LocalDate/parse date) ZoneOffset/UTC)))
-    (.toEpochMilli (.toInstant (OffsetDateTime/parse dateTime)))))
+(defn- millis [{:keys [date dateTime timeZone]}]
+  (google/check (not= (some? date) (some? dateTime)) :invalid)
+  (.toEpochMilli
+    (if date
+      (.toInstant (.atStartOfDay (LocalDate/parse date) ZoneOffset/UTC))
+      (try
+        (.toInstant (OffsetDateTime/parse dateTime))
+        (catch DateTimeParseException _
+          ;; A named zone alone cannot disambiguate a repeated or skipped hour.
+          (google/check (not (str/blank? timeZone)) :invalid)
+          (let [local (LocalDateTime/parse dateTime)
+                offsets (.getValidOffsets (.getRules (ZoneId/of timeZone)) local)]
+            (google/check (= 1 (count offsets)) :invalid)
+            (.toInstant local (first offsets))))))))
 
 (defn- event [{:keys [titles? room-calls? calendar]} {:keys [id start end summary location visibility status]}]
   (when-not (= status "cancelled")
     (let [from (millis start) until (millis end)
-          details? (not (#{"private" "confidential"} visibility))]
+          details? (contains? #{nil "default" "public"} visibility)]
       (google/check (and (seq id) (< from until) (= (some? (:date start)) (some? (:date end)))) :invalid)
       {:id (str (hasch/uuid [calendar id])) :from from :until until :all-day? (some? (:date start))
        :title (if (and titles? details? (not (str/blank? summary))) (subs summary 0 (min 200 (count summary))) "Busy")

@@ -8,6 +8,7 @@
             [dvergr.sandbox.ns.datahike :as sdh]
             [dvergr.sandbox.workspace :as workspace]
             [muschel.fs :as mfs]
+            [is.simm.desktop.collections :as collections]
             [is.simm.desktop.files :as files]
             [geschichte.repo :as repo]
             [is.simm.desktop.memory-fs :as fs]
@@ -39,11 +40,13 @@
             _ (when-not (or (and cut (= (:tx cut) (:max-tx db)))
                             (:clean? (repo/status snapshot)))
                 (throw (ex-info "Unpublished workspace" {:reason :stale})))
-            {:keys [ids schema] :as definition} (managed/read-definition snapshot head)]
+            {:keys [ids schema] :as definition} (managed/read-definition snapshot head)
+            plan (when definition (managed/compile-definition definition))]
         (when-not current
           (throw (ex-info "Snapshot unavailable" {:reason :stale})))
         {:memory memory :revision head :commit current :grant grant
-         :fields (if definition (:bindings (managed/compile-definition definition)) {})
+         :fields (or (:bindings plan) {})
+         :properties (if plan (collections/fields definition plan) [])
          :types (select-keys ids (:objects schema))}))))
 
 (defn- current-run []
@@ -85,7 +88,7 @@
   (let [run (current-run)
         info (resolve! run :query-description {:memory memory})
         selector (select-keys info [:memory :commit :grant])]
-    (assoc (sdh/seal (select-keys info [:revision :fields :types]))
+    (assoc (sdh/seal (select-keys info [:revision :fields :properties :types]))
            :db (sdh/query-source #(resolve! run :query-view selector)))))
 
 (defn- ask [question]
@@ -140,7 +143,7 @@
          " Example: (defn pages [id] (let [db (:db (mem/open id))] (d/q {:query '[:find ?path :where [_ :kg/page ?path]] :limit 10 :args [db]}))) (pages " (pr-str memory) ")."
          " For a Git LFS pointer use (mem/large-bytes id (:revision (mem/open id)) path offset length) with a Memory-relative path. Omit both numbers for the whole file up to 128 MiB. Use babashka.fs/write-bytes under /scratch/ and return a summary."
          " mem/open is not a subscription. In Spindel react to supplied events, don't poll. Carry IDs and derived data between events."
-         " Use d/schema and d/commit-id on :db. :revision identifies published files, :fields maps logical fields to attributes, :types maps roles to UUIDs."
+         " Use d/schema and d/commit-id on :db. :revision identifies published files, :fields maps logical fields to attributes, :properties describes the same fields as the forms, :types maps roles to UUIDs."
          " Join independent snapshots via :in $a $b with [$a ...] and [$b ...]. Use stable IDs or IRIs, never cross-DB entity numbers."
          " For full-text joins (require '[dvergr.search.secondary :as ft]) then pass (ft/search db :finder/fulltext text) to d/q as :in $ [[?e ?score]]. Ranked candidates are limited before joining."
          " (require '[is.simm.memory-query :as wiki]) and use :in $ % with db wiki/rules. Pass :fields as ?fields for (property ?row ?fields :party/name ?name) or (claim-evidence ?claim ?fields ?source ?locator ?revision). Inspect wiki/rules for page, outline and link joins. bound-target matches stored UUID links only."
