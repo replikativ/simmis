@@ -8,9 +8,9 @@
 
 (defn client
   [{:keys [client-id client-secret permission] :as config}
-   {:keys [provider label authorize-url token-url authorization scopes verify! binding description]}]
+   {:keys [provider label authorize-url token-url authorization scopes verify! binding description] required :permission}]
   (check (and (= #{:permission :client-id :client-secret} (set (keys config)))
-              (= :drive-read permission) (token? client-id) (token? client-secret)))
+              (= (or required :drive-read) permission) (token? client-id) (token? client-secret)))
   (let [base {:provider provider :permission permission :label label :description description}
         exchange #(http/exchange! token-url (assoc % :client_id client-id :client_secret client-secret))
         verify (fn [address {:keys [access_token refresh_token expires_in token_type] :as result} valid?]
