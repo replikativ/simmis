@@ -140,6 +140,26 @@ async function run() {
       await page.getByText(/Last refreshed/).waitFor({timeout:30000});
       await button('Stop scheduled refresh').click();
       await page.getByText('Schedule private refreshes', {exact:true}).waitFor();
+      await page.setViewportSize({width:390, height:844});
+      await confirm('Refresh private mirror');
+      await button('Plans / meeting.txt').click();
+      await page.getByText('Propose a text change', {exact:true}).click();
+      await page.getByLabel('Proposed text').fill('Local agenda\nTomorrow');
+      await button('Review for manual upload').click();
+      await page.getByText(/You upload the file yourself/).waitFor();
+      await confirm('Merge for manual upload');
+      await button('Plans / meeting.txt · Awaiting upload').click();
+      const preview = page.locator('.mirror-file');
+      await preview.getByText('File ID notes · Current revision 1', {exact:true}).waitFor();
+      await preview.getByText(/^Plans \/ meeting.txt · /).waitFor();
+      assert.ok(await preview.evaluate(node => node.scrollWidth <= node.clientWidth &&
+        node.getBoundingClientRect().right <= window.innerWidth));
+      const pendingFile = page.waitForEvent('download');
+      await button('Download local version').click();
+      assert.equal(require('node:fs').readFileSync(await (await pendingFile).path(), 'utf8'), 'Local agenda\r\nTomorrow');
+      page.once('dialog', dialog => dialog.accept());
+      await button('Keep provider version').click();
+      await page.getByText(/Provider version kept/).waitFor();
     }
     assert.deepEqual(errors, []);
   } finally {

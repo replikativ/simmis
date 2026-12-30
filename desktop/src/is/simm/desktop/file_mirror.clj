@@ -157,7 +157,7 @@
                            (check bytes)
                            {:head head :download bytes})))
                      :propose ((:propose! proposals) actor live? item data)
-                     (:export-proposal :merge-proposal) ((:decide! proposals) actor live? item data)
+                     (:export-proposal :merge-proposal :merge-manual) ((:decide! proposals) actor live? item data)
                      :review-share ((:prepare! shared) actor live? item data)
                      :share ((:approve! shared) actor live? item data)
                      (use! actor live? item data false)))
