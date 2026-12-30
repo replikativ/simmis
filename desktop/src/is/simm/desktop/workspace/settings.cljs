@@ -724,7 +724,7 @@
                       (send! (assoc target :action :propose :publish? true))
                       (send! (confirmation event (assoc target :action :copy-draft))))))}
         (el/label {} "Private Memory"
-          (el/element :select {:name "memory" :required true}
+          (el/element :select {:name "memory" :aria-label "Private Memory" :required true}
             (mapv (fn [{:keys [title id]}] (el/element :option {:key id :value id} title)) memories)))
         (el/label {} "File path in Memory"
           (el/input {:name "path" :required true :maxlength 512

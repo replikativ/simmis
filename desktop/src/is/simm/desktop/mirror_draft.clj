@@ -50,4 +50,3 @@
           (fn [child]
             {:title title
              :reply (files/publish-batch! child actor command (constantly [{path value}]) :message title)}))))))
-
