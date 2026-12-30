@@ -45,6 +45,9 @@ async function calendar() {
 // The general Google emulator omits version, trashed and capabilities.
 // Serve exactly the Drive folder import contract, including denied copies.
 async function drive() {
+  let issued;
+  const identified = new Set();
+  const probed = new Set();
   let version = '1';
   const folder = (id, name) => ({id, name, mimeType:'application/vnd.google-apps.folder', trashed:false});
   const root = folder('team', 'Operations');
@@ -64,19 +67,31 @@ async function drive() {
                   form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/google'
                 : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
         return res.writeHead(400, {'Content-Type':'application/json'}).end(JSON.stringify({error:'invalid_grant'}));
+      if (!first && !probed.has('Bearer initial')) return res.writeHead(403).end();
+      issued = first ? 'initial' : 'renewed';
       return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({
-        access_token:'fixture', expires_in:3600, token_type:'Bearer',
+        access_token:issued, expires_in:3600, token_type:'Bearer',
         scope:'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/drive.readonly',
         ...(first ? {refresh_token:'fixture-refresh'} : {})
       }));
     }
-    const account = req.headers.authorization;
-    if (req.method !== 'GET' || !['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account)) return res.writeHead(403).end();
+    let account = req.headers.authorization;
+    if (req.method !== 'GET') return res.writeHead(403).end();
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
-    if (account === 'Bearer fixture' && pathname === '/v1/userinfo')
-      return json({iss:'https://accounts.google.com', sub:'fixture', email:'ada@example.invalid', email_verified:true});
-    if (account === 'Bearer fixture' && pathname === '/drive/v3/files/root' && q.get('fields') === 'id')
-      return json({id:root.id});
+    if (issued) {
+      if (account !== 'Bearer ' + issued) return res.writeHead(403).end();
+      if (pathname === '/v1/userinfo') {
+        identified.add(account);
+        return json({iss:'https://accounts.google.com', sub:'fixture', email:'ada@example.invalid', email_verified:true});
+      }
+      if (identified.has(account) && pathname === '/drive/v3/files/root' && q.get('fields') === 'id') {
+        probed.add(account);
+        return json({id:root.id});
+      }
+      if (issued !== 'renewed' || !probed.has(account)) return res.writeHead(403).end();
+      account = 'Bearer fixture';
+    }
+    if (!['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account)) return res.writeHead(403).end();
     if (pathname !== '/drive/v3/drives' && q.get('supportsAllDrives') !== 'true') return res.writeHead(403).end();
     if (pathname === '/drive/v3/drives') {
       if (q.get('pageToken') === 'opaque-page') return json({drives:[{id:'shared',name:'Logistics'}]});

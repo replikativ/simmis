@@ -286,15 +286,21 @@ addresses, consent links, tokens, file IDs and file contents out of logs.
    screen for the intended app, account and read permission. After returning
    to Settings, use **Check connection**. A second Simmis user should see
    no account or mirror belonging to the first.
-3. Save that folder, approve its first refresh and preview the file. Restart
+3. Save that folder, approve its first refresh and preview the file. Confirm
+   the second user still sees neither the account nor its mirror. Restart
    the host with the same key. Confirm that **Check connection** succeeds
    without new consent. Refresh the saved mirror and leave the list open.
 4. Change the test file in Drive. After the change is visible in the API,
    the old preview must fail. Refresh and check the new text. Repeat with
    a shared drive if the deployment offers one.
-5. Revoke the test app at Google. Check that refreshing and opening the file
-   fail. Disconnect locally if still listed. Reconnecting must start without
-   the prior selections. Retained encrypted history remains on the test host.
+5. Refresh to get a fresh list. In another tab revoke the app at Google.
+   Within the one-minute list window, try opening the file. Confirm no
+   text is returned. A definitive grant rejection must remove the account
+   and its mirrors. If the list expires first, repeat the check.
+6. Reconnect and verify the previous selections are absent. Save a new
+   test mirror. Revoke the app again, then try refreshing. Confirm the
+   refresh fails and a definitive rejection removes the connection.
+   Encrypted history remains on the test host.
 
 The loopback test covers token exchange and renewal, identity, the service
 probe, browsing, version changes and previews. It cannot establish that the

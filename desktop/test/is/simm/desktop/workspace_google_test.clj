@@ -832,7 +832,17 @@
         valid? (constantly true)
         finish #((:complete! entry) redirect "test-state" challenge % valid?)]
     (is (not (str/includes? url "fixture-secret")))
-    (is (str/includes? url "code_challenge_method=S256"))
+    (let [uri (java.net.URI. url)
+          params (http/parameters (.getRawQuery uri))]
+      (is (= "S256" (params "code_challenge_method")))
+      (is (= (http/challenge challenge) (params "code_challenge")))
+      (is (= redirect (params "redirect_uri")))
+      (is (= "test-state" (params "state")))
+      (when (= :google (:provider client))
+        (is (= "accounts.google.com" (.getHost uri)))
+        (is (= "offline" (params "access_type")))
+        (is (= #{"openid" "email" "https://www.googleapis.com/auth/drive.readonly"}
+               (set (str/split (params "scope") #" "))))))
     (is (thrown? Exception (finish "code=test&state=other")))
     (let [{:keys [subject credential]} (finish "code=test&state=test-state")
           result ((:open! entry) credential valid?)]
