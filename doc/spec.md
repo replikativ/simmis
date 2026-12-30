@@ -945,7 +945,8 @@ What makes a simulation something that others can build on:
   `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
   checks that a post keeps its receipt over a restart. With `--pressure` it also checks concurrent
   writes under guest load, loss and recovery of diagnostics, scheduled work and a saved file after
-  restart. **Gap:** no proof of fair scheduling between rooms in the same instance.
+  restart. `room_memory_test/programs-have-a-limit-of-their-own` checks room limits.
+  **Gap:** No test establishes fair scheduling between rooms in the same instance.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
