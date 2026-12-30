@@ -419,7 +419,13 @@
           (testing "one address can ask for it only so often"
             (is (= 429 (:status (last (repeatedly 11 #(forgot "ada@example.invalid"))))))
             (is (= 5 (count (take-while some? (repeatedly #(.poll sent 1 java.util.concurrent.TimeUnit/SECONDS)))))
-                "nor do more than a few links work at a time"))))
+                "nor do more than a few links work at a time"))
+          (testing "but links for an earlier password do not count"
+            (let [conn (:organization @running) links (atom {}) id (:id (organization/account @conn "ada@example.invalid"))]
+              (is (= 5 (count (keep identity (repeatedly 7 #(accounts/reset-link! conn links id))))))
+              (organization/set-password! conn id (organization/password-hash @conn id) (accounts/hash-password "yet another password"))
+              (is (some? (accounts/reset-link! conn links id)))
+              (is (= 1 (count @links)))))))
       {:account-mail {:to :mail :send! #(.put sent %)} :test-host running})))
 
 (deftest account-mail-without-a-mail-account
@@ -432,9 +438,14 @@
     (send! (assoc mail :text "Second"))
     (let [[file & more] (.listFiles folder)]
       (is (nil? more))
-      (is (= "ada_.._x@example.invalid.txt" (.getName ^java.io.File file)))
+      (is (re-matches #"Ada_\.\._x@example\.invalid-[a-f0-9]{8}\.txt" (.getName ^java.io.File file)))
       (is (str/ends-with? (slurp file) "Second"))
       (is (= ["rwx------" "rw-------"] (map permissions [folder file]))))
+    (testing "messages at the same time do not get into each other's way"
+      (run! deref (mapv #(future (send! (assoc mail :to (str (rem % 2) "'\"" "a@example.invalid")))) (range 40)))
+      (send! (assoc mail :to "a'b@example.invalid"))
+      (send! (assoc mail :to "a_b@example.invalid"))
+      (is (= 5 (count (.listFiles folder)))))
     (is (nil? (account-mail/configuration nil)))))
 
 (deftest account-mail-needs-an-encrypted-connection

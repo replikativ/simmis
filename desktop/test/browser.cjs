@@ -2191,12 +2191,13 @@ async function invitation(page, context, button) {
     if (process.env.SHOTS) await other.screenshot({path:process.env.SHOTS+'/forgot.png'});
     await other.getByRole('button',{name:'Back to sign in',exact:true}).click();
     await other.locator('#login-password').waitFor();
-    await other.goto(origin+'/?again#reset=guess');
+    await other.goto(origin+'/#reset=guess');
     await other.locator('#login-password').fill(password);
     await other.getByRole('button',{name:'Save and sign in',exact:true}).click();
     await other.getByText(/already used or has expired/).waitFor();
     await other.getByRole('button',{name:'Send me a link',exact:true}).waitFor();
-    await other.goto(origin+link.slice(origin.length).replace('/#','/?join#'));
+    await other.goto(link);
+    await other.getByRole('button',{name:'Join',exact:true}).waitFor();
     assert.equal(new URL(other.url()).hash,'');
     await other.locator('#login-password').fill(password);
     await other.getByRole('button',{name:'Join',exact:true}).click();

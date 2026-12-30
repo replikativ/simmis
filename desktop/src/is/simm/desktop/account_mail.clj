@@ -3,10 +3,11 @@
    puts the message into a private folder of the server."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [is.simm.desktop.organization :as organization]
             [is.simm.desktop.private-store :as private]
             [replikativ.logging :as log])
   (:import [com.sun.mail.smtp SMTPTransport]
-           [java.nio.file Files Path StandardOpenOption]
+           [java.nio.file CopyOption Files OpenOption StandardCopyOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.util Properties]
            [javax.mail Message$RecipientType Session]
@@ -51,15 +52,17 @@
 (defn- private-to [mode]
   (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString mode))]))
 
-(defn- keep! [folder {:keys [to subject text]}]
-  (let [^Path dir (.toPath (io/file folder))
-        path (.resolve dir (str (str/replace (str/lower-case to) #"[^a-z0-9@.+_-]" "_") ".txt"))]
-    (when-not (Files/isDirectory dir (make-array java.nio.file.LinkOption 0))
-      (Files/createDirectory dir (private-to "rwx------")))
-    (Files/deleteIfExists path)
-    (Files/createFile path (private-to "rw-------"))
-    (Files/writeString path (str "To: " to "\nSubject: " subject "\n\n" text)
-                       (into-array java.nio.file.OpenOption [StandardOpenOption/WRITE]))))
+(defn- keep!
+  "One file per person, replaced as a whole. The hash keeps apart addresses that look the same as a file name."
+  [folder {:keys [to subject text]}]
+  (let [dir (Files/createDirectories (.toPath (io/file folder)) (private-to "rwx------"))
+        file (str (str/replace to #"[^A-Za-z0-9@.+_-]" "_") "-" (subs (organization/digest to) 0 8) ".txt")
+        temp (Files/createTempFile dir ".mail-" ".tmp" (private-to "rw-------"))]
+    (try
+      (Files/writeString temp (str "To: " to "\nSubject: " subject "\n\n" text) (make-array OpenOption 0))
+      (Files/move temp (.resolve dir ^String file)
+                  (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+      (finally (Files/deleteIfExists temp)))))
 
 (defn service
   "Where messages go: `:mail` or, without an account to send from, the `:server`."

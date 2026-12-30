@@ -151,7 +151,9 @@
   (when-let [stored (and (organization/active? @organization id) (organization/password-hash @organization id))]
     (let [secret (organization/secret) now (System/currentTimeMillis) k (organization/digest secret)
           after (swap! links (fn [m]
-                               (let [m (live m now)]
+                               ;; Those for an earlier password are worth nothing.
+                               (let [m (into {} (remove (fn [[_ link]] (and (= id (:id link)) (not= stored (:password-hash link)))))
+                                             (live m now))]
                                  (if (< (count (filter #(= id (:id %)) (vals m))) links-each)
                                    (assoc m k {:id id :password-hash stored :until (+ now link-ms)})
                                    m))))]

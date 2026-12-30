@@ -737,6 +737,8 @@
                     (vreset! sidebar nil)
                     (swap! state update ::view-version (fnil inc 0)))))
         (.addEventListener js/window "popstate" popstate)
+        ;; A link of an invitation or a new password, opened in a tab that shows Simmis already
+        (.addEventListener js/window "hashchange" #(when (re-find #"^#(join|reset)=" (.-hash js/location)) (.reload js/location)))
         (.addEventListener js/window "pagehide" dispose!)
         (if (or joining resetting)
           (do (.replaceState js/history nil "" "/")

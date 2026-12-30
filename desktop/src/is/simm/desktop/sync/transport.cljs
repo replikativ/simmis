@@ -25,7 +25,7 @@
         (.then (fn [r]
                  (cond
                    ;; Signing in explains why it was refused.
-                   (#{"/login" "/join"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
+                   (#{"/login" "/join" "/reset" "/forgot"} path) (if (or (.-ok r) (#{400 401 429} (.-status r)))
                                                 (-> (.text r) (.then edn/read-string)) {:error :unavailable})
                    (= 401 (.-status r)) {:error :signed-out}
                    (or (= 400 (.-status r)) (.-ok r)) (-> (.text r) (.then edn/read-string))
