@@ -138,6 +138,46 @@ docker compose run --rm -T simmis sh -c 'umask 077; cat >/data/smtp.edn' <smtp.e
 `COMPOSE_PROJECT_NAME`, `SIMMIS_PORT` and `SIMMIS_URL` differ, behind one web server. They share no data, no accounts and
 no settings. Their limits of memory should fit into the computer together.
 
+### Bound all room machines together
+
+Use the optional [limits file](../deploy/limits.yaml) with an image built from this revision or later.
+Include it on every Compose command for that project, before any HTTPS override. Older images ignore
+the pool settings. Verify the startup line with the limits read back from the kernel.
+
+```sh
+docker compose -f compose.yaml -f deploy/limits.yaml up -d
+docker compose -f compose.yaml -f deploy/limits.yaml logs simmis | grep 'Instance memory.max'
+```
+
+The example assumes at least four host CPUs. Tune the following together in the project's `.env`.
+
+| Setting | Default with limits | Applies to |
+|---|---|---|
+| `SIMMIS_CPUS` | 4 | Container including the JVM. Unlike `SIMMIS_PROCESSORS`, Docker enforces it. |
+| `SIMMIS_MEMORY` | 5g | Same container, including native memory and cache |
+| `SIMMIS_POOL_MCPU` | 2000 | All room machines together, in thousandths of a CPU |
+| `SIMMIS_POOL_MIB` | 1024 | All room machines together, in MiB |
+
+The overlay leaves the JVM outside the machine pool. It also rotates the container logs of the server
+and proxy. Without this overlay the usual settings are unchanged. Use both pool settings together,
+only with the standard machine runtime. The server checks the pool against the parent cgroup.
+The host can impose further restrictions.
+
+Leave space for peak heap, native allocations, cache and recovery. The example pool can accommodate
+one room using its entire default program memory allowance. Raise the pool and the instance together
+for concurrent machines or larger rooms. At the pool ceiling Linux may kill a machine in another room
+even when that room is below its own limit. Check `memory.events.local` and `cpu.stat` under
+`/sys/fs/cgroup/machines` in the container. Do not infer the responsible room from the victim alone.
+
+A named volume does not reserve disk space. For production, provision the data volume on a filesystem
+with its own enforced capacity, separate from diagnostic storage. Include space for checkpoints, history
+and temporary files. Neither the free-space check nor the per-room machine allowance enforces a volume quota.
+
+On a development host, run `SIMMIS_IMAGE=your-local-image ./deploy/check-limits.sh` to rehearse with
+two disposable installations. The check uses at most two containers of 2304 MiB and one CPU each at a
+time, with external networking off. It omits the proxy and paid models. It checks a real guest separately
+while the first server is stopped. It does not measure interactive performance under sustained load.
+
 ## Keep it running
 
 - **Back up** the volume `data` while Simmis is [stopped](desktop.md#back-up-and-restore-an-instance), with the

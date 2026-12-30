@@ -1,0 +1,14 @@
+# An example for a 5 GiB instance with a 3 GiB heap. Tune these together.
+services:
+  simmis:
+    cpus: ${SIMMIS_CPUS:-4}
+    environment:
+      SIMMIS_POOL_MIB: ${SIMMIS_POOL_MIB:-1024}
+      SIMMIS_POOL_MCPU: ${SIMMIS_POOL_MCPU:-2000}
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+  proxy:
+    logging:
+      driver: local
+      options: {max-size: "5m", max-file: "2"}

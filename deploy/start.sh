@@ -15,6 +15,24 @@ if [ "${1:-}" != inside ]; then
   echo $$ >$groups/server/cgroup.procs
   echo "+memory +cpu" >$groups/cgroup.subtree_control
 
+  # Bound all machines together before delegating their child groups to Ableger.
+  if [ -n "${SIMMIS_POOL_MIB:-}${SIMMIS_POOL_MCPU:-}" ]; then
+    fail() { echo "Machine pool: $*" >&2; exit 1; }
+    [ -z "${SIMMIS_MACHINES:-}" ] || fail "choose either the managed pool or custom SIMMIS_MACHINES"
+    for value in "${SIMMIS_POOL_MIB:-}" "${SIMMIS_POOL_MCPU:-}"; do
+      case "$value" in ''|0*|*[!0-9]*|??????????*) fail "set both limits to positive decimal integers" ;; esac
+    done
+    bytes=$((SIMMIS_POOL_MIB * 1048576))
+    quota=$((SIMMIS_POOL_MCPU * 100))
+    total=$(cat "$groups/memory.max")
+    [ "$total" = max ] || [ "$bytes" -lt "$total" ] || fail "leave memory for the server"
+    read -r cpu period <"$groups/cpu.max"
+    [ "$cpu" = max ] || [ "$((quota * period))" -lt "$((cpu * 100000))" ] || fail "leave CPU for the server"
+    echo "$bytes" >"$groups/machines/memory.max"
+    echo "$quota 100000" >"$groups/machines/cpu.max"
+    echo "Instance memory.max=$total cpu.max=$cpu $period. Machines memory.max=$(cat "$groups/machines/memory.max") cpu.max=$(cat "$groups/machines/cpu.max")"
+  fi
+
   # Docker or Podman may have given the container users of its own already
   if awk '$1 == 0 && $2 == 0 { found = 1 } END { exit !found }' /proc/self/uid_map; then
     # Every instance has other users. They stay the same, because its files belong to them.
