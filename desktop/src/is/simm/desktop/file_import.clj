@@ -30,9 +30,11 @@
   (when-let [destination (destination host actor item)]
     (when-let [grant ((:current external-accounts) target)]
       (let [conn (file-conn memory)]
-        (when-not (hidden/some? conn)
-          {:target (assoc target :subject (:subject grant)) :revision (:revision grant)
-           :destination destination :head (files/head conn)})))))
+        ;; Check on use so that opening Settings does not open every mapped Memory.
+        (when (hidden/some? conn)
+          (throw (ex-info "Destination has hidden files" {::hidden true})))
+        {:target (assoc target :subject (:subject grant)) :revision (:revision grant)
+         :destination destination :head (files/head conn)}))))
 
 (defn- writes [rows values]
   (check (= (count values) (count rows)))
@@ -105,7 +107,8 @@
                                                   (= (:id %) (:id data))) %) items)]
                     (if (compare-and-set! busy false true)
                       (try (import! host actor live? item data)
-                           (catch Exception _ {:error :unavailable})
+                           (catch Exception e
+                             {:error (if (::hidden (ex-data e)) :hidden :unavailable)})
                            (finally (reset! busy false)))
                       {:error :busy})
                     {:error :denied}))})))

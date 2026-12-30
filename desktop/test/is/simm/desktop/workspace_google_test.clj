@@ -8,6 +8,7 @@
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.drive-import :as drive]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.period :as period]
             [is.simm.desktop.room-calendar :as calendar]
@@ -156,12 +157,27 @@
                   (is (nil? (imports eve)))
                   (is (:error (post "/file-import" eve request)))
                   (is (:error (run! (assoc request :memory memory))))
+                  (with-redefs [hidden/some? (constantly true)]
+                    (is (= :hidden (:error (run! request))))
+                    (is (= :hidden (:error (run! copy)))))
                   (is (= [1 1 1] ((juxt :files :batches :skipped) preview)))
                   (is (not (str/includes? (pr-str preview) "meeting.txt")))
                   (is (empty? (drafts)))
                   (reset! review (constantly ""))
                   (is (= :declined (:error (run! copy))))
                   (is (empty? (drafts)))
+                  (let [room (str (random-uuid))
+                        link {:op :link-memory :memory memory :destination room}
+                        attached (atom nil)]
+                    (is (:receipt (command {:op :create-room :title "Planning" :command room})))
+                    (reset! review (fn [{:keys [id]}]
+                                     (reset! attached (command (assoc link :mode "attach" :permission "read")))
+                                     id))
+                    (is (:error (run! copy)))
+                    (is (:receipt @attached))
+                    (is (nil? (imports ada)))
+                    (is (empty? (drafts)))
+                    (is (:receipt (command (assoc link :mode "detach")))))
                   (reset! review (fn [{:keys [review id]}] (reset! reviewed review) id))
                   (advance!)
                   (is (:error (run! copy)))

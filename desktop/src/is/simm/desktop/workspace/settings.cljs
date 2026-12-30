@@ -547,6 +547,7 @@
                     (case error
                       :declined "Copy declined."
                       :busy "Another import is in progress."
+                      :hidden "This Memory has hidden files. Ask the host to map a different Memory."
                       "Import unavailable or unchanged. Check your drafts and preview again."))))))
           offers)))
 
