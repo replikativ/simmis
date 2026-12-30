@@ -188,6 +188,9 @@
                (= (:epoch session) (epoch host actor)) (ops/can? host actor :signed-in))
       session)))
 
+(defn- session-host [host token actor]
+  (assoc host :current-session? #(= actor (:actor (active host token)))))
+
 (defn- call-membership [{:keys [lookup organization]} actor room]
   (when-let [desk (and (access/id room) (lookup room))]
     (when (access/can? desk actor :read)
@@ -208,7 +211,7 @@
       (do (swap! sessions (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
                                          (str "Bearer " token)
                                          {:actor actor :until (+ now session-ms) :epoch (epoch host actor)
-                                          :mcp (mcp/session host actor)})))
+                                          :mcp (mcp/session (session-host host (str "Bearer " token) actor) actor)})))
           {:token token :actor actor :name name})
       {:error :login})))
 
@@ -486,16 +489,16 @@
           (send-large! exchange found {"Content-Type" mime "Cache-Control" "no-store"}))
       (reply! exchange 404 {}))))
 
-(defn- receive-file! [{:keys [uploads] :as host} ^HttpExchange exchange ticket]
+(defn- receive-file! [host ^HttpExchange exchange ticket]
   (let [{:keys [token upload size]} (once! host ticket :upload)
         actor (when upload (:actor (active host token)))]
     (cond
       (nil? actor) (reply! exchange 404 {})
       (not= (str size) (.getFirst (.getRequestHeaders exchange) "Content-Length")) (reply! exchange 400 {:error :invalid})
-      (not (.tryAcquire ^java.util.concurrent.Semaphore uploads)) (reply! exchange 200 {:error :busy})
-      :else (try (reply! exchange 200 (ops/upload! host actor upload (.getRequestBody exchange) size
-                                                         #(= actor (:actor (active host token)))))
-                 (finally (.release ^java.util.concurrent.Semaphore uploads))))))
+      :else (reply! exchange 200
+                    (ops/with-file-slot host
+                      (fn [] (ops/upload! host actor upload (.getRequestBody exchange) size
+                                         #(= actor (:actor (active host token))))))))))
 
 (defn- take-file! [host ^HttpExchange exchange ticket]
   (let [{:keys [token file]} (once! host ticket :file)
@@ -578,7 +581,7 @@
                 "/github-connection" (credentials/change! host actor data)
                 "/command" (if (= :discuss-conversation (:op data))
                              (controlled-mail/discuss! host actor (dissoc data :op))
-                             (ops/invoke! host actor (:op data) (dissoc data :op)))
+                             (ops/invoke! (session-host host token actor) actor (:op data) (dissoc data :op)))
                 "/mcp" (mcp/handle! mcp data)
                 {:error :invalid}))
         respond (fn [result]

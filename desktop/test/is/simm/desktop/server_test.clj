@@ -705,8 +705,32 @@
         (is (= client-id (:revoked (post "/mcp-client" owner {:action "revoke" :id client-id}))))
         (is (= 401 (:status (rpc "tools/list" {}))))))))
 
+(deftest signing-out-while-a-save-is-prepared
+  (with-server
+    (fn [post _]
+      (let [login #(:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            token (login)
+            home (some #(when (:personal? %) %) (:directory (post "/observe" token {})))
+            {:keys [id generation]} (first (:memories home))
+            scope {:room (:id home) :memory id :generation generation}
+            head #(:revision (post "/command" % (assoc scope :op :files :folder "/")))
+            before (head token)
+            save (assoc scope :op :save-file :command (str (random-uuid)) :basis before
+                        :path "Pending.md" :text "unpublished")
+            prepare files/save!]
+        (with-redefs [files/save! (fn [conn actor cmd]
+                                    (let [result (prepare conn actor cmd)]
+                                      (when (= (:command save) (:command cmd))
+                                        (is (= 200 (deref (future (:status (post "/logout" token {}))) 10000 :blocked))))
+                                      result))]
+          (is (= 401 (:status (post "/command" token save)))))
+        (let [again (login)]
+          (is (= before (head again)))
+          (is (false? (:recorded (post "/command" again (assoc scope :op :file-receipt :command (:command save)))))))))))
+
 (deftest what-an-mcp-call-may-hold
   (let [call (fn [name] (mcp/slow? {:method "tools/call" :params {:name name}}))]
+    (is (mcp/slow? {:method "tools/call" :params {:name "simmis_save-file" :arguments {:text "Hello"}}}))
     (is (call "simmis_read-proposal"))
     (is (call "simmis_decide-proposal"))
     (is (not-any? call ["simmis_rooms" "read-proposal" nil 7]))

@@ -1199,6 +1199,29 @@ What makes a simulation something that others can build on:
   `session_test/attention-follows-the-current-owner-view`,
   `workspace_google_test/merge-and-sync-from-settings`.
 
+## Concurrency and publication
+
+* **O9** Work in one room can use a Memory also attached to another. The Memory orders
+  changes to its contents. The room orders its own journal and messages. Neither alone
+  can order a change with the loss of a right in the organization (R3, R4).
+  The host checks authority and captures the basis together. For a direct text save
+  it prepares the file, its indexes and its receipt on a private Geschichte workspace.
+  Chat in another room can proceed during this work. The host checks the session, account
+  and exact route to the Memory again before moving its Datahike head. A different head,
+  even at the same file revision, invalidates the preparation. A completed retry returns
+  the original receipt only for the same request. A failed preparation changes nothing
+  visible on the live branch. `save_test/publishing-a-save`,
+  `server_test/signing-out-while-a-save-is-prepared`.
+  The server shares four slots between these preparations and large uploads. When all
+  are in use it answers busy. **Gap:** other operations, including file arrangements,
+  Office edits and room posts, can still hold the instance lock during storage work.
+
+The host fence orders permission changes with admission and publication. When both
+are needed, enter the fence before the live Memory's monitor. Never wait for the fence
+while holding that monitor. A private workspace uses its own connection. Finish its
+writes before entering the fence. The writer checks the expected Datahike commit at
+publication. A Spindel scheduling turn is neither a permission nor a transaction.
+
 ## Operating an instance
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
@@ -1289,7 +1312,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Operation feedback | `command_status/view` shows the current command. `ui.feedback/attention` derives links to unresolved work from authorized views and `command_status/indicator` opens them (V5). `mirror_store/attention` reads only receipt counts for the owner's view. | |
 | Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20) or merge and conditional sync (R21). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
-| Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
+| Changing files in a Memory | `files/publish-batch!` writes the changes. `files/save-isolated!` prepares a direct text save privately (O9). `branches/accept!` publishes an accepted proposal. | |
 | Deciding | Proposals, and cards of actions | |
 | Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |

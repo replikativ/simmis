@@ -1,6 +1,6 @@
 (ns is.simm.desktop.files
   "One dedicated Geschichte main branch per Memory. The host admits a path
-   and holds its policy fence until publication. This store owns its entire
+   and orders publication with policy changes. Each workspace owns its entire
    working tree and index. Readers see only published commits."
   (:require [clojure.java.io :as io]
             [clojure.set :as set]
@@ -8,6 +8,7 @@
             [datahike.api :as d]
             [datahike.experimental.diff :as delta]
             [geschichte.repo :as repo]
+            [geschichte.git.checkout :as checkout]
             [geschichte.code :as code]
             [is.simm.desktop.books :as books]
             [is.simm.desktop.contract :as contract]
@@ -585,7 +586,8 @@
    to record in the same transaction. A command that was published before returns
    its first receipt and plans nothing. `:onto` is a later revision than the basis
    of the command, for a plan that compares every file itself. The caller holds
-   the fence of its policy."
+   the policy fence for live changes or owns a private workspace and checks
+   permission before publishing it."
   [conn actor {:keys [command basis path] :as cmd} plan! & {:keys [message onto]}]
   (check (and (string? actor) (not (str/blank? actor)) (uuid-text? command)
               (or (= "empty" basis) (uuid-text? basis))) :invalid)
@@ -702,3 +704,25 @@
            (when (:inline cmd)
              (check (kg/markdown? path) :invalid)
              (outline/check-inline! (source snapshot path basis) text)))))))))))
+
+(defn save-isolated!
+  "Prepare the whole save on a private descendant. Only the caller can
+   authorize moving the live head. Never call back while holding live."
+  [live snapshot actor {:keys [command] :as cmd} authorize!]
+  (let [basis (d/commit-id snapshot)
+        recorded? #(d/entity % [:file-save/id (parse-uuid command)])
+        publish (fn [target reply]
+                  (locking live
+                    (if (recorded? @live)
+                      ;; Reuse the original digest check even on a racing retry.
+                      (save! live actor cmd)
+                      (do (check (and target (= basis (d/commit-id @live))) :stale)
+                          (d/compare-and-fast-forward! live basis target)
+                          reply))))]
+    (if (recorded? snapshot)
+      (authorize! #(publish nil nil))
+      (checkout/with-workspace! (atom snapshot)
+        (fn [child]
+          (let [reply (save! child actor cmd)
+                target (d/commit-id @child)]
+            (authorize! #(publish target reply))))))))
