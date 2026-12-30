@@ -319,6 +319,43 @@ Dropbox during review and confirm that the stale proposal cannot overwrite
 the change. Disconnect just the write permission and check that download
 and refresh still work.
 
+### Manual upload
+
+Without a connected writer, including on Google Drive, OneDrive and
+SharePoint, choose **Review for manual upload** for a text change or
+**Prepare a file for manual upload** for a whole file. You can also
+select an accepted file under **Work in a Memory**.
+
+1. Check the account, path and contents. Confirm **Merge for manual
+   upload** or type `LOCAL` on the paired terminal. This records the
+   replacement privately and ends previous room access. Simmis sends
+   no file to the provider.
+2. Open the file marked **Awaiting upload** and **Download local
+   version**. Check the provider for newer edits first. If it has
+   changed, refresh here and compare the two versions. Manual upload
+   cannot protect against edits made while you upload.
+3. Update the existing provider file. Creating another file with the
+   same name gives it a different ID. Refresh, or let an approved
+   schedule check. **Synced** requires the original ID at a new
+   revision with the accepted bytes. A different edit shows **Conflict**.
+   **Keep provider version** closes the attempt without uploading.
+
+### Edit a file in a Memory
+
+Create an unattached file Memory you own. Open an original file in your
+mirror and choose **Work in a Memory**. Select the destination and file
+path. **Copy to new draft** keeps an independent copy that can outlive
+the connection. Open the draft, edit it and use ordinary proposal review.
+Approval in that Memory changes only that Memory.
+
+To publish, open the mirror file again, choose the Memory and path and
+select **Review accepted file for sync**. Check the source revision and
+destination before **Merge and sync**. This last decision is personal.
+Sharing a Memory or accepting a draft never grants account access.
+If two Memories have the same name, use the ID next to the name to
+identify the destination. Sharing the Memory with a room expires a
+pending review, even if you detach it again. Start a fresh review.
+
 ### Share one version with a room
 
 1. Refresh your mirror in **Personal settings**. Pick a room you own and

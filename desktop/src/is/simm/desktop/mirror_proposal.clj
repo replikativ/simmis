@@ -1,8 +1,9 @@
 (ns is.simm.desktop.mirror-proposal
-  "A short-lived proposal for a private file. Download and merge
-   are separate decisions. Only merge allows one conditional upload."
+  "A short-lived proposal for a private file. Export, manual upload and
+   conditional publishing each require their own approval."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.mirror-draft :as draft]
             [is.simm.desktop.mirror-store :as store]
             [is.simm.desktop.trusted-review :as review]
             [jsonista.core :as json])
@@ -25,17 +26,19 @@
 (defn- publish! [{:keys [external-accounts] :as host} actor live? current? connected?
                  {:keys [item request display grant writer content]} invalidate! refresh!]
   (let [binding [(:id item) grant]
-        source ((:transport external-accounts) writer (:revision writer) connected?)
-        _ (check (:replace! source))
+        source (when writer ((:transport external-accounts) writer (:revision writer) connected?))
+        _ (check (if writer (:replace! source) (= "file-manual-v1" (:action display))))
         replacement (cond-> display content (assoc :content content))
         commit (store/accept! host binding replacement #(check (current?)) #(invalidate! item))
         ;; From here on the decision is durable. Any interruption, including
         ;; an acknowledgement lost in transit, leaves a read-only recovery.
-        result (try
-                 (check (connected?))
-                 ((:replace! source) (:selection item) replacement)
-                 (catch Exception _ :unverified))
-        fallback (if (= result :conflict) :conflict :unverified)]
+        result (if source
+                 (try
+                   (check (connected?))
+                   ((:replace! source) (:selection item) replacement)
+                   (catch Exception _ :unverified))
+                 :awaiting-upload)
+        fallback (case result :conflict :conflict :awaiting-upload :awaiting-upload :unverified)]
     (try
       (when (= result :conflict) (store/conflict! host binding (:file display) commit))
       (let [reply (refresh! actor live? item (select-keys request [:id :revision]))
@@ -46,8 +49,9 @@
 (defn service [{:keys [fence external-accounts] :as host} heads preview! invalidate! refresh!]
   (let [pending (atom {})
         now #(System/currentTimeMillis)]
-    (letfn [(connected? [actor live? {:keys [item until grant] write-target :writer}]
+    (letfn [(connected? [actor live? {:keys [item until grant origin] write-target :writer}]
               (and (live?) (< (now) until)
+                   (or (nil? origin) (= origin (draft/basis host actor (:memory origin) (:path origin))))
                    (= grant ((:current external-accounts) (:target item)))
                    (or (nil? write-target) (= write-target (writer external-accounts (:target item) grant)))
                    (some #{item} ((:selections external-accounts) actor))))
@@ -58,19 +62,22 @@
                 (when (= change-id (get-in @pending [actor :change-id]))
                   (swap! pending dissoc actor))))
             (propose! [actor live? {:keys [target revision] :as item}
-                       {:keys [text head file publish? base64 filename attempt] :as data}]
-              (let [raw? (or (some? base64) (some? attempt))
-                    fields (cond attempt #{:attempt} base64 #{:base64 :filename} :else #{:text})]
+                       {:keys [text head file publish? manual? base64 filename attempt memory path] :as data}]
+              (let [raw? (or (some? base64) (some? attempt) (some? memory))
+                    fields (cond memory #{:memory :path} attempt #{:attempt} base64 #{:base64 :filename} :else #{:text})]
                 (check (and (= (into #{:id :revision :head :file :action} fields)
-                               (set (keys (dissoc data :publish?))))
-                            (if raw? (true? publish?) (and (replacement? text) (or (nil? publish?) (true? publish?))))
+                               (set (keys (dissoc data :publish? :manual?))))
+                            (contains? #{{} {:publish? true} {:manual? true}} (select-keys data [:publish? :manual?]))
+                            (if raw? (or publish? manual?) (replacement? text))
                             (string? file) (string? head) (= revision (:revision data)) (= head (get @heads (:id item))))))
               (let [request (select-keys data [:id :revision :head :file])
                     grant ((:current external-accounts) target)
                     write-target (when publish? (writer external-accounts target grant))
                     _ (check (or (not publish?) write-target))
                     preview (preview! actor live? item request)
+                    origin (when memory (draft/basis host actor memory path))
                     content (cond
+                              origin (draft/read-main host origin)
                               attempt (do (check (and (= attempt (:attempt preview)) (:local (meta preview))))
                                           (:local (meta preview)))
                               base64 (do (check (and (string? filename) (<= 1 (count filename) 255) (string? base64)))
@@ -88,13 +95,17 @@
                     change-id (str (random-uuid))
                     until (+ (now) 60000)
                     display (merge (select-keys target [:provider :address])
-                                   {:action (if publish? "file-merge-v1" "file-proposal-v1") :valid-until until
+                                   {:action (cond publish? "file-merge-v1" manual? "file-manual-v1"
+                                                   :else "file-proposal-v1") :valid-until until
                                     :head head :mirror (:id item)
                                     :location (:selection item)
                                     :file file :version (:version editable) :path (:path editable)
                                     :before before :after replacement}
-                                   (when content {:filename (or filename (last (:path editable)))}))
-                    plan {:attempt (:attempt preview) :content content :writer write-target :display display :request request :item item :head head
+                                   (when content {:filename (or filename path (last (:path editable)))})
+                                   (when origin {:source {:memory memory :path path :revision (:basis origin)
+                                                          :title (get-in origin [:destination :title])}}))
+                    plan {:decision (cond publish? :merge-proposal manual? :merge-manual :else :export-proposal)
+                          :origin origin :attempt (:attempt preview) :content content :writer write-target :display display :request request :item item :head head
                           :change-id change-id :until until :grant grant}]
                 (locking fence
                   (check (valid? actor live? plan))
@@ -109,7 +120,7 @@
                     (locking fence
                       (let [plan (get @pending actor)]
                         (check (and (= change-id (:change-id plan)) (= item (:item plan))
-                                    (= (:action data) (if (:writer plan) :merge-proposal :export-proposal))))
+                                    (= (:action data) (:decision plan))))
                         (clear! actor change-id)
                         plan))
                     current? #(valid? actor live? plan)
@@ -124,7 +135,7 @@
                     (locking fence
                       (check (and (current?) (= (:attempt plan) (:attempt preview)) editable (= (:version display) (:version editable))
                                   (= (:before display) text) (= (:path display) (:path editable)))))
-                    (if (:writer plan)
+                    (if (not= :export-proposal (:decision plan))
                       (publish! host actor live? current? #(connected? actor live? plan) plan invalidate! refresh!)
                       {:head head :exported (json/write-value-as-string (dissoc display :before :valid-until))})))))]
       {:propose! propose! :decide! decide!})))

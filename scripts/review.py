@@ -77,11 +77,16 @@ def show(tty, review):
             field("File", row)
         print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
         return "Type SHARE to allow this room to read these files", "SHARE"
-    if review["action"] in {"file-proposal-v1", "file-merge-v1"}:
+    if review["action"] in {"file-proposal-v1", "file-merge-v1", "file-manual-v1"}:
         for name in ("provider", "address", "mirror", "head", "location", "file", "path", "version", "before", "after"):
             field(name, review[name])
+        if "source" in review:
+            field("Accepted Memory file", review["source"])
         if "filename" in review:
             field("Replacement file", review["filename"])
+        if review["action"] == "file-manual-v1":
+            print("Merge locally and end room sharing. You must upload the file yourself. Refresh to verify.", file=tty)
+            return "Type LOCAL to merge for manual upload", "LOCAL"
         if review["action"] == "file-merge-v1":
             print("Merge locally, end room sharing, replace this file at the provider and refresh the mirror.", file=tty)
             return "Type MERGE to merge and sync once", "MERGE"
@@ -90,7 +95,7 @@ def show(tty, review):
     if review["action"] == "mirror-sync-v1":
         for name in ("provider", "address", "label", "selection", "minutes", "days"):
             field(name, review[name])
-        print("Refresh this private mirror after sign-out and restart. New versions end prior room access.", file=tty)
+        print("Refresh this private mirror on schedule and on supported provider notifications, including after sign-out and restart. New versions end prior room access.", file=tty)
         return "Type SCHEDULE to enable automatic refresh", "SCHEDULE"
     if review["action"] == "file-mirror-v1":
         for name in ("provider", "address", "label", "selection"):
@@ -98,6 +103,12 @@ def show(tty, review):
         print("Refresh this private selection once, including new and changed files.", file=tty)
         print("Encrypted versions stay on this host after disconnect. Only the current files can be previewed.", file=tty)
         return "Type MIRROR to keep these private versions", "MIRROR"
+    if review["action"] == "mirror-draft-v1":
+        for name in ("provider", "address", "label", "mirror", "selection", "origin", "file",
+                     "version", "size", "destination", "memory", "path", "basis"):
+            field(name, review[name])
+        print("This independent draft survives disconnect and can be shared later.", file=tty)
+        return "Type COPY to create the draft", "COPY"
     if review["action"] == "file-import-v1":
         for name in ("provider", "address", "label", "selection", "destination", "memory", "basis"):
             field(name, review[name])
@@ -221,7 +232,7 @@ def receive(server, tty, keyboard, pair=None):
         print("Simmis person", json.dumps(prompt["person"]), file=tty)
         question, expected = show(tty, prompt["review"])
         expires = prompt["expires"]
-        if pair is not None or review["action"] in {"share-mirror-v1", "file-proposal-v1", "file-merge-v1"}:
+        if pair is not None or review["action"] in {"share-mirror-v1", "file-proposal-v1", "file-merge-v1", "file-manual-v1"}:
             expires = min(expires, review["valid-until"])
         remaining = expires / 1000 - time.time()
         if remaining <= 0 or not expected:
