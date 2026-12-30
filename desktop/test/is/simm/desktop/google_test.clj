@@ -11,6 +11,7 @@
             [is.simm.desktop.mail-send :as send]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server-test :as server]
+            is.simm.desktop.workspace-google-test
             [jsonista.core :as json])
   (:import [java.net URI]
            [java.nio.file Files]
@@ -105,5 +106,6 @@
       (finally (doseq [f (reverse (file-seq root))] (io/delete-file f true))))))
 
 (defn -main [port]
-  (let [result (with-gmail port #(t/run-tests 'is.simm.desktop.google-test))]
-    (System/exit (if (t/successful? result) 0 1))))
+  (let [workspace (t/run-tests 'is.simm.desktop.workspace-google-test)
+        result (with-gmail port #(t/run-tests 'is.simm.desktop.google-test))]
+    (System/exit (if (and (t/successful? workspace) (t/successful? result)) 0 1))))
