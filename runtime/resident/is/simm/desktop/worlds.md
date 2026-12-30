@@ -260,6 +260,15 @@ Use these functions in clojure_eval. They take bytes from any permitted source a
   (dissoc result :png))
 ```
 
+For opaque color textures, compare `(art/jpeg raw 90)` at a few integer qualities
+from 1 to 100. Start each trial from the original. The result contains `:jpeg`
+bytes, `:quality`, `:source` metadata and the same output fields as `art/inspect`.
+Save the bytes under a new .jpg name and record `(dissoc result :jpeg)` with
+the source path. Update both the declaration and the scene's file lookup.
+Check a close view before accepting lossy compression. It saves transfer bytes,
+while decoded dimensions stay the same. Keep PNG for lettering, masks and
+transparent pixels. To remove transparency deliberately, compose over a solid fill.
+
 Use (art/inspect raw) for the decoded size, MIME type, byte count and SHA-256. An image layer is [:image name crop destination]. Both rectangles are [x y width height] in pixels. Use nil to take the entire source. A crop must be inside it. Drawing stretches the crop to the destination, clipped at the canvas or tile edge. Keep aspect ratios for comparisons. Layers paint in order. Use the same sources map as the fifth argument to art/sheet for padded textures. Results include measurements under :sources for all supplied inputs. Pass only what you use.
 
 Supply up to 16 PNG, JPEG or simple WebP stills (VP8 or VP8L), 4 MiB each, 8 MiB and 8388608 decoded pixels together, up to 8192 per side. Orientations are raw pixel order. The canvas has the sheet's output and work limits without its padding. Save only what you may retain. Keep source page, direct URL, retrieval date, permitted uses and any generation settings beside the recipe. Distinguish observations, synthetic images and held-out evidence. A digest alone proves none of these. For visual review ask vision/describe about the saved PNG using your Run's vision model when available.
