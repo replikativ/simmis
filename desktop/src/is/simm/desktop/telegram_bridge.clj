@@ -116,17 +116,20 @@
   "The assistant whose name a message begins with, as in “Hey Vár, …”, and the message with its handle instead.
    The longest name counts, so that “Mira Holm” is not taken for “Mira”, and a handle before a name."
   [known text]
-  (let [text (or text "") words #(re-seq #"[\p{L}\p{M}\p{N}-]+" (plainly %))
+  (let [text (or text "")
         greeting (or (re-find #"(?iu)^(?:hey|hi|hello|hallo|ok|okay)[\s,]+" text) "")
-        after (subs text (count greeting))]
-    (first (for [[n _ called {:keys [handle] :as agent}]
+        after (subs text (count greeting))
+        ;; Accents can be characters of their own, so the length of a name in the message is looked for.
+        ends (fn [called] (last (filter #(= (plainly called) (plainly (subs after 0 %)))
+                                        (range 1 (inc (min (count after) (* 3 (count called))))))))]
+    (first (for [[_ _ called {:keys [handle] :as agent}]
                  (sort-by (juxt (comp - first) second)
                           (for [{:keys [handle name] :as agent} known [rank called] [[0 (subs handle 1)] [1 name]]]
-                            [(count (words called)) rank called agent]))
-                 ;; As many words as the name has
-                 :let [begin (when (pos? n) (re-find (re-pattern (str "^[\\p{L}\\p{M}\\p{N}-]+(?:\\s+[\\p{L}\\p{M}\\p{N}-]+){" (dec n) "}")) after))]
-                 :when (and begin (= (words begin) (words called)))]
-             [agent (str greeting handle (subs after (count begin)))]))))
+                            [(count (plainly called)) rank called agent]))
+                 :let [end (ends called) more (when end (subs after end))]
+                 ;; “var@example.com” and “Var's” call nobody.
+                 :when (and end (re-find #"^(?:$|\s|[,:;!?…]|\.+(?:\s|$))" more))]
+             [agent (str greeting handle more)]))))
 
 (defn unknown-asker
   "Whoever speaks to the assistant and is not known gets told each time what is missing."
@@ -292,7 +295,9 @@
         agent (when (:ready? asked) asked)
         ;; A question stays one with a file below it.
         words (str/trim (str/replace text file-link ""))
-        taker (when-not (or asked to (str/includes? words "@") (str/blank? words)) (session/takes (filter (every-pred :ready? :asks?) known) words))]
+        taker (when-not (or asked to (str/includes? words "@") (str/blank? words)) (session/takes (filter (every-pred :answering? :asks?) known) words))
+        ;; One without a model takes it all the same, so that no other does.
+        taker (when (:ready? taker) taker)]
     {:agent (or agent taker) :unaddressed? (boolean taker)
      :nobody? (boolean (and (not agent) (or asked bot?)))
      :text (if-not agent text

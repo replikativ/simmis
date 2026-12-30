@@ -2897,7 +2897,9 @@
     (is (= ["@holm, hi" "@mira, hi"]
            (map (comp second (partial #'telegram-bridge/by-name [{:handle "@mira" :name "Mira"} {:handle "@holm" :name "Mira Holm"}]))
                 ["Mira Holm, hi" "Mira, hi"])))
-    (is (every? nil? (map said ["Various things" "Mira, hello" "Who is Vár?" "" nil "var-iable"])))))
+    (is (= "@research, what is due?" (second (#'telegram-bridge/by-name [{:handle "@research" :name "O'Neil"}] "o'neil, what is due?"))))
+    (is (= "@var, hi" (said "Va\u0301r, hi")))
+    (is (every? nil? (map said ["Various things" "Mira, hello" "Who is Vár?" "" nil "var-iable" "var@example.com is mine" "Var's idea" "var.txt"])))))
 
 (deftest a-room-and-its-telegram-group-are-one
   (let [root (.toFile (Files/createTempDirectory "mirror-test" (make-array FileAttribute 0)))
