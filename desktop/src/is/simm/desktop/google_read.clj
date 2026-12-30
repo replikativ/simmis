@@ -96,7 +96,7 @@
         (into items rows)))))
 
 (defn drive-reader [token valid?]
-  (fixed-reader "https://www.googleapis.com" #"/drive/v3/(?:files(?:/[a-zA-Z0-9_-]+(?:/export)?)?|changes(?:/startPageToken)?)"
+  (fixed-reader "https://www.googleapis.com" #"/drive/v3/(?:drives|files(?:/[a-zA-Z0-9_-]+(?:/export)?)?|changes(?:/startPageToken)?)"
                 #(do (check (valid?) :unavailable) token)))
 
 (defn calendar-reader [token valid?]

@@ -223,8 +223,11 @@ added there.
   `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
   `server_test/account-mail-needs-an-encrypted-connection`
 
-* **R16** A paired person can connect one host-offered external account permission
-  in Personal settings. Confirm on the paired terminal and sign in with the provider.
+* **R16** A paired person can connect external accounts in Personal settings,
+  one permission at a time. The host chooses the provider, person and permission.
+  It fixes the address or explicitly lets that person add addresses. Confirm
+  each address and permission on the paired terminal and sign in with the
+  provider. The verified primary address must match.
   Only the host keeps the credential, encrypted. It survives sign-out and restart.
   A connection alone starts no work and shares nothing. Checking it verifies the
   same account and permission. Removing access here, changing identity or permission,
@@ -235,11 +238,16 @@ added there.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
   sending only while the required connections are available.
+  `workspace_google_test/personal-file-selection-is-opt-in`,
   `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
   `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
 
 * **R17** A private file mirror follows one fixed selection and one connected
-  person's permission (R16). The paired owner approves each refresh. Keep
+  person's permission (R16). The host can offer fixed selections or allow
+  the owner to browse drive and folder names and choose a location. Bind
+  each choice to the owner and current permission. Saving a selection
+  downloads no files. Removing it ends access through that mirror.
+  The paired owner approves each refresh. Keep
   encrypted versions in a separate Geschichte repository. Publish a complete
   inventory with explicit skips and its checkpoint together. Interrupted
   work cannot replace the head. Follow file IDs across renames and remove
@@ -254,6 +262,7 @@ added there.
   No room, Git, agent, simulation or write access. Keeping an independent
   copy still requires R12. Drive is available with a personal connection.
   Microsoft and Dropbox have only offline adapter tests.
+  `workspace_google_test/choose-private-mirrors-without-host-mappings`,
   `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
   `session_test/private-file-previews-leave-with-settings`,
   `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,

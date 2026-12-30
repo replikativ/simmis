@@ -175,6 +175,29 @@ levels. Choose smaller trees if changes frequently interrupt a complete scan.
 
 ## Private file mirrors
 
+### Choose a private mirror in Settings
+
+When the host enables [Drive selection](external-accounts.md#let-a-person-choose-drive-accounts-and-folders),
+you can add mirrors without changing the host configuration.
+
+1. In **Personal settings → Connections**, connect a Google account for
+   reading Drive files. If **Add Google account** is available, enter the
+   exact primary address for each account you want to use.
+2. Under that account, select **Choose a drive or folder**. Open **My Drive**
+   or a shared drive. Use **Show next page** for more results. Open a
+   folder to narrow the selection. The picker lists drive and folder names.
+3. Give this location a recognizable name and choose **Save private mirror**.
+   This includes subfolders. Saving leaves the files at the source until
+   you [approve a refresh](#refresh-a-private-mirror). Choose a small folder
+   first to stay within the [refresh limits](#refresh-and-retention).
+4. Repeat for another location or account. Each permission can have up to
+   64 personal mirrors. **Remove mirror** closes one personal mirror.
+   **Disconnect here** closes all mirrors on that permission and forgets
+   personal selections. Both leave encrypted history on the host. Selecting
+   the same location again starts a new history.
+
+### Offer a fixed selection on the host
+
 For a test account, offer [Drive read access](external-accounts.md). Configure
 `SIMMIS_FILE_MIRRORS` with an EDN vector and restart the desktop. Each entry
 uses one of the selections above. Keep all roots in a selection in the same
@@ -186,6 +209,8 @@ drive. Choose a different entry for each shared drive.
                :provider :google :address "ada@example.invalid"}
   :selection {:folders ["FOLDER_ID"]}}]
 ```
+
+### Refresh a private mirror
 
 1. Connect the account in **Personal settings → Connections**. Under
    **Private file mirrors**, choose **Refresh private mirror**.
@@ -199,7 +224,7 @@ drive. Choose a different entry for each shared drive.
 
 ### Multiple drives and accounts
 
-Add one `:drive-read` offer per primary address in
+For fixed selections, add one `:drive-read` offer per primary address in
 `SIMMIS_GOOGLE_ACCOUNTS_FILE`. Use the same person ID for each address.
 Connect each separately. In `SIMMIS_FILE_MIRRORS` give each selection
 a clear label. For example, the following person can refresh two drives

@@ -581,8 +581,8 @@
                                   :changed :ok)
                                 :expired)
                               (cond (not (active host token)) :expired
-                                    (and (= uri "/file-mirror") (:head result)
-                                         (not ((get-in host [:mirrors :current?]) signed-in data (:head result)))) :changed
+                                    (and (= uri "/file-mirror") (or (:page result) (:head result))
+                                         (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
                                     (and @cut (not= @cut (version))) :changed
                                     :else :ok)))
                       :ok (respond! exchange 200 mime body)

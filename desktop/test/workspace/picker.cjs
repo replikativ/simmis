@@ -1,0 +1,38 @@
+const {chromium} = require('playwright-core');
+const assert = require('node:assert/strict');
+
+async function run() {
+  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
+  try {
+    const page = await browser.newPage({viewport:{width: 760,height: 800}});
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    page.setDefaultTimeout(15000);
+    const button = name => page.getByRole('button', {name,exact:true});
+    await page.goto('http://127.0.0.1:' + Number(process.argv[2]));
+    await page.locator('#login-email').fill('ada@example.invalid');
+    await page.locator('#login-password').fill('correct horse');
+    await page.locator('#login-password').press('Enter');
+    await button('Settings').click();
+    await page.getByLabel('Google account email').fill('more@example.invalid');
+    await button('Add Google account').waitFor();
+    await button('Choose a drive or folder').click();
+    await page.locator('.mirror-choices button').first().waitFor();
+    await button('My Drive').click();
+    await button('Plans').click();
+    await page.getByText('My Drive / Plans', {exact:true}).waitFor();
+    assert.equal(await page.getByText(/meeting.txt/).count(), 0);
+    await button('Up one level').click();
+    await button('Plans').click();
+    await page.getByLabel('Mirror name').fill('Quarterly plans');
+    await button('Save private mirror').click();
+    await page.getByText(/Quarterly plans · google/).waitFor();
+    await button('Refresh private mirror').click();
+    await button('Plans / meeting.txt').click();
+    await page.getByText('one', {exact:true}).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+run().catch(error => {console.error(error); process.exitCode = 1;});

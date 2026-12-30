@@ -70,7 +70,7 @@
                   (= #{:id :revision} (set (keys data))))))
     (live!)
     (let [scan ((:transport external-accounts) (:target initial) revision allowed?)
-          plan (scan selection)
+          plan ((:import! scan) selection)
           version (str (hasch/uuid [id initial (:revision plan)]))]
       (live!)
       (if preview

@@ -55,8 +55,12 @@ async function drive() {
     const {pathname, searchParams: q} = new URL(req.url, 'http://127.0.0.1');
     const account = req.headers.authorization;
     if (req.method !== 'GET' || !['Bearer fixture', 'Bearer east', 'Bearer west'].includes(account) ||
-        q.get('supportsAllDrives') !== 'true') return res.writeHead(403).end();
+        (pathname !== '/drive/v3/drives' && q.get('supportsAllDrives') !== 'true')) return res.writeHead(403).end();
     const json = data => res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify(data));
+    if (pathname === '/drive/v3/drives') {
+      if (q.get('pageToken') === 'opaque-page') return json({drives:[{id:'shared',name:'Logistics'}]});
+      return json({drives:[],nextPageToken:'opaque-page'});
+    }
     if (account !== 'Bearer fixture') {
       const owner = account.slice(7);
       const drive = q.get('driveId') || pathname.split('/').pop().split('_')[0];
@@ -67,7 +71,8 @@ async function drive() {
       if (pathname === '/drive/v3/changes' && cursor === q.get('pageToken'))
         return json({newStartPageToken:cursor, changes:[]});
       if (pathname === '/drive/v3/files/' + drive) return json({...folder(drive, drive), driveId:drive});
-      if (pathname === '/drive/v3/files' && q.get('corpora') === 'drive') return json({files:[row]});
+      if (pathname === '/drive/v3/files' && q.get('corpora') === 'drive')
+        return json({files:q.get('q').includes('mimeType') ? [] : [row]});
       if (pathname === '/drive/v3/files/' + row.id)
         return q.get('alt') === 'media' ? res.end(drive.slice(0,3)) : json(row);
       return res.writeHead(404).end();
@@ -79,9 +84,14 @@ async function drive() {
         if (!cursor || q.get('includeRemoved') !== 'true') break;
         return json({changes:cursor === version ? [] : [{fileId:'notes'}], newStartPageToken:version});
       }
+      case '/drive/v3/files/root':
       case '/drive/v3/files/team': return json(root);
       case '/drive/v3/files/plans': return json(sub);
       case '/drive/v3/files':
+        if (q.get('q') === "'team' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'")
+          return json({files:[sub]});
+        if (q.get('q') === "'plans' in parents and trashed = false and mimeType = 'application/vnd.google-apps.folder'")
+          return json({files:[]});
         if (q.get('q') === "'team' in parents and trashed = false") return json({files:[sub]});
         if (q.get('q') === "'plans' in parents and trashed = false") return json({files:[file('notes'), file('restricted')]});
         break;

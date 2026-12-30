@@ -478,7 +478,63 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
-(defn- external-accounts [accounts reply dispatch!]
+(defn- add-account [{:keys [id label description]} accounts reply dispatch!]
+  (let [result (when (= id (:selection reply)) reply)]
+    (el/div {:key id}
+      (el/p {} (str label " · " description))
+      (el/form {:class "settings-rename"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (let [fields (js/FormData. (.-currentTarget event))]
+                               (dispatch! [:external-account {:action :connect :id id
+                                                              :address (str/trim (.get fields "address"))}])))}
+        (el/input {:name "address" :type "email" :required true :maxlength 254
+                   :aria-label (str label " account email") :placeholder "Primary email address"})
+        (el/button {:type "submit" :disabled (boolean (:pending reply))} (str "Add " label " account")))
+      (when (:pending result) (el/p {:role "status"} "Check your paired terminal."))
+      (when (:error result) (el/p {:role "alert"} "Could not start sign-in. Check the address and existing accounts."))
+      (when (and (:url result) (not-any? #(and (:picker? %) (= (:address result) (:address %))) accounts))
+        (el/a {:href (:url result) :target "_blank" :rel "noopener noreferrer"}
+          (str "Continue to " label " as " (:address result)))))))
+
+(defn- file-picker [{:keys [id revision] :as account} reply dispatch!]
+  (let [{:keys [page folders path more? pending error changed]}
+        (when (and (= id (:selection reply)) (= revision (:grant reply))) reply)
+        send! #(dispatch! [:file-mirror (merge (select-keys account [:id :revision]) %)])
+        visit! #(send! {:action :browse :page page :step %})]
+    (el/div {}
+      (when-not page
+        (el/button {:disabled (boolean (:pending reply)) :on-click #(send! {:action :browse})}
+          "Choose a drive or folder"))
+      (when pending (el/span {:role "status"} "Checking your selection…"))
+      (when changed (el/span {:role "status"} "Mirror saved. Review its first refresh below."))
+      (when error (el/p {:role "alert"} "Could not use that selection. Check existing mirrors or choose again."))
+      (when page
+        (el/div {:class "mirror-picker" :key page}
+          (el/div {:class "settings-row"}
+            (el/strong {} (if (seq path) (str/join " / " path) "Drives"))
+            (el/div {}
+              (when (seq path) (el/button {:on-click #(visit! :back)} "Up one level"))
+              (el/button {:on-click #(dispatch! [:close-picker])} "Close")))
+          (when (seq path)
+            (el/form {:class "settings-rename"
+                      :on-submit (fn [event]
+                                   (.preventDefault event)
+                                   (let [fields (js/FormData. (.-currentTarget event))]
+                                     (send! {:action :save :page page :label (str/trim (.get fields "label"))})))}
+              (el/input {:name "label" :aria-label "Mirror name" :maxlength 80 :required true
+                         :value (subs (peek path) 0 (min 80 (count (peek path))))})
+              (el/button {:type "submit"} "Save private mirror")))
+          (el/p {} (if (seq path)
+                     "Save this location including its subfolders, or open a folder below. Saving downloads no files."
+                     "Open a drive to choose the whole drive or a folder. Only folder names are listed."))
+          (el/div {:class "mirror-choices"}
+            (mapv (fn [index title]
+                    (el/button {:key (str index) :on-click #(visit! index)} title))
+                  (range (count folders)) folders))
+          (when more? (el/button {:on-click #(visit! :more)} "Show next page")))))))
+
+(defn- external-accounts [accounts reply mirror-reply dispatch!]
   (el/section {}
     (el/strong {} "External accounts")
     (el/p {:class "team-note"}
@@ -495,6 +551,7 @@
                   (el/div {}
                     (button :check "Check connection")
                     (button :remove "Disconnect here")
+                    (when (:picker? account) (file-picker account mirror-reply dispatch!))
                     (when (= revision (:checked result)) (el/span {:role "status"} "Connection verified.")))
                   (el/div {}
                     (when (:url result)
@@ -505,7 +562,8 @@
                   (el/p {:role "status"} (if revision "Checking settings…" "Check your paired terminal.")))
                 (when (:error result)
                   (el/p {:role "alert"} "Could not confirm this permission. Check the account or reconnect.")))))
-          accounts)
+          (remove :add? accounts))
+    (mapv #(add-account % accounts reply dispatch!) (filter :add? accounts))
     (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
 (defn- file-mirrors [offers reply dispatch!]
@@ -521,6 +579,11 @@
             (el/p {} (str label " · " (name provider) " · " address))
             (el/button {:class "thread-action" :disabled (boolean (:pending reply))
                         :on-click #(send! {})} "Refresh private mirror")
+            (when (:personal? item)
+              (el/button {:disabled (boolean (:pending reply))
+                          :on-click #(when (js/confirm (str "Remove " label "? Encrypted history stays on this host."))
+                                       (send! {:action :forget}))}
+                "Remove mirror"))
             (when (:pending result) (el/p {:role "status"} "Checking access. Confirm any refresh on your paired terminal."))
             (when-let [error (:error result)]
               (el/p {:role "alert"}
@@ -756,7 +819,7 @@
       (my-usage (:usage personal))
       (when (or (seq (:mail personal)) (seq (:external-accounts personal))) (el/h3 {} "Connections"))
       (when-let [accounts (seq (:external-accounts personal))]
-        (external-accounts accounts (:account-reply state) dispatch!))
+        (external-accounts accounts (:account-reply state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-mirrors personal))]
         (file-mirrors offers (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-imports personal))]

@@ -144,7 +144,7 @@
                                     (cond-> (file-row id)
                                       (= id "big") (assoc :size (str files/max-bytes))
                                       (and @changed? (= id "b") (seq @downloads)) (assoc :version "2")))))))]
-               (drive/transport "fixture" #(deref live?)))
+               (:import! (drive/transport "fixture" #(deref live?))))
         selection {:files ["a" "b" "big"]}
         {:keys [batches read!]} (scan selection)]
     (is (= [["a" "b"] ["big"]] (mapv #(mapv :id %) batches)))
