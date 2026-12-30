@@ -491,7 +491,7 @@ file would be exported from, so every part of the tree has a place in the text:
   reader's browser contact the site: the server asks, once a day at most for all readers, for https addresses
   that stand in a message the reader can see, and never for one inside a private network.
   A video plays only after a click, which contacts YouTube.
-  Tests: `a-linked-page-has-a-card`, `only-public-sites-are-asked`, `a-site-is-asked-once`.
+  `server_test/a-linked-page-has-a-card`, `link_card_test/only-public-sites-are-asked`, `link_card_test/a-site-is-asked-once`
 
 ## Decisions
 
