@@ -22,6 +22,15 @@
 (defn- form [params]
   (str/join "&" (for [[k v] params] (str (name k) "=" (google/encode v)))))
 
+(defn- check-exchange! [status refresh? error-stream]
+  (when (and refresh? (= 400 status) error-stream)
+    (with-open [in ^java.io.InputStream error-stream]
+      (let [body (.readNBytes in 16385)]
+        (when (and (<= (alength body) 16384)
+                   (= "invalid_grant" (:error (json/read-value body json/keyword-keys-object-mapper))))
+          (throw (ex-info "Google authorization ended" {:reason :invalid-grant}))))))
+  (check (= 200 status)))
+
 (defn- exchange! [params]
   (let [^HttpURLConnection conn (.openConnection (.toURL (URI. "https://oauth2.googleapis.com/token")))
         bytes (.getBytes ^String (form params) StandardCharsets/UTF_8)]
@@ -36,7 +45,7 @@
         (.setDoOutput true)
         (.setFixedLengthStreamingMode (alength bytes)))
       (with-open [out (.getOutputStream conn)] (.write out bytes))
-      (check (= 200 (.getResponseCode conn)))
+      (check-exchange! (.getResponseCode conn) (= "refresh_token" (:grant_type params)) (.getErrorStream conn))
       (with-open [in (.getInputStream conn)]
         (let [body (.readNBytes in 16385)]
           (check (<= (alength body) 16384))
@@ -286,6 +295,7 @@
      :begin (fn [redirect state]
               (let [verifier (pkce)]
                 {:url (authorize client-id redirect state verifier required "offline") :challenge verifier}))
+     :callback-state #(get (parameters %) "state")
      :complete! (fn [redirect expected verifier query valid?]
                   (let [{:strs [code state error iss]} (parameters query)]
                     (check (and (= expected state) (not error) (seq code)
@@ -301,7 +311,7 @@
               (try
                 (verify (exchange {:refresh_token credential :grant_type "refresh_token"}) valid?)
                 (catch clojure.lang.ExceptionInfo e
-                  (if (#{:identity :scope-changed} (:reason (ex-data e)))
+                  (if (#{:identity :scope-changed :invalid-grant} (:reason (ex-data e)))
                     {:retired? true}
                     (throw e)))))}))
 

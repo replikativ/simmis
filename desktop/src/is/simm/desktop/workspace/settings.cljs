@@ -692,6 +692,8 @@
                     (when connected?
                       (el/button {:class "thread-action" :on-click #(dispatch! [:layout :open (layout/attachment "owned" {:id selection :generation (:generation source)})])}
                         "Open Memory"))
+                    (when (get-in source [:delivery :needs-connection?])
+                      (el/p {:class "team-note"} "Connect the matching read and send permissions before sending replies."))
                     (when-let [{:keys [outcome attempt transport at]} (:delivery source)]
                       (when outcome
                         (el/div {}

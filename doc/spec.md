@@ -214,7 +214,11 @@ added there.
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
   A private mail sync (R13) can use a matching read connection by separate approval.
   Each real reply (E9) still needs its own review and separate sending permission.
-  `server_test/private-external-permissions`, `server_test/connected-mail-sync`
+  A definitive provider rejection ends that permission even if the person has
+  left the check. A temporary outage allows a retry. An open conversation offers
+  sending only while the required connections are available.
+  `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
+  `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
 
 ## Pages and blocks
 
@@ -722,6 +726,8 @@ the others follow. An organization is such a room together with the rooms that f
   read sees that Run's own edits and checks its current access, also in a helper.
   Attaching a Memory alone never loads its code. A Run can inspect the source
   and digest of the SCI library shipped with Simmis. The linter uses that same source.
+  Workspaces without programs can still load the library and use functions
+  such as workbook analysis. `office_test/workbook-forks`,
   `kondo_test/lint-the-same-library-that-runs-in-sci`,
   `run_tools_test/a-run-composes-the-shipped-library-with-its-own-code`,
   `run_tools_test/a-run-selects-shared-sources-and-helpers-use-their-own-forks`
@@ -908,6 +914,12 @@ What makes a simulation something that others can build on:
 
 ## Operating an instance
 
+* **O7** With the optional container limits, all machines of the instance together have CPU and
+  memory ceilings below those of the instance. Room capacities still apply inside the pool.
+  Reject a configuration that leaves no room for the server. Limits do not guarantee a minimum
+  share for a room. Keep accounting and admission independent of diagnostics.
+  `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
+  checks that a post keeps its receipt over a restart. No test of competing rooms under memory pressure.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
@@ -996,9 +1008,10 @@ behind it can be replaced.
 * **T8** The [company evaluation](experiments.md#evaluate-harbour-tools) gives a real agent one job from
   T7 in a fresh company. Stock planning requires two selectable trials and the right recommendation. A phone
   inquiry requires one customer draft for Kim with the contact details, linked tool, timing and call preference.
-  Both leave the Memory unchanged until review. The evaluator plays Kim and Sam and checks the result after
-  reopening. It costs credit, varies, and never decides about a pull request.
-  **Gap:** lending, invoices and handover.
+  Both leave the Memory unchanged until review. Lending requires an exact request for the drill, a ladder loan
+  under the room permission, no duplicate loan after moving the company and separate consent for the return (C3).
+  The evaluator plays Kim and Sam and checks the result after reopening. It costs credit, varies, and never
+  decides about a pull request. **Gap:** invoices and handover.
   [Evaluation runner](../runtime/test/is/simm/desktop/company_eval.clj), `work_test/order-stock-from-a-copy`,
   `work_test/from-an-inquiry-to-a-tool-that-came-back`
 

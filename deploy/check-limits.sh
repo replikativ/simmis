@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Two disposable installations. No proxy, host ports, production .env or model credentials.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+lab=$(mktemp -d)
+prefix="pair$(openssl rand -hex 6)"
+export SIMMIS_MEMORY=2304m SIMMIS_CPUS=1 SIMMIS_POOL_MIB=512 SIMMIS_POOL_MCPU=500
+export SIMMIS_IMAGE=${SIMMIS_IMAGE:-ghcr.io/replikativ/simmis:edge}
+export SIMMIS_PORT=47295 SIMMIS_URL=""
+cp compose.yaml "$lab"
+mkdir "$lab/deploy"
+cp deploy/{limits.yaml,seccomp.json} "$lab/deploy"
+cat >"$lab/check.yaml" <<'YAML'
+services:
+  simmis:
+    network_mode: none
+    restart: "no"
+    environment:
+      SIMMIS_HEAP: 1280m
+      SIMMIS_PROCESSORS: "1"
+      JAVA_TOOL_OPTIONS: "-XX:TieredStopAtLevel=1"
+      SIMMIS_METRICS_TOKEN: ${TEST_TOKEN}
+YAML
+compose() {
+  local project=$1
+  shift
+  TEST_TOKEN=$(cat "$lab/$project.token") docker compose --env-file /dev/null -p "$prefix$project" \
+    -f "$lab/compose.yaml" -f "$lab/deploy/limits.yaml" -f "$lab/check.yaml" "$@"
+}
+cleanup() {
+  for project in a b; do compose "$project" down -v || echo "Check $prefix$project" >&2; done
+  rm -rf "$lab"
+}
+for project in a b; do openssl rand -hex 24 >"$lab/$project.token"; done
+trap cleanup EXIT
+probe() {
+  compose "$1" exec -T -e command="$2" simmis bash -se <<'SH'
+set -uo pipefail
+url=http://127.0.0.1:47295
+curl -fsS "$url/health/ready" >/dev/null
+test "$(cat /sys/fs/cgroup/machines/memory.max)" = 536870912
+test "$(cat /sys/fs/cgroup/machines/cpu.max)" = '50000 100000'
+test "$(cat /sys/fs/cgroup/cpu.max)" = '100000 100000'
+curl -fsS -H "Authorization: Bearer $SIMMIS_METRICS_TOKEN" "$url/prometheus" | grep -x 'simmis_memory_limit_bytes 2415919104' >/dev/null
+post() {
+  curl -fsS -H 'Content-Type: application/edn' -H "Origin: $url" -H "Authorization: Bearer ${token:-}" --data-binary @- "$url/$1"
+}
+token=$(post login </data/simmis/desktop/account.edn | sed -n 's/.*:token "\([^"]*\)".*/\1/p')
+test -n "$token"
+room=$(echo '{}' | post observe | sed -n 's/.*:rooms \["\([^"]*\)".*/\1/p')
+test -n "$room"
+cmd="{:op :post :room \"$room\" :command \"$command\" :text \"Rehearsal\"}"
+receipt=$(echo "$cmd" | post command)
+test "$receipt" = "$(echo "$cmd" | post command)"
+grep -q ':message "' <<<"$receipt"
+echo "$room $receipt"
+SH
+}
+ready() {
+  for _ in {1..120}; do
+    if compose "$1" exec -T simmis curl -fs --max-time 3 http://127.0.0.1:47295/health/ready >/dev/null; then return; fi
+    sleep 2
+  done
+  compose "$1" logs --tail 20 simmis >&2
+  return 1
+}
+for project in a b; do compose "$project" up -d --no-build simmis; done
+ready a
+ready b
+command_id=$(cat /proc/sys/kernel/random/uuid)
+first=$(probe a "$command_id")
+second=$(probe b "$(cat /proc/sys/kernel/random/uuid)")
+test "${first%% *}" != "${second%% *}"
+compose a stop simmis
+# Use A's allocation while it is stopped. Boot, checkpoint and run a copy in a fresh store.
+compose a run --rm -T --no-deps simmis bash -c 'cd desktop; clojure -J-Xmx700m -M:server:machines -' <<'CLJ'
+(require '[ableger.gvisor :as m] '[clojure.edn :as edn])
+(let [opts (edn/read-string (System/getenv "SIMMIS_MACHINES"))
+      rt (m/open-runtime (assoc opts :store "/tmp/guest-test" :account-memory 268435456 :account-cpus 2 :flags ["--ignore-cgroups"]))]
+  (try
+    (let [machine (m/boot! rt {:account "sample" :rootfs "/" :command ["sleep" "120"] :ready ["true"]})
+          r (m/step rt machine {:seed :same :command ["python3" "-c" "print(sum(range(10000000)))"]})]
+      (assert (= "49999995000000\n" (:out r)))
+      (assert (= 0 (:exit r)))
+      (assert (pos? (get-in (m/spent rt) ["sample" :cpu-us])))
+      (println (slurp "/sys/fs/cgroup/machines/cpu.stat")))
+    (finally (m/close-runtime! rt))))
+CLJ
+compose a start simmis
+probe b "$(cat /proc/sys/kernel/random/uuid)" >/dev/null
+ready a
+test "$first" = "$(probe a "$command_id")"
+echo "Both instances passed"
