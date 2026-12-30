@@ -130,7 +130,7 @@
         tick! (fn [all?]
                 (locking meter
                   (try (let [now (Instant/now)] (measure! meter now (System/nanoTime)) (write! meter conn now all?))
-                       (catch Exception e (log/error ::unwritten "What rooms used was not written" {:error (ex-message e)})))))
+                       (catch Exception e (log/error ::unwritten "What rooms used was not written" {:exception (.getName (class e))})))))
         ^ScheduledExecutorService clock (Executors/newSingleThreadScheduledExecutor
                                          (reify ThreadFactory (newThread [_ r] (doto (Thread. ^Runnable r "simmis-usage") (.setDaemon true)))))]
     (.scheduleWithFixedDelay clock #(tick! false) 60 60 TimeUnit/SECONDS)

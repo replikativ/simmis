@@ -220,6 +220,21 @@ a clue for investigation. It does not trigger an alert. With no workers it reads
 Konserve metrics use `store_id="all"` across the instance. Operation, backend and level still distinguish
 the work. Update any queries that filter individual store ids. Datahike still reports database ids.
 
+For a Run error, use the instance, time and event kind in the alert to find the matching server
+log. For example, in Grafana Explore query
+`simmis_log_total{kind="is.simm.desktop.model-turn/publication-failed"}`.
+One Run can produce several events. In Docker logs, search for the suffix (for example,
+`::publication-failed`) alongside the namespace. The log includes the Run id.
+A failure to publish can follow a successful model call. Check the Run receipt in room Activity
+before asking the agent again. For `result-failed` or `unsettled`, verify recovery and charges first.
+An `execution-failed` warning alone cannot identify a provider issue.
+
+`ScheduleTrouble` fires after three minutes of a reported fault or a fixed schedule running over
+two minutes late. Check `simmis_schedule_faults` and `simmis_schedule_lag_seconds` in Grafana.
+They cover enabled schedules in open rooms. Look for `tick-failed` or `wiki-failed` when the
+fault began. A wiki waiting for review adds no delay. A failed source read (`source-failed`)
+can still finish on time.
+
 On the instance host, use `docker compose logs --since 15m --timestamps simmis`. Keep logs private.
 They can contain customer data or exception text. Share only the event kind, time, impact and action
 in the monitoring group. Check the Docker logging driver's rotation and retention independently of

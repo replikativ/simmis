@@ -2,6 +2,7 @@
   "What becomes of a Run: how it starts, ends, is steered and recovers."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [taoensso.trove :as trove]
             [datahike.api :as dh]
             [dvergr.agent.run :as native-run]
             [dvergr.agent.workspace :as ws]
@@ -621,3 +622,22 @@
                 (throw (ex-info "interrupted" {}))))))
       (is (nil? @listener))
       (is (= 3 @seen)))))
+
+(deftest failed-boundaries-preserve-the-error-without-logging-its-contents
+  (let [id (uuid)
+        failure (ex-info "private provider message" {:token "private value"})
+        fail (fn [& _] (throw failure))
+        events (atom [])
+        host {:state (atom {:turns {id {:run id :status :completed}}}) :room-id (uuid)}]
+    (binding [trove/*log-fn* (fn [_ _ level kind event]
+                                        (swap! events conj [level kind @event]))]
+      (with-redefs-fn {#'turn/record-result! fail}
+        #(is (identical? failure (try (#'turn/result! host id {}) (catch Throwable t t)))))
+      (with-redefs-fn {#'turn/entitled? (constantly true) #'turn/request! fail}
+        #(is (identical? failure (try (#'turn/publish! host (get-in @(:state host) [:turns id]))
+                                      (catch Throwable t t)))))
+      (with-redefs [allowance/settle! fail] (allowance/try-settle! host)))
+    (is (= [[:error ::turn/result-failed] [:error ::turn/publication-failed] [:warn ::allowance/settle-deferred]]
+           (mapv #(subvec % 0 2) @events)))
+    (is (= [id id] (mapv #(get-in % [2 :data :run]) (take 2 @events))))
+    (is (not (str/includes? (pr-str @events) "private")))))

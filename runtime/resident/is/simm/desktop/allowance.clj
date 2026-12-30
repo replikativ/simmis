@@ -121,4 +121,4 @@
   [host]
   (try (settle! host)
        (catch Exception e
-         (log/warn ::settle-deferred "Unspent credit is returned later" {:room (:room-id host) :error (ex-message e)}))))
+         (log/warn ::settle-deferred "Unspent credit is returned later" {:room (:room-id host) :exception (.getName (class e))}))))

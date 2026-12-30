@@ -266,12 +266,22 @@
   [host turn]
   (access/asks? host (:actor turn) (:agent turn)))
 
+(defn- checked!
+  "Report a failure at the boundary that observed it. Preserve the original
+   throwable for recovery. Neither its message nor its data belongs in the log."
+  [kind run f]
+  (try (f)
+       (catch Throwable e
+         (log/error kind "Run operation failed" {:run run :exception (.getName (class e))})
+         (throw e))))
+
 (defn- publish! [{:keys [control] :as host} {:keys [run endpoint answer status published? response] :as turn}]
   (when (and (= status :completed) (not (:silent? turn)) (not published?) (entitled? host turn))
-    (let [parent (request! control turn)
-          reply (d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)})]
-      (speaker/ensure-post! control (assoc reply :id (parse-uuid response)))
-      (journal/record! host fold {:op :model-published :run run}))))
+    (checked! ::publication-failed run
+      #(let [parent (request! control turn)
+             reply (d/reply endpoint :team answer parent {:role :assistant :run-id (parse-uuid run)})]
+         (speaker/ensure-post! control (assoc reply :id (parse-uuid response)))
+         (journal/record! host fold {:op :model-published :run run})))))
 
 (defn- reconcile
   "A Run can finish before the answer reaches the journal. Report the
@@ -280,7 +290,7 @@
   (let [facts (harness/receipt room id)]
     (merge {:settled? false} result (statement/plain (dissoc facts :run)))))
 
-(defn- result! [{:keys [state control] :as host} id result]
+(defn- record-result! [{:keys [state control] :as host} id result]
   (let [run-id (parse-uuid id)
         turn (get-in @state [:turns id])
         events (tool-events turn (d/messages control {:run-ids #{run-id} :limit 32}))
@@ -289,8 +299,14 @@
         receipt (cond-> receipt
                   (and (= :credit (steps/failure receipt)) (:limited? (allowance/funds host)))
                   (assoc :room-limit? true))]
-    (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))}))
-  (publish! host (get-in @state [:turns id])))
+    (journal/record! host fold {:op :model-result :run id :result (assoc receipt :ended (System/currentTimeMillis))})))
+
+(defn- result! [{:keys [state] :as host} id result]
+  (checked! ::result-failed id #(record-result! host id result))
+  (let [turn (get-in @state [:turns id])]
+    (when-not (:settled? turn)
+      (log/warn ::unsettled "Run settlement unconfirmed" {:run id}))
+    (publish! host turn)))
 
 (defn- changed-hands?
   "Whether a Run worked for an earlier owner of the room."
@@ -306,7 +322,7 @@
        (run! ws/discard! (ws/workspaces control))
        (catch Exception e
          (reset! (:blocked? models) true)
-         (log/warn ::workspaces-stay "Agents wait for a restart" {:room (:id control) :error (ex-message e)}))))
+         (log/warn ::workspaces-stay "Agents wait for a restart" {:room (:id control) :exception (.getName (class e))}))))
 
 (defn recover! [{:keys [state] :as host}]
   ;; The room has already reconciled native orphan Runs and wallet leases.
@@ -448,7 +464,7 @@
       (catch Exception e
         ;; A projection failure must not lose an already settled answer.
         (when-not (:reason (ex-data e))
-          (log/warn ::not-proposed "The changes of a Run could not become a proposal" {:run run :error (ex-message e)}))
+          (log/warn ::not-proposed "The changes of a Run could not become a proposal" {:run run :exception (.getName (class e))}))
         (cond-> {:review-unavailable (or (:reason (ex-data e)) :unavailable)}
           maintenance (assoc :answer "Wiki draft withheld. Check source links and the current Memory revision."))))))
 
@@ -502,7 +518,7 @@
       (swap! suggestions assoc id nil)
       (requests/open! id)
       (try
-        (when-not (context/separate? turn) (programs/go-on! host w endpoint))
+        (when-not (context/separate? turn) (checked! ::restore-failed id #(programs/go-on! host w endpoint)))
         (memory-fs/catch-up! w (:file-conn host) (constantly true))
         (let [seed (when-let [{:keys [memory review tip] :as plan} (:revision-plan turn)]
                      (assoc plan :revision
@@ -534,7 +550,7 @@
                   (harness/abandon-automatic! control id))
                 ;; Like its files and its REPL session, what it left running is there for the next Run.
                 (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
-                  (programs/hand-over! host id w endpoint))
+                  (checked! ::checkpoint-failed id #(programs/hand-over! host id w endpoint)))
                 (let [reply (merge (outcome result (get @suggestions id))
                                    {:presented presented :workspace (str (:workspace/id w))}
                                    (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
@@ -557,23 +573,27 @@
           (world-tools/forget! id)
           (when (context/separate? turn)
             (try (ws/discard! w)
-                 (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :error (ex-message e)}))))
+                 (catch Exception e (log/warn ::discard-deferred "Temporary fork retained" {:run id :exception (.getName (class e))}))))
           ;; Completed Runs relinquish their checkpoint in the terminal
           ;; transaction. Leave held records and other rooms' pins alone.
           (try (checkpoint/sweep-embedded! control)
                (catch Exception e
                  (log/warn ::sweep-deferred "Checkpoint sweep deferred until the next Run"
-                           {:room (:id control) :error (ex-message e)}))))))))
+                           {:room (:id control) :exception (.getName (class e))}))))))))
 
 (defn- perform!
   "Do the work of a Run. What goes wrong before the hire is a failure like any
    other: nothing was sent that needs recovery, and other Runs can go on."
   [host turn stop?]
   (let [hiring? (volatile! false)]
-    (try (work! host turn stop? #(vreset! hiring? true))
+    (try (let [outcome (work! host turn stop? #(vreset! hiring? true))]
+           ;; A provider can return free text. Keep the cause unspecified.
+           (when (= :error (steps/failure outcome))
+             (log/warn ::execution-failed "Run execution failed" {:run (:run turn)}))
+           outcome)
          (catch Exception e
            (when @hiring? (throw e))
-           (log/warn ::not-started "A Run could not start" {:run (:run turn) :error (ex-message e)})
+           (log/warn ::not-started "A Run could not start" {:run (:run turn) :exception (.getName (class e))})
            ;; `:invalid` would say that the answer was too long.
            {:status :failed :settled? true :reason (or (#{:stale :denied :missing} (:reason (ex-data e))) :unavailable)}))))
 
@@ -590,7 +610,9 @@
 
 (defn record-measurement! [{:keys [state measure! notify!] :as host} {:keys [run measurement] :as turn}]
   (let [result (try (measure! turn)
-                    (catch Exception _ {:phase :check-failed}))]
+                    (catch Exception e
+                      (log/warn ::check-failed "Run check failed" {:run run :exception (.getName (class e))})
+                      {:phase :check-failed}))]
     (when (not= result measurement)
       (locking state
         (journal/record! host fold {:op :model-evaluated :run run :result result}))
@@ -605,7 +627,9 @@
     (swap! active assoc :worker
            (future
              (let [outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))
-                                (catch Throwable _ {:status :interrupted :usage-incomplete? true}))]
+                                (catch Throwable e
+                                  (log/warn ::interrupted "Run interrupted" {:run run :exception (.getName (class e))})
+                                  {:status :interrupted :usage-incomplete? true}))]
                (metrics/inc! :simmis_runs_total {:status (:status outcome)})
                (try
                  (locking state

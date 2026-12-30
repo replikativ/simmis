@@ -639,3 +639,18 @@
           (let [cards (keep :call (:chat (call :workspace {})))]
             (is (= 1 (count cards)))
             (is (every? (first cards) [:end :captioned? :transcript])))))))))
+
+(deftest schedule-health-distinguishes-a-deadline-from-a-review
+  (let [fixed {:interval 60000 :state :enabled :next-fire 1000}
+        state (atom {:activities {:a {:plan fixed}
+                                  :b {:plan (assoc fixed :follow {:agent "agent"})}
+                                  :c {:plan (assoc fixed :state :paused)}
+                                  :d {:plan (assoc fixed :state :held)}}})
+        service (atom {:faults #{:a :c :d} :wiki {:b :review}})
+        read-at #(set (automation/schedule-health {:state state :monitor-service service} %))]
+    (is (= #{{:fault? true :late-ms 0} {:fault? false}} (read-at 999)))
+    (is (= #{{:fault? true :late-ms 500} {:fault? false}} (read-at 1500)))
+    (reset! service {:wiki {:b :fault}})
+    (is (= #{{:fault? false :late-ms 500} {:fault? true}} (read-at 1500)))
+    (swap! state assoc-in [:activities :b :plan :state] :stopped)
+    (is (= #{{:fault? false :late-ms 500}} (read-at 1500)))))

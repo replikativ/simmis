@@ -874,6 +874,12 @@ What makes a simulation something that others can build on:
   the longest silence of a worker from the start, a model step, streamed text or a change in helper wait.
   Silence alone never declares a failure.
   `server_test/store-measurements-are-grouped-before-export`, `server_test/model-progress-is-sampled-without-room-labels`
+* **O6** Report failures to restore or checkpoint a Run, record its result and publish its reply
+  by stage. Keep the Run id and exception class in the operator log and omit the exception text
+  from these events. Sample enabled schedules in open rooms. Only fixed schedules contribute to
+  delay. A wiki awaiting review has no deadline. Both kinds can report faults.
+  `runs_test/failed-boundaries-preserve-the-error-without-logging-its-contents`,
+  `upkeep_test/schedule-health-distinguishes-a-deadline-from-a-review`, `server_test/schedule-measurements-follow-open-rooms`
 * **O3 Planned** A healthy instance can still have work that cannot progress. Distinguish a Run executing,
   waiting for someone, waiting for a service and blocked on recovery. Distinguish finishing execution from
   recording the result and settling its cost. A scheduled task is overdue only while enabled and due.

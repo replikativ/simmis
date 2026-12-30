@@ -29,3 +29,19 @@ tests:
           - exp_labels: {instance: remote, severity: now}
             exp_annotations: {summary: "remote has rooms blocking new model Runs pending recovery"}
       - {eval_time: 4m, alertname: RoomsBlocked, exp_alerts: []}
+  - interval: 1m
+    input_series:
+      - series: 'simmis_schedule_lag_seconds{instance="late"}'
+        values: '120 180 240 300 360 0'
+      - series: 'simmis_schedule_faults{instance="fault"}'
+        values: '0 1 1 1 1 0'
+    alert_rule_test:
+      - {eval_time: 3m, alertname: ScheduleTrouble, exp_alerts: []}
+      - eval_time: 4m
+        alertname: ScheduleTrouble
+        exp_alerts:
+          - exp_labels: {instance: late, severity: today}
+            exp_annotations: {summary: "late has a delayed or faulted schedule"}
+          - exp_labels: {instance: fault, severity: today}
+            exp_annotations: {summary: "fault has a delayed or faulted schedule"}
+      - {eval_time: 5m, alertname: ScheduleTrouble, exp_alerts: []}

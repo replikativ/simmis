@@ -32,6 +32,11 @@ groups:
         expr: simmis_disk_free_bytes < 2 * 1024^3
         labels: {severity: now}
         annotations: {summary: "{{ $labels.instance }} has less than 2 GiB left on its data disk. Free space before writes stop."}
+      - alert: ScheduleTrouble
+        expr: (simmis_schedule_lag_seconds > 120) or (simmis_schedule_faults > 0)
+        for: 3m
+        labels: {severity: today}
+        annotations: {summary: "{{ $labels.instance }} has a delayed or faulted schedule"}
       - alert: RoomsBlocked
         expr: simmis_rooms_blocked > 0
         for: 2m

@@ -5,6 +5,7 @@
             [clojure.string :as str]
             [dvergr.discourse :as d]
             [hasch.core :as hasch]
+            [replikativ.logging :as log]
             [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.desktop.conversation :as conversation]
@@ -186,7 +187,10 @@
         ;; The room clock owns this blocking callback. Never hold the
         ;; workspace lock over transport or publish into a replacement plan.
         (let [result (try {:status :completed :output (research/observe! (:ctx control) (:spec plan))}
-                          (catch Exception _ {:status :failed}))]
+                          (catch Exception e
+                            (log/warn ::source-failed "Scheduled source read failed"
+                                      {:occurrence occurrence :exception (.getName (class e))})
+                            {:status :failed}))]
           ;; Order result publication with changes to the organization.
           (locking (or (:fence host) state)
             (locking state
@@ -203,15 +207,30 @@
       (locking state
         (when (current?)
           (swap! monitor-service update :faults disj id)))
-      (catch Exception _
+      (catch Exception e
         (locking state
           (when (current?)
+            (when-not (contains? (:faults @monitor-service) id)
+              (log/warn ::tick-failed "Schedule step failed" {:activation id :exception (.getName (class e))}))
             (swap! monitor-service update :faults (fnil conj #{}) id)
             (notify!)))))))
 
 (defn- timed [s]
   (for [[id {:keys [plan]}] (:activities s)
         :when (and (or (:interval plan) (:follow plan)) (= :enabled (:state plan)))] id))
+
+(defn schedule-health
+  "Read only the clock and its plans. A wiki waiting for review, credit or a
+   quiet hour has no fixed deadline. Only a scheduler fault counts for it."
+  [{:keys [state monitor-service]} now]
+  (let [s (some-> state deref)
+        service (some-> monitor-service deref)]
+    (for [id (timed s)
+          :let [plan (get-in s [:activities id :plan])]]
+      (if (:follow plan)
+        {:fault? (= :fault (get-in service [:wiki id]))}
+        {:fault? (contains? (:faults service) id)
+         :late-ms (max 0 (- now (:next-fire plan)))}))))
 
 (defn- tick! [{:keys [state monitor-service] :as host} fold c date]
   (doseq [id (timed @state)]
@@ -229,6 +248,8 @@
                   (when (and idle? (= (:nudge current) (:nudge plan)))
                     (swap! monitor-service assoc-in [:wake id] [current (+ now maintenance/hour-ms)]))
                   (when (or idle? (not= status (get-in @monitor-service [:wiki id])))
+                    (when (= :fault status)
+                      (log/warn ::wiki-failed "Wiki schedule step failed" {:activation id}))
                     (swap! monitor-service assoc-in [:wiki id] status)
                     ((:notify! host)))))))))
       (tick-one! host fold c date id)))

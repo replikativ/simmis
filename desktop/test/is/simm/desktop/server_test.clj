@@ -166,6 +166,19 @@
         (is (not-any? #(str/includes? text (str %)) ids)))
       (finally (end!)))))
 
+(deftest schedule-measurements-follow-open-rooms
+  (let [plan {:interval 1000 :state :enabled :next-fire (- (System/currentTimeMillis) 60000)}
+        rooms (atom {"private-room" {:state (atom {:activities {"private-clock" {:plan plan}}})
+                                     :monitor-service (atom {:faults #{"private-clock"}})}})
+        service (health/service "." {:sessions (atom {}) :streams (atom {}) :desks #(deref rooms)} measuring-token)
+        samples #(second (service "/prometheus" (str "Bearer " measuring-token)))]
+    (let [text (samples)]
+      (is (re-find #"(?m)^simmis_schedule_faults 1$" text))
+      (is (<= 60 (parse-double (second (re-find #"simmis_schedule_lag_seconds ([0-9.]+)" text)))))
+      (is (not (re-find #"private-room|private-clock" text))))
+    (reset! rooms {})
+    (is (= 2 (count (re-seq #"(?m)^simmis_schedule_(?:faults|lag_seconds) 0(?:\.0)?$" (samples)))))))
+
 (deftest model-progress-is-sampled-without-room-labels
   (let [active (atom {:run "test" :progress-ns (- (System/nanoTime) 3000000000) :waiting-for-helpers? true})
         blocked (atom true)

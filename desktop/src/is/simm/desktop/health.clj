@@ -8,6 +8,7 @@
             [datahike.metrics :as database]
             datahike.writer
             [is.simm.desktop.large :as large]
+            [is.simm.desktop.automation :as automation]
             [konserve.core :as k]
             [konserve.metrics :as store]
             [replikativ.logging :as log]
@@ -70,12 +71,17 @@
               [(max 0 (- (parse-long (text (io/file group "memory.current"))) idle)) limit])))
         (groups)))
 
-(defn- run-summary [desks]
+(defn- work-summary [desks]
   ;; Sample the running workers, without opening a room or reading its journal.
-  (let [models (keep :models (vals (desks)))
+  (let [rooms (vals (desks))
+        wall (System/currentTimeMillis)
+        schedules (mapcat #(automation/schedule-health % wall) rooms)
+        models (keep :models rooms)
         active (keep #(deref (:active %)) models)
         now (System/nanoTime)]
-    {:blocked (count (filter #(deref (:blocked? %)) models))
+    {:faults (count (filter :fault? schedules))
+     :late (/ (reduce max 0 (keep :late-ms schedules)) 1000.0)
+     :blocked (count (filter #(deref (:blocked? %)) models))
      :active (count active)
      :waiting (count (filter :waiting-for-helpers? active))
      :quiet (reduce max 0 (for [worker active :let [at (:progress-ns worker)] :when at]
@@ -85,12 +91,14 @@
   (let [[left total] (spare path)
         gauge (fn [name help value] {:name name :type :gauge :help help :labels {} :value value})
         [used limit] (memory)
-        {:keys [blocked active waiting quiet]} (when desks (run-summary desks))]
+        {:keys [blocked active waiting quiet faults late]} (when desks (work-summary desks))]
     (cond-> [(gauge :simmis_disk_free_bytes "What is left of the disk with the data" left)
              (gauge :simmis_disk_size_bytes "The size of that disk" total)
              (gauge :simmis_sessions "People and programs signed in" (count @sessions))
              (gauge :simmis_streams "People who have it open or had it lately" (count @streams))]
-      desks (conj (gauge :simmis_rooms_blocked "Open rooms blocking new model Runs for recovery" blocked)
+      desks (conj (gauge :simmis_schedule_faults "Enabled schedules with an unresolved clock or wiki fault" faults)
+                  (gauge :simmis_schedule_lag_seconds "Longest delay past the next fixed schedule tick" late)
+                  (gauge :simmis_rooms_blocked "Open rooms blocking new model Runs for recovery" blocked)
                   (gauge :simmis_runs_active "Active top-level model workers, including those waiting for helpers" active)
                   (gauge :simmis_runs_waiting_for_helpers "Active model workers waiting for helpers" waiting)
                   (gauge :simmis_run_silence_seconds "Longest time since a model worker started or reported activity" quiet))
