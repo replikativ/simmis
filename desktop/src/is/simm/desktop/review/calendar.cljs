@@ -1,6 +1,8 @@
 (ns is.simm.desktop.review.calendar
   "One UTC interval for messages, published journals, planned work and optional team events."
-  (:require [is.simm.desktop.ui.date-picker :as dates]
+  (:require [clojure.string :as str]
+            [is.simm.desktop.ui.date-picker :as dates]
+            [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.ui.controls :refer [choice jump]]
             [is.simm.desktop.workspace.layout :as layout]
             [org.replikativ.spindel.dom.elements :as el]))
@@ -29,23 +31,25 @@
         n (count events)
         preview (or (some #(when (not= "Busy" (:title %)) (:title %)) events) (:title (first events)))
         markers (cond-> []
-                  (journals d) (conj "Journal")
-                  (checks d) (conj "Scheduled check")
-                  (messages d) (conj "Messages on this page"))]
+                  (journals d) (conj [:note "Journal"])
+                  (checks d) (conj [:history "Scheduled check"])
+                  (messages d) (conj [:room "Messages on this page"]))]
     (el/button {:key d :class "calendar-day" :aria-pressed (str (= d date))
                 :aria-current (when (= today d) "date")
                 :aria-label (str d
                                  (when known? (str ", " n (if (= 1 n) " listed event" " listed events")
                                                    (when (:partial? schedule) ", partial results")))
                                  (when preview (str ", " preview))
-                                 (when (seq markers) (str ", " (apply str (interpose ", " markers)))))
+                                 (when (seq markers) (str ", " (str/join ", " (mapv second markers)))))
                 :on-click #(move d "day")}
       (el/span {:class "calendar-day-number"} (str (.getUTCDate (js/Date. ms))))
       (when (pos? n)
         (el/span {:class "calendar-count"} (str n (when (:partial? schedule) "+"))))
       (when preview (el/span {:class "calendar-preview"} preview))
       (when (seq markers)
-        (el/span {:class "calendar-activity"} (if (messages d) "Messages" (first markers)))))))
+        (el/span {:class "calendar-activity"}
+          (mapv (fn [[kind label]]
+                  (el/span {:key kind :title label} (icons/icon kind))) markers))))))
 
 (defn- date-grid [{:keys [from until journal planned rows] :as result} move]
   (let [today (dates/day (js/Date.now))
@@ -103,7 +107,7 @@
       (cond
         unavailable? (el/p {:class "team-note" :role "status"} "Calendar unavailable. Check the connection.")
         partial? (el/p {:class "team-note" :role "status"}
-                   "Only part of this period is available. Open a day to check its schedule.")
+                   "Only part of this period is available. Unlisted times may still be busy.")
         (empty? events) (el/p {:class "team-note"} "No events in this period."))
       (mapv #(agenda-day desk % dispatch!) days))))
 

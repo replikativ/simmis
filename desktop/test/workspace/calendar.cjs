@@ -8,7 +8,7 @@ async function run() {
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(20000);
-    const [port, day, room, mode] = process.argv.slice(2);
+    const [port, day, room, target] = process.argv.slice(2);
     await page.goto('http://127.0.0.1:' + Number(port));
     await page.locator('#login-email').fill('ada@example.invalid');
     await page.locator('#login-password').fill('correct horse');
@@ -18,7 +18,7 @@ async function run() {
       await page.getByRole('link', {name:'Operations', exact:true}).click();
       await button('Room settings').first().click();
     };
-    if (mode === 'review') {
+    if (target === 'review') {
       await settings();
       await button('Share calendar in Timelines').click();
       await button('Stop sharing calendar').waitFor();
@@ -28,7 +28,7 @@ async function run() {
     await rooms.selectOption(room);
     await page.getByLabel('Calendar date (UTC)', {exact:true}).fill(day);
     const calendar = page.locator('.room-calendar');
-    if (mode === 'review') {
+    if (target === 'review') {
       await calendar.getByText('Design', {exact:true}).waitFor();
       await settings();
       await button('Stop sharing calendar').click();
@@ -78,8 +78,7 @@ async function run() {
     assert.equal(await period.inputValue(), 'day');
     await agenda.getByText('Busy', {exact:true}).waitFor();
     assert.equal(await calendar.getByText('Private appointment').count(), 0);
-    const other = await rooms.locator('option').evaluateAll((options, id) => options.find(o => o.value !== id).value, room);
-    await rooms.selectOption(other);
+    await rooms.selectOption(target);
     await agenda.waitFor({state:'detached'});
     await period.selectOption('week');
     await grid.waitFor();
@@ -87,7 +86,11 @@ async function run() {
     await button('Previous period').click();
     await grid.locator('[aria-current=date]').waitFor({state:'detached'});
     await button('Today').click();
-    await grid.locator('[aria-current=date][aria-pressed=true]').waitFor();
+    const today = grid.locator('[aria-current=date][aria-pressed=true]');
+    await today.waitFor();
+    assert.deepEqual(await today.locator('.calendar-activity span').evaluateAll(items => items.map(item => item.title)),
+      ['Journal', 'Scheduled check', 'Messages on this page']);
+    assert.ok(await today.evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal(await period.inputValue(), 'week');
     assert.equal(await agenda.count(), 0);
     assert.equal(await calendar.getByText('Planning').count(), 0);
