@@ -12,7 +12,7 @@
                                    (#{"/room-calendar" "/connections" "/mail-review" "/conversation-source" "/mail-sync"} path) 135000
                                    (= path "/google/verify") 195000
                                    (= path "/google/share") 315000
-                                   (#{"/file-import" "/mail-send"} path) 335000
+                                   (#{"/file-import" "/file-mirror" "/mail-send"} path) 335000
                                    (= path "/google/refresh") 255000
                                    (or (:proposal data) (#{:save-draft :draft-trial :decide-proposal} (:op data))) 300000
                                    :else 30000)
@@ -85,7 +85,7 @@
                  (doseq [a (vals (first (reset-vals! requests {})))] (.abort a)))]
     (letfn [(request! [token path data reply!]
               (let [abort (js/AbortController.)
-                    key (if (#{"/command" "/meeting" "/file-import" "/room-calendar" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/share" "/google/refresh" "/ticket" "/link-card"} path) abort path)
+                    key (if (#{"/command" "/meeting" "/file-import" "/file-mirror" "/room-calendar" "/conversation-source" "/mail-review" "/mail-reply" "/mail-send" "/mail-sync" "/google/verify" "/google/share" "/google/refresh" "/ticket" "/link-card"} path) abort path)
                     old (get (first (swap-vals! requests assoc key abort)) key)]
                 (when old (.abort old))
                 (.then (request-data! token path data abort)
@@ -134,6 +134,7 @@
        :refresh-gmail! (fn [token data reply!] (request! token "/google/refresh" data reply!))
        :share-gmail! (fn [token data reply!] (request! token "/google/share" data reply!))
        :verify-gmail! (fn [token data reply!] (request! token "/google/verify" data reply!))
+       :mirror! (fn [token data reply!] (request! token "/file-mirror" data reply!))
        :import! (fn [token data reply!] (request! token "/file-import" data reply!))
        :calendar! (fn [token data reply!] (request! token "/room-calendar" data reply!))
        :source! (fn [token data reply!] (request! token "/conversation-source" data reply!))

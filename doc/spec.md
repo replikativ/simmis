@@ -238,6 +238,29 @@ added there.
   `server_test/private-external-permissions`, `server_test/connected-mail-sync`,
   `server_test/connector-permissions-are-independent`, `server_test/permanent-and-transient-refresh-errors`
 
+* **R17** A private file mirror follows one fixed selection and one connected
+  person's permission (R16). The paired owner approves each refresh. Keep
+  encrypted versions in a separate Geschichte repository. Publish a complete
+  inventory with explicit skips and its checkpoint together. Interrupted
+  work cannot replace the head. Follow file IDs across renames and remove
+  missing or restricted content from the current tree. Check the session,
+  grant and source again for each preview. Never serve a previous revision
+  or fall back to cached data on failure. Disconnect closes the mirror.
+  One person can follow several drives under one account or connect several
+  accounts. Each selection has its own history and checkpoint. Removing
+  a permission closes every selection under it, including pending previews,
+  while other accounts stay available. Leaving Settings clears previews.
+  Reconnecting starts a separate history. Encrypted data stays on the host.
+  No room, Git, agent, simulation or write access. Keeping an independent
+  copy still requires R12. Drive is available with a personal connection.
+  Microsoft and Dropbox have only offline adapter tests.
+  `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
+  `session_test/private-file-previews-leave-with-settings`,
+  `drive_import_test/private-mirrors-can-recover-from-a-long-gap`,
+  `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
+  `workspace_google_test/file-services-follow-the-same-private-history`,
+  `workspace_google_test/connected-import-makes-a-draft`
+
 ## Pages and blocks
 
 A file Memory is a folder of ordinary files. People can also edit them in Obsidian, in other editors and through Git.
@@ -982,6 +1005,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

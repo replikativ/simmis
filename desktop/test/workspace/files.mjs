@@ -1,0 +1,70 @@
+// Small stateful read services for the contracts used by Simmis. One process
+// per test. No production endpoints, tenant, API keys or external traffic.
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+
+export async function files(provider) {
+  let step = 0;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const json = (body, status = 200) => res.writeHead(status, {'Content-Type':'application/json'}).end(JSON.stringify(body));
+    if (provider === 'graph' && url.pathname === '/private/plan' && !req.headers.authorization)
+      return res.end(step >= 2 ? 'two' : 'one');
+    if (req.headers.authorization !== 'Bearer fixture') return json({}, 403);
+    const text = step >= 2 ? 'two' : 'one';
+    const folder = step ? 'Archive' : 'Notes';
+    const rev = step >= 2 ? 'v2' : 'v1';
+    if (provider === 'dropbox' && req.method === 'POST') {
+      let raw = '';
+      for await (const part of req) raw += part;
+      const file = {'.tag':'file', name:'plan.txt', id:'id:plan', rev, size:3, is_downloadable:true,
+        path_lower:'/' + folder.toLowerCase() + '/plan.txt', path_display:'/' + folder + '/plan.txt'};
+      const deleted = name => ({'.tag':'deleted', path_lower:'/' + name});
+      if (url.pathname === '/2/files/download') {
+        const arg = JSON.parse(req.headers['dropbox-api-arg']);
+        if (arg.path !== file.id || arg.rev !== rev || step === 3) return json({}, 409);
+        res.setHeader('Dropbox-API-Result', JSON.stringify(file));
+        return res.end(text);
+      }
+      const body = JSON.parse(raw);
+      if (url.pathname === '/2/files/list_folder' && body.path === '' && body.recursive &&
+          body.include_deleted && !body.include_mounted_folders)
+        return json({entries:[], cursor:'start', has_more:true});
+      if (url.pathname === '/2/files/list_folder/continue') {
+        const token = body.cursor;
+        if (step === 4 && token === '3') return json({error:{'.tag':'reset'}}, 409);
+        if (step === 5) return json({error:{'.tag':'path'}}, 409);
+        const entries = token === String(step) ? [] : step === 3 ? [deleted('archive')]
+          : step === 1 ? [deleted('notes'), file] : [file];
+        return json({entries, cursor:String(step), has_more:false});
+      }
+    }
+    if (provider === 'graph' && req.method === 'GET') {
+      const drive = url.pathname.split('/')[3];
+      if (!['personal','library'].includes(drive)) return json({}, 404);
+      const base = '/v1.0/drives/' + drive;
+      const delta = base + '/root/delta';
+      const link = token => 'https://graph.microsoft.com' + delta + '?token=' + token;
+      const node = (id, name, parent, data) => ({id, name, parentReference:{id:parent,driveId:drive}, ...data});
+      if (url.pathname === base + '/items/plan/content' && step !== 3) {
+        return res.writeHead(302, {Location:'https://fixture.sharepoint.com/private/plan'}).end();
+      }
+      if (url.pathname === delta) {
+        const token = url.searchParams.get('token');
+        if (!token) return json({value:[{id:'root', name:'root', folder:{}, root:{}}],
+                                 '@odata.nextLink':link('start')});
+        if (step === 4 && token === '3') return json({}, 410);
+        if (step === 5) return json({value:[], '@odata.nextLink':'https://elsewhere.invalid/'});
+        const parent = node('folder', folder, 'root', {folder:{}});
+        const file = node('plan','plan.txt','folder',{file:{}, size:3, eTag:rev});
+        const value = token === String(step) ? [] : step === 3 ? [{id:'folder',deleted:{}}]
+          : token === 'start' ? [file, parent] : step === 1 ? [parent] : [file];
+        return json({value, '@odata.deltaLink':link(step)});
+      }
+    }
+    return json({}, 404);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return {setup:{port:server.address().port, token:'fixture'}, update(){ ++step; }, close:() => server.close()};
+}

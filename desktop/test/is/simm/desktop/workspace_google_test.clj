@@ -8,11 +8,16 @@
             [clojure.test :refer [deftest is]]
             [is.simm.desktop.drive-import :as drive]
             [is.simm.desktop.files :as files]
+            [geschichte.repo :as repo]
+            [is.simm.desktop.mirror-store :as mirror]
+            [is.simm.desktop.dropbox-mirror :as dropbox]
+            [is.simm.desktop.graph-mirror :as graph]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.period :as period]
             [is.simm.desktop.room-calendar :as calendar]
             [is.simm.desktop.google-calendar :as google-calendar]
+            [is.simm.desktop.server :as desktop]
             [is.simm.desktop.server-test :as server]
             [jsonista.core :as json])
   (:import [java.lang ProcessBuilder$Redirect]
@@ -42,7 +47,7 @@
           (spit file token)
           (with-redefs [google/fixed-reader (fn [_ pattern token!]
                                               (fixed (str "http://127.0.0.1:" port) pattern token!))]
-            (exercise (google/reader (str file)) advance! calendar root))))
+            (exercise (google/reader (str file)) advance! (or calendar port) root))))
       (finally
         (.destroyForcibly process)
         (.waitFor process)
@@ -132,7 +137,9 @@
             (fn [post port]
               (let [login #(:token (post "/login" nil {:email % :password "correct horse"}))
                     ada (login "ada@example.invalid")
-                    eve (login "other@example.invalid")
+                    invite (post "/command" ada {:op :add-person :command (str (random-uuid))
+                                                 :role "admin" :name "Eve" :email "other@example.invalid"})
+                    eve (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
                     settings #(get-in (post "/observe" % {}) [:settings :personal])
                     account! #(#'server/proxy-request port "/connections"
                                 (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada) %)
@@ -140,6 +147,7 @@
                     item #(first (:external-accounts (settings ada)))
                     imports #(:file-imports (settings %))
                     run! #(post "/file-import" ada %)]
+                (is (seq eve))
                 (is (:receipt (command {:op :create-memory :title "Records" :command memory})))
                 (is (nil? (imports ada)))
                 (let [[headers body] (account! {:action :connect :id (:id (item))})
@@ -153,6 +161,26 @@
                       copy (assoc request :preview (:preview preview) :batch 1)
                       drafts #(filter (comp #{memory} :memory) (:proposals (post "/observe" ada {})))
                       conn ((:file-conn @host) memory)]
+                  (let [mirrors #(:file-mirrors (settings %))
+                        target (select-keys (first (mirrors ada)) [:id :revision])
+                        refresh #(post "/file-mirror" ada target)]
+                    (is (seq (:id target)))
+                    (is (nil? (mirrors eve)))
+                    (is (= :denied (:error (post "/file-mirror" eve target))))
+                    (is (:error (post "/file-mirror" ada (assoc target :selection {:my-drive true}))))
+                    (reset! review (constantly ""))
+                    (is (= :declined (:error (refresh))))
+                    (reset! review (fn [{:keys [review id]}] (reset! reviewed review) id))
+                    (let [version (refresh)
+                          open (assoc target :head (:head version) :file "notes")]
+                      (is (= "file-mirror-v1" (:action @reviewed)))
+                      (is (= [nil :restricted] (mapv :skipped (:files version))))
+                      (is (= "one" (:text (post "/file-mirror" ada open))))
+                      (is (:error (post "/file-mirror" eve open)))
+                      (is (:error (post "/file-mirror" ada (assoc open :file "restricted"))))
+                      (is (= (:head version) (:head (refresh))))
+                      (is (not (str/includes? (pr-str (settings ada)) "meeting.txt")))
+                      (reset! reviewed nil)))
                   (is (= "Records" (:destination offer)))
                   (is (nil? (imports eve)))
                   (is (:error (post "/file-import" eve request)))
@@ -192,23 +220,43 @@
                   (is (= 1 (count (drafts))))
                   (let [{:keys [id tip]} (first (drafts))
                         decide #(command {:op :decide-proposal :memory memory :proposal id :tip tip :decision %})]
-                    ;; Disconnect during a second approval. The previous draft remains usable.
-                    (let [entered (promise) release (promise)
+                    ;; Disconnect after a preview has been encoded and during a
+                    ;; second import approval. The previous draft remains usable.
+                    (let [entered (promise) encoded (promise) release (promise)
+                          encode @#'desktop/encode
+                          target (select-keys (first (:file-mirrors (settings ada))) [:id :revision])
+                          version (post "/file-mirror" ada target)
+                          open (assoc target :head (:head version) :file "notes")
                           data (assoc request :preview (:preview (run! request)) :batch 1)]
-                      (reset! review (fn [prompt] (deliver entered true) (deref release 10000 nil) (:id prompt)))
-                      (let [pending (future (run! data))]
-                        (is (true? (deref entered 5000 false)))
-                        (is (:changed (edn/read-string (second (account! (assoc (select-keys (item) [:id :revision])
-                                                                               :action :remove))))))
-                        (deliver release true)
-                        (is (:error (deref pending 5000 nil)))
-                        (is (= 1 (count (drafts))))))
+                      (is (:head version))
+                      (reset! review (fn [prompt] (deliver entered true) (deref release 30000 nil) (:id prompt)))
+                      (with-redefs [desktop/encode
+                                    (fn [exchange result]
+                                      (let [out (encode exchange result)]
+                                        (when (= "two" (:text result))
+                                          (deliver encoded true)
+                                          (deref release 30000 nil))
+                                        out))]
+                        (let [pending (future (run! data))
+                              preview (future (post "/file-mirror" ada open))]
+                          (try
+                            (is (true? (deref entered 10000 false)))
+                            (is (true? (deref encoded 10000 false)))
+                            (is (:changed (edn/read-string (second (account! (assoc (select-keys (item) [:id :revision])
+                                                                                   :action :remove))))))
+                            (finally (deliver release true)))
+                          (is (= :changed (:error (deref preview 5000 nil))))
+                          (is (:error (deref pending 5000 nil)))
+                          (is (= 1 (count (drafts))))))
+                      (is (:error (post "/file-mirror" ada open))))
                     (is (nil? (imports ada)))
+                    (is (nil? (:file-mirrors (settings ada))))
                     (is (:error (run! request)))
                     (is (:receipt (decide "proposed")))
                     (is (:receipt (decide "accepted")))
                     (is (= "two" (files/source conn path (files/head conn))))))))
-            {:origin "https://desk.invalid" :authority "desk.invalid" :test-host host
+            {:mirror-setup (fn [conn] [{:connection (account conn) :selection {:folders ["team"]} :label "Plans"}])
+             :origin "https://desk.invalid" :authority "desk.invalid" :test-host host
              :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
              :organization-id (random-uuid) :review-setup (#'server/paired review)
              :import-setup (fn [conn] [{:connection (account conn) :selection {:folders ["team"]}
@@ -216,3 +264,197 @@
              :account-setup (fn [conn] [(#'connection/account-offer
                                           {:person (actor conn) :address address :permission :drive-read
                                            :client-id "example" :client-secret "private"})])}))))))
+
+(defn- mirror-host [root]
+  {:fence (Object.) :organization-id (random-uuid) :private-root root
+   :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")})
+
+(deftest a-private-mirror-publishes-a-complete-revision
+  (with-provider "drive"
+    (fn [fetch advance! _ root]
+      (let [host (mirror-host root)
+            scan (partial drive/mirror fetch {:folders ["team"]})
+            live (constantly true)
+            refresh #(mirror/refresh! host :selection % live)
+            open #(mirror/preview host :selection scan live (:head %) "notes")
+            original (refresh scan)
+            head #(get (#'mirror/with-store host :selection (fn [s] (select-keys s [:cursor :head]))) %)]
+        (is (= "one" (:text (open original))))
+        (is (thrown? Exception (refresh (fn [cursor]
+                                         (let [plan (scan cursor)]
+                                           (advance!)
+                                           plan)))))
+        (is (= (:head original) (str (head :head))))
+        (is (= "1" (:token (head :cursor))))
+        (is (thrown? Exception (open original)))
+        (let [authorized (atom true)
+              before-publish (fn [cursor]
+                               (update (scan cursor) :finish!
+                                       (fn [finish] #(do (reset! authorized false) (finish)))))]
+          (is (thrown? Exception (mirror/refresh! host :selection before-publish
+                                                 #(when-not @authorized (throw (ex-info "Ended" {}))))))
+          (is (= (:head original) (str (head :head))))
+          (is (= "1" (:token (head :cursor)))))
+        (let [next (refresh scan)]
+          (is (not= (:head original) (:head next)))
+          (is (= "two" (:text (open next))))
+          (is (thrown? Exception (open original)))
+          (is (thrown? Exception (mirror/preview host :replacement scan live (:head next) "notes")))
+          (is (= "2" (:token (head :cursor))))
+          (#'mirror/with-store host :selection
+            (fn [{:keys [conn]}]
+              (let [old-tree (repo/tree-at conn (parse-uuid (:head original)))
+                    new-tree (repo/tree-at conn (parse-uuid (:head next)))]
+                (is (= 2 (count old-tree)))
+                (is (= (keys old-tree) (keys new-tree)))
+                (is (not= old-tree new-tree))
+                (is (not (str/includes? (pr-str old-tree) "meeting.txt")))
+                (is (not (str/includes? (String. ^bytes (repo/read-at conn (parse-uuid (:head next)) "manifest") "UTF-8")
+                                        "meeting.txt")))))))))))
+
+(defn- local-http [port method path headers body limit]
+  ;; Tests only. Never contact the external origin, including on a redirect.
+  (let [connection ^java.net.HttpURLConnection
+        (.openConnection (.toURL (java.net.URI. (str "http://127.0.0.1:" port path))))]
+    (try
+      (doto connection (.setInstanceFollowRedirects false) (.setRequestMethod method)
+                       (.setConnectTimeout 3000) (.setReadTimeout 3000))
+      (doseq [[k v] headers] (.setRequestProperty connection k v))
+      (when body
+        (.setDoOutput connection true)
+        (with-open [out (.getOutputStream connection)]
+          (.write out ^bytes (json/write-value-as-bytes body))))
+      (let [status (.getResponseCode connection)]
+        (if (= 302 status)
+          {:location (.getHeaderField connection "Location")}
+          (with-open [input (if (= status 200) (.getInputStream connection) (.getErrorStream connection))]
+            (let [data (.readNBytes input (inc limit))]
+              (is (<= (alength data) limit))
+              {:status status :data data :result (.getHeaderField connection "Dropbox-API-Result")}))))
+      (finally (.disconnect connection)))))
+
+(defn- surrogate [port provider selection downloads]
+  (let [headers {"Authorization" "Bearer fixture"}
+        decode #(json/read-value % json/keyword-keys-object-mapper)
+        page (fn [{:keys [status data]}] (assoc (decode data) :status status))
+        get! (fn [url]
+               (let [prefix "https://graph.microsoft.com"]
+                 (assert (str/starts-with? url (str prefix "/v1.0/")))
+                 (local-http port "GET" (subs url (count prefix)) headers nil 2097152)))]
+    (case provider
+      "graph"
+      (partial graph/scan (comp page get!)
+               (fn [url limit]
+                 (swap! downloads inc)
+                 (let [{:keys [location]} (get! url)]
+                   (is (= "https://fixture.sharepoint.com/private/plan" location))
+                   (:data (local-http port "GET" "/private/plan" {} nil limit))))
+               selection)
+      "dropbox"
+      (partial dropbox/scan
+               (fn [path body] (page (local-http port "POST" path headers body 2097152)))
+               (fn [path arg limit]
+                 (swap! downloads inc)
+                 (let [{:keys [result data]} (local-http port "POST" path
+                                                        (assoc headers "Dropbox-API-Arg" (json/write-value-as-string arg))
+                                                        nil limit)]
+                   {:metadata (decode result) :data data}))
+               selection))))
+
+(deftest file-services-follow-the-same-private-history
+  (doseq [[provider selection] [["graph" {:drive "personal"}] ["graph" {:drive "library"}]
+                                ["dropbox" {:root true}]]]
+    (with-provider provider
+      (fn [_ advance! port root]
+        (let [host (mirror-host root)
+              downloads (atom 0)
+              scan (surrogate port provider selection downloads)
+              live (constantly true)
+              refresh #(mirror/refresh! host selection scan live)
+              open #(mirror/preview host selection scan live (:head %) (get-in % [:files 0 :id]))
+              start (refresh)]
+          (is (= "one" (:text (open start))))
+          (is (= ["Notes"] (get-in start [:files 0 :folders])))
+          (is (= (:head start) (:head (refresh))))
+          (advance!)
+          (is (thrown? Exception (open start)))
+          (let [moved (refresh)]
+            (is (not= (:head start) (:head moved)))
+            (is (= ["Archive"] (get-in moved [:files 0 :folders])))
+            (is (= "one" (:text (open moved))))
+            (is (= 1 @downloads)))
+          (advance!)
+          (let [edited (refresh)]
+            (is (= 2 @downloads))
+            (is (= "two" (:text (open edited))))
+            (advance!)
+            (is (empty? (:files (refresh))))
+            (is (thrown? Exception (open edited))))
+          (advance!)
+          (let [rebuilt (refresh)]
+            (is (= "two" (:text (open rebuilt))))
+            (advance!)
+            (is (thrown? Exception (refresh)))
+            (is (thrown? Exception (open rebuilt)))))))))
+
+(deftest one-person-can-follow-several-drives-and-accounts
+  (with-provider "drive"
+    (fn [_ _ _ _]
+      (let [address #(str % "@example.invalid")
+            account (fn [conn id] {:person (str (:id (org/account @conn "ada@example.invalid")))
+                                   :provider :google :address (address id)})
+            mapping (fn [conn id drive] {:label (str id "/" drive) :connection (account conn id)
+                                         :selection {:shared-drive drive}})]
+        (with-redefs [connection/exchange!
+                      (fn [{:keys [client_id grant_type]}]
+                        (cond-> {:access_token client_id :expires_in 3600 :token_type "Bearer"
+                                 :scope "openid email https://www.googleapis.com/auth/drive.readonly"}
+                          (= "authorization_code" grant_type) (assoc :refresh_token "synthetic")))
+                      google/gmail-token-reader
+                      (fn [id] (fn [_ _ _] (json/write-value-as-bytes
+                                             {:email_verified true :email (address id) :sub id})))
+                      google/workspace-check! (fn [_ _])]
+          (#'server/with-server
+            (fn [post port]
+              (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                    permissions #(get-in (post "/observe" token {}) [:settings :personal :external-accounts])
+                    selections #(get-in (post "/observe" token {}) [:settings :personal :file-mirrors])
+                    account! #(#'server/proxy-request port "/connections"
+                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token) %)
+                    request #(select-keys % [:id :revision])
+                    mirror! #(post "/file-mirror" token %)]
+                (is (= 2 (count (permissions))))
+                (doseq [permission (permissions)]
+                  (let [[headers body] (account! {:action :connect :id (:id permission)})
+                        cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                        state (second (re-find #"[?&]state=([^&]+)" (:url (edn/read-string body))))]
+                    (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?code=ok&state=" state)
+                                                (str "Cookie: " cookie) nil)) "/connections/connected"))))
+                (let [[east shared west :as offers] (selections)
+                      snapshots (mapv (comp mirror! request) offers)
+                      reads (mapv (fn [item result]
+                                    (assoc (request item) :head (:head result) :file (get-in result [:files 0 :id])))
+                                  offers snapshots)
+                      remove! (fn [address]
+                                (let [grant (some #(when (= address (:address %)) %) (permissions))]
+                                  (edn/read-string (second (account! (assoc (request grant) :action :remove))))))]
+                  (is (= ["east/east" "east/shared" "west/shared"] (mapv :label offers)))
+                  (is (= (:revision east) (:revision shared)))
+                  (is (not= (:revision shared) (:revision west)))
+                  (is (= 3 (count (set (keep :head snapshots)))))
+                  (is (= ["eas" "sha" "sha"] (mapv (comp :text mirror!) reads)))
+                  (is (:error (mirror! (assoc (last reads) :head (:head (second reads))))))
+                  (is (:changed (remove! (address "east"))))
+                  (is (= [west] (selections)))
+                  (is (every? :error (map mirror! (take 2 reads))))
+                  (is (= "sha" (:text (mirror! (last reads))))))))
+            {:origin "https://desk.invalid" :authority "desk.invalid"
+             :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+             :organization-id (random-uuid) :review-setup (#'server/paired (atom :id))
+             :mirror-setup (fn [conn] [(mapping conn "east" "east") (mapping conn "east" "shared")
+                                       (mapping conn "west" "shared")])
+             :account-setup (fn [conn]
+                              (mapv (fn [id] (#'connection/account-offer
+                                               (assoc (dissoc (account conn id) :provider)
+                                                      :permission :drive-read :client-id id :client-secret "fixture")))
+                                    ["east" "west"]))}))))))

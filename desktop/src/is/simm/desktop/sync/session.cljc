@@ -4,7 +4,7 @@
             [is.simm.desktop.workspace.layout :as panes]))
 
 (defn forget-sources [state]
-  (cond-> (update state :enquiries dissoc :room-mail :external)
+  (cond-> (update state :enquiries dissoc :room-mail :external :mirror-reply)
     (get-in state [:enquiries :activity :data :schedule])
     (update-in [:enquiries :activity :data] dissoc :schedule)))
 
@@ -33,6 +33,9 @@
                           (:opened q) (update :opened dissoc pane)
                           (= pane (:origin q)) (dissoc :origin)))))
             (cond-> (assoc state :layout next-layout)
+              (and (get-in state [:enquiries :mirror-reply])
+                   (not (some #{:settings} (panes/showing next-layout))))
+              (update :enquiries dissoc :mirror-reply)
               (get-in state [:enquiries :external])
               (update-in [:enquiries :external]
                          #(not-empty (select-keys % (for [tab (panes/showing next-layout)
@@ -506,7 +509,7 @@
                       (assoc (dissoc git :detail) :loading? true)
                       git)
                :git-editor editor))
-      :settings (assoc (select-keys q [:password-reply :account-reply :import-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
+      :settings (assoc (select-keys q [:password-reply :account-reply :import-reply :mirror-reply :mail-reply :github-reply :access-token :waiting :working? :issue :recovered]) :personal (get-in q [:settings :personal]))
       :organization (assoc (select-keys q [:waiting :working? :issue :recovered :invitation :reset-reply])
                            :credit (get-in q [:settings :organization :credit])
                            :programs (get-in q [:settings :programs])

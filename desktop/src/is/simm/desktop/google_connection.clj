@@ -296,6 +296,7 @@
                 (every? #(and (string? %) (not (str/blank? %))) [client-id client-secret])))
     {:person person :provider :google :label "Google" :address address
      :permission permission :description description :binding [client-id required]
+     :accepts-mirror? (when (= permission :drive-read) drive/accepts?)
      :accepts-import? (when (= permission :drive-read) drive/accepts?)
      :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
      :begin (fn [redirect state]

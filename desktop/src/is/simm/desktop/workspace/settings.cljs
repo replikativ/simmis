@@ -508,6 +508,44 @@
           accounts)
     (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
+(defn- file-mirrors [offers reply dispatch!]
+  (el/section {}
+    (el/strong {} "Private file mirrors")
+    (el/p {:class "team-note"}
+      "Review each refresh on your paired terminal. Only you can preview the current files. Disconnecting ends access. Encrypted versions stay on this host.")
+    (mapv
+      (fn [{:keys [id revision label address provider] :as item}]
+        (let [result (when (and (= id (:selection reply)) (= revision (:grant reply))) reply)
+              send! #(dispatch! [:file-mirror (merge (select-keys item [:id :revision]) %)])]
+          (el/div {:key id}
+            (el/p {} (str label " · " (name provider) " · " address))
+            (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                        :on-click #(send! {})} "Refresh private mirror")
+            (when (:pending result) (el/p {:role "status"} "Checking access. Confirm any refresh on your paired terminal."))
+            (when-let [error (:error result)]
+              (el/p {:role "alert"}
+                (case error
+                  :declined "Refresh declined."
+                  :busy "Another mirror is busy."
+                  "Files changed or unavailable. Check your connection and refresh again.")))
+            (when-let [rows (:files result)]
+              (el/div {}
+                (el/p {:role "status"} (str (if (:updated? result) "New version" "Up to date")
+                                            " · " (count rows) " entries · preview closes in one minute"))
+                (when (:name result)
+                  (el/div {}
+                    (el/strong {} (str (:name result) " · " (:size result) " bytes"))
+                    (el/pre {} (or (:text result) "No plain text preview."))))
+                (mapv (fn [{:keys [id folders name skipped]}]
+                        (let [title (str/join " / " (conj folders name))]
+                          (el/div {:key id}
+                            (if skipped
+                              (el/span {} (str title " · skipped (" (cljs.core/name skipped) ")"))
+                              (el/button {:class "thread-action"
+                                          :on-click #(send! {:head (:head result) :file id})} title)))))
+                      rows))))))
+      offers)))
+
 (defn- file-imports [offers reply dispatch!]
   (el/section {}
     (el/strong {} "File imports")
@@ -719,6 +757,8 @@
       (when (or (seq (:mail personal)) (seq (:external-accounts personal))) (el/h3 {} "Connections"))
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) dispatch!))
+      (when-let [offers (seq (:file-mirrors personal))]
+        (file-mirrors offers (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-imports personal))]
         (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
