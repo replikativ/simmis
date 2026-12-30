@@ -849,3 +849,15 @@
       (is (nil? (again (session/forget-sources shown))))
       (is (nil? (again (step shown [:open :feed]))))
       (is (nil? (again (step shown [:close :settings])))))))
+
+(deftest shared-file-previews-leave-with-the-room
+  (let [settings (layout/settings-tab (layout/pane :room "sales"))
+        other (layout/settings-tab (layout/pane :room "legal"))
+        preview {:room "sales" :shared-view "id" :text "private"}
+        shown {:layout (layout/step (layout/initial) [:open settings])
+               :enquiries {:room-mirror-reply preview}}
+        after #(get-in (session/change-layout %1 layout/step [:open %2]) [:enquiries :room-mirror-reply])]
+    (is (= preview (after shown settings)))
+    (is (nil? (after shown other)))
+    (is (nil? (after shown :settings)))
+    (is (nil? (after (session/forget-sources shown) settings)))))

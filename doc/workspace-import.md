@@ -235,9 +235,27 @@ and can retain interrupted staging data. Protect the host key and profile.
 Use test data for which this retention is acceptable. Disconnecting ends
 access. Reconnecting starts a new store. There is no automatic purge.
 
-A mirror stays private. It cannot be attached, edited, cloned or read by
-agents. To keep and share independent copies use a separate
-[reviewed import](#copy-through-a-connected-account). Nothing writes back.
+The private repository stays with its owner. To keep and share independent
+copies use a separate [reviewed import](#copy-through-a-connected-account).
+Nothing writes back.
+
+### Share one version with a room
+
+1. Refresh your mirror in **Personal settings**. Pick a room you own and
+   choose **Review room access**. Check the mirror name, file paths and
+   readers. Skipped files are excluded. Readers can copy what they see.
+2. Confirm **Share this version** with your Simmis password or type
+   `SHARE` at your paired terminal. This lets those people check the
+   approved files through your connection. It grants no account access.
+3. In **Room settings → Shared file mirrors**, choose **Open shared mirror**
+   and then a file. Each request checks the source. If it has changed or
+   cannot be reached, the room receives no preview. A preview closes after
+   one minute or when you leave Room settings.
+4. Choose **Withdraw access** there to stop sharing. The private mirror
+   remains available. Changing the room membership or owner, publishing
+   a different version, removing the mirror, disconnecting the account or
+   restarting the host also ends approval. Review again to share a new
+   version. There is no automatic access for agents or future members.
 
 ### Develop against local file services
 

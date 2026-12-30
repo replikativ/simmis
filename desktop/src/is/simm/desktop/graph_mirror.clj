@@ -134,6 +134,7 @@
         {:keys [nodes] :as current} (read! cursor)
         prefix (if folder [(get-in nodes [folder :name])] [])
         item-url #(str api "/drives/" drive "/items/" (identifier %))
+        checked (atom #{})
         ;; Delta propagation can lag the item endpoint, even when a file
         ;; changes without changing size. Revalidate on either side of I/O.
         verify! (fn [{:keys [id]}]
@@ -142,7 +143,18 @@
                                 (= (nodes id) (get (update-node drive {} item) id))))))]
     {:rows (vec (for [[_ node] nodes :when (not (:folder node))]
                   (assoc (dissoc node :parent) :folders (into prefix (folders nodes node)))))
-     :verify! verify!
+     :verify! (fn [row]
+                (verify! row)
+                ;; Root delta may also omit a rename of an ancestor.
+                ;; Folder selections already re-list the full subtree.
+                (when-not folder
+                  (loop [id (:parent (nodes (:id row)))]
+                    (when (and (:parent (nodes id)) (not (@checked id)))
+                      (let [item (request (item-url id))]
+                        (check (and (= 200 (:status item)) (= id (:id item))
+                                    (= (nodes id) (get (update-node drive {} item) id)))))
+                      (swap! checked conj id)
+                      (recur (:parent (nodes id)))))))
      :download! (fn [{:keys [id max-bytes] :as row}]
                   (verify! row)
                   (let [data (download (str (item-url id) "/content") max-bytes)]

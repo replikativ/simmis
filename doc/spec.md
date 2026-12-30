@@ -44,7 +44,7 @@ a simulation. These four principles keep the whole simple:
 | Instance | One running Simmis with its people, rooms and admins |
 | Organization | A room and the rooms that follow it (N2). **Gap:** the guides and some screens still mean the whole instance. |
 | Room | People, agents and a conversation, with one owner |
-| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). |
+| Memory | Versioned information with one owner. Capabilities describe how to use it. File Memories can attach to rooms. A private conversation Memory shows selected mail while access lasts (R13). A shared mirror gives a room read access to one approved external version (R18). |
 | Conversation | A room thread or a group of messages at a source. Showing mail together with a room keeps their audiences separate (E7–E9, E14). A Telegram group shares the main chat (E11). |
 | Block | A part of a page: a section, a paragraph, a list item. The page is the outermost one. |
 | Record | Something with types and properties. Today that is always a page. |
@@ -265,7 +265,8 @@ added there.
   a permission closes every selection under it, including pending previews,
   while other accounts stay available. Leaving Settings clears previews.
   Reconnecting starts a separate history. Encrypted data stays on the host.
-  No room, Git, agent, simulation or write access. Keeping an independent
+  Only a separate R18 attachment can give a room access. No Git, agent,
+  simulation or write access. Keeping an independent
   copy still requires R12. Google Drive, Dropbox and OneDrive work with
   personal connections. Dropbox checks current visibility even when
   its change cursor is quiet. OneDrive checks the configured directory
@@ -290,6 +291,27 @@ added there.
   `workspace_google_test/a-private-mirror-publishes-a-complete-revision`,
   `workspace_google_test/file-services-follow-the-same-private-history`,
   `workspace_google_test/connected-import-makes-a-draft`
+
+* **R18** After a private refresh, the owner can review one version for
+  a room they own. Show the room, fixed readers, mirror name and included
+  files. Confirm with the same password or paired terminal as R16. A new
+  approval creates a read-only Memory attachment. Keep only its opaque
+  reference in the organization. Never register the private repository as
+  a room filesystem. Exclude skipped files, credentials and provider IDs.
+  Room Settings lists opaque attachments. Before disclosing names or text,
+  check the exact room path, fixed audience, active grant, selection,
+  approved head and current source. Check access again before delivery.
+  Allow only the bounded R17 preview. Clear it on leaving the room settings
+  or after one minute. Withdrawal, a roster or ownership change, a new
+  mirror version, removing the selection, disconnecting or restarting ends
+  access. Restoring membership cannot restore approval. Readers can copy
+  what they see. Sharing grants no history, Git, agent, simulation or write
+  access. The private mirror remains independently usable.
+  `organization_test/selected-mirror-reference`,
+  `workspace_google_test/sharing-a-checked-mirror-with-one-room`,
+  `workspace_google_test/a-mirror-listing-checks-each-disclosed-name`,
+  `workspace_google_test/instance-connectors-isolate-people`,
+  `session_test/shared-file-previews-leave-with-the-room`
 
 ## Pages and blocks
 
@@ -1051,7 +1073,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
-| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |

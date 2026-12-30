@@ -586,7 +586,35 @@
     (mapv #(add-account % accounts reply dispatch!) (filter :add? accounts))
     (el/p {:class "team-note"} "Disconnecting stops use here. To revoke access at the provider, use its account settings.")))
 
-(defn- file-mirrors [offers reply dispatch!]
+(defn- share-version [rooms item {:keys [head review display files shared]} send!]
+  (cond
+    shared (el/p {:role "status"} "Shared. Open the room’s Settings to read or withdraw this version.")
+    review
+    (el/div {}
+      (el/strong {} (str "Share “" (:label display) "” with " (:room display) "?"))
+      (el/p {} (str "Readers can copy the previews. This approval covers only these files and readers. "
+                    "It ends on a change of version or membership, withdrawal or host restart."))
+      (el/p {} (str/join ", " (map #(str (:name %) " · @" (:handle %)) (:readers display))))
+      (mapv (fn [idx {:keys [folders name]}]
+              (el/div {:key idx} (str/join " / " (conj folders name))))
+            (range) (:files display))
+      (el/form {:class "settings-rename"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! (confirmation event {:action :share :review review})))}
+        (when (:password? item) (confirm-password))
+        (el/button {:type "submit"} "Share this version")))
+    (and head (seq rooms) (some (complement :skipped) files))
+    (el/form {:class "settings-rename"
+              :on-submit (fn [event]
+                           (.preventDefault event)
+                           (send! {:action :review-share :head head
+                                   :room (.get (js/FormData. (.-currentTarget event)) "room")}))}
+      (el/element :select {:name "room" :aria-label "Room for this version"}
+        (mapv (fn [{:keys [id title]}] (el/element :option {:key id :value id} title)) rooms))
+      (el/button {:type "submit"} "Review room access"))))
+
+(defn- file-mirrors [offers rooms reply dispatch!]
   (el/section {}
     (el/strong {} "Private file mirrors")
     (el/p {:class "team-note"}
@@ -613,9 +641,10 @@
               (el/p {:role "alert"}
                 (case error
                   :login "Check your Simmis password."
-                  :declined "Refresh declined."
+                  :declined "Approval declined."
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))
+            (share-version rooms item result send!)
             (when-let [rows (:files result)]
               (el/div {}
                 (el/p {:role "status"} (str (if (:updated? result) "New version" "Up to date")
@@ -730,7 +759,7 @@
         (el/p {:role "status" :class "team-note"}
           (cond
             (:pending refresh) "Check your paired terminal. Refreshing can take up to two minutes after approval."
-            (= :declined (:error refresh)) "Refresh declined."
+            (= :declined (:error refresh)) "Approval declined."
             (:error refresh) "Refresh could not be confirmed. Check Google access and the last copy time."
             :else (str "Messages copied: " (:count refresh) (when (:partial refresh) " (partial copy)")))))
       (when (or (:pending google) (:until google))
@@ -848,7 +877,7 @@
       (when-let [accounts (seq (:external-accounts personal))]
         (external-accounts accounts (:account-reply state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-mirrors personal))]
-        (file-mirrors offers (:mirror-reply state) dispatch!))
+        (file-mirrors offers (:mirror-rooms state) (:mirror-reply state) dispatch!))
       (when-let [offers (seq (:file-imports personal))]
         (file-imports offers (:import-reply state) dispatch!))
       (when-let [offers (seq (:mail personal))]
