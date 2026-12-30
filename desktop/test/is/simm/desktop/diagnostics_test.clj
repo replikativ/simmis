@@ -23,6 +23,8 @@
             (log/info ::ignored "routine")
             (log/warn ::failed {:stage :post :run id :reason :busy :body "sample"})
             (incident/report! :settle id (java.net.SocketTimeoutException. "do not copy this"))
+            (incident/report! :acknowledge id (java.io.IOException. "do not copy this"))
+            (incident/report! :arbitrary-stage id (ex-info "do not copy this" {:reason :arbitrary-reason}))
             (if token
               (let [[status text] (service "/prometheus" "Bearer token")]
                 (is (= 200 status))
@@ -33,14 +35,17 @@
                 (is (re-find #"simmis_diagnostics_dropped_total 0" text))
                 (is (re-find #"simmis_log_total.*diagnostics-test/failed" text))
                 (is (re-find #"simmis_operation_failures_total.*timeout.*settle" text))
+                (is (re-find #"simmis_operation_failures_total.*io.*acknowledge" text))
+                (is (not (.contains text "arbitrary-")))
                 (is (not (.contains text "do not copy this")))
                 (is (not (.contains text (str id)))))
               (is (= 404 (first (service "/prometheus" nil)))))
             (finally (stop!)))
           (is (identical? old trove/*log-fn*))
-          (is (= 2 (:written (stats))))))
+          (is (= 4 (:written (stats))))))
       (doseq [id runs]
-        (is (= [[id :post :busy nil] [id :settle :timeout nil]]
+        (is (= [[id :post :busy nil] [id :settle :timeout nil]
+                [id :acknowledge :io nil] [id :unknown :unknown nil]]
                (journal/project-reduce (io/file root (str id)) 0 Long/MAX_VALUE
                                     [[:run] [:stage] [:reason] [:body]] conj []))))
       (is (thrown? IllegalArgumentException (health/observe! "token" (str (io/file root "missing")))))

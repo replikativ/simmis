@@ -528,6 +528,66 @@
     "overrides": []
    },
    "options": {}
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "Longest outstanding wait by phase",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 37,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max by (instance, phase) (simmis_work_oldest_seconds{phase=~\"due|source|capacity|held|review|answer|recovery\"}) > 0",
+     "legendFormat": "{{instance}} · {{phase}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {}
+  },
+  {
+   "id": 17,
+   "type": "timeseries",
+   "title": "Operation failures since server start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 37,
+    "w": 12,
+    "h": 8
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (instance, stage, reason) (simmis_operation_failures_total)",
+     "legendFormat": "{{instance}} · {{stage}} · {{reason}}"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0
+    },
+    "overrides": []
+   },
+   "options": {}
   }
  ]
 }

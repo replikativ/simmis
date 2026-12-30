@@ -12,15 +12,19 @@
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.incident :as incident]
             [is.simm.desktop.model-context :as context]
             [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.programs :as programs]
             [is.simm.desktop.rehearsal :as rehearsal]
             [is.simm.desktop.run-family :as family]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call budget fixture join! native texts decide!]]
+            [is.simm.desktop.speaker :as speaker]
             [is.simm.desktop.steps :as steps]
             [is.simm.room-query :as room-query]
             [is.simm.rooms.journal :as journal]
-            [jsonista.core :as json]))
+            [jsonista.core :as json]
+            [taoensso.trove :as trove]))
 
 (deftest context-preview-is-passive-and-can-bind-dispatch
   (fixture
@@ -621,3 +625,95 @@
                 (throw (ex-info "interrupted" {}))))))
       (is (nil? @listener))
       (is (= 3 @seen)))))
+
+(deftest failed-boundaries-preserve-the-error-without-logging-its-contents
+  (let [id (uuid)
+        failure (ex-info "private provider message" {:reason :private :token "private value"})
+        fail (fn [& _] (throw failure))
+        turn {:run id :status :completed :response (uuid)}
+        host {:state (atom {:turns {id turn}})}
+        events (atom [])
+        result! #(#'turn/result! host id {})
+        publish! #(#'turn/publish! host turn)]
+    (binding [trove/*log-fn* (fn [_ _ level kind event]
+                               (swap! events conj [level kind @event]))]
+      (with-redefs-fn {#'turn/entitled? (constantly true) #'turn/request! (constantly {})
+                       #'d/messages (constantly []) #'turn/reconcile (constantly {})
+                       #'d/reply (constantly {}) #'speaker/ensure-post! (constantly {})}
+        (fn []
+          (doseq [[f op stage] [[result! #'d/messages :evidence]
+                                [result! #'turn/reconcile :receipt]
+                                [result! #'journal/record! :record-result]
+                                [publish! #'turn/entitled? :publish]
+                                [publish! #'turn/request! :request]
+                                [publish! #'d/reply :reply]
+                                [publish! #'speaker/ensure-post! :post]
+                                [publish! #'journal/record! :acknowledge]]]
+            (testing (name stage)
+              (reset! events [])
+              (with-redefs-fn {op fail}
+                #(is (identical? failure (try (f) (catch Throwable t t)))))
+              (is (= [[:warn ::incident/failure {:run (parse-uuid id) :stage stage :reason :unknown
+                                                 :exception "clojure.lang.ExceptionInfo"}]]
+                     (mapv (fn [[level event data]] [level event (:data data)]) @events)))
+              (is (not (str/includes? (pr-str @events) "private"))))))))))
+
+(deftest lost-publication-acknowledgement-replays-neither-hire-nor-post
+  (fixture
+   (fn [open request]
+     (let [calls (atom 0) failures (atom []) record! journal/record!
+           lost (java.io.IOException. "after insertion")]
+       (with-model (fn [_] (swap! calls inc) {:content "answer" :usage {:input-tokens 0 :output-tokens 300}})
+         (do
+           (open
+            (fn [host call]
+              (with-redefs [incident/report! (fn [stage run _] (swap! failures conj [stage run]))
+                            journal/record! (fn [desk project row]
+                                              (if (= :model-published (:op row))
+                                                (throw lost)
+                                                (record! desk project row)))]
+                (let [id (get-in (call :ask-model request) [:receipt :run])]
+                  (when-let [worker (:worker @(:active (:models host)))]
+                    (is (identical? lost (try (deref worker 60000 :timeout)
+                                              (catch java.util.concurrent.ExecutionException e (.getCause e))))))
+                  (is (= [[:acknowledge id]] @failures))
+                  (is (:blocked? (turn/view host (:owner host))))
+                  (is (= 2 (count (:chat (call :workspace {})))))))))
+           (open
+            (fn [host call]
+              (is (:receipt (call :ask-model request)))
+              (is (= 1 @calls))
+              (is (= 2 (count (:chat (call :workspace {})))))
+              (is (= (- budget 300) (:microdollars (turn/view host (:owner host)))))))))))))
+
+(deftest program-transfer-failures-respect-the-hire-boundary
+  (doseq [[op stage status calls blocked?] [[#'programs/go-on! :restore :failed 0 false]
+                                           [#'programs/hand-over! :handover :interrupted 1 true]]]
+    (testing (name stage)
+      (fixture
+       (fn [open request]
+         (let [started (atom 0) errors (atom [])]
+           (with-model (fn [_] (swap! started inc) "done")
+             (open
+              (fn [host call]
+                (with-redefs-fn {op (fn [& _] (throw (java.io.IOException. "transfer")))
+                                 #'incident/report! (fn [step run _] (swap! errors conj [step run]))}
+                  (fn []
+                    (let [id (get-in (call :ask-model request) [:receipt :run])]
+                      (join! host)
+                      (is (= [[stage id]] @errors))
+                      (is (= calls @started))
+                      (is (= status (:status (turn/receipt host id))))
+                      (is (= blocked? (boolean (:blocked? (turn/view host (:owner host))))))))))))))))))
+
+(deftest repeated-evaluation-failure-reports-on-transition
+  (let [id (uuid) incidents (atom []) results (atom [])
+        host {:state (atom {}) :notify! (fn [])
+              :measure! (fn [_] (throw (java.io.IOException. "evaluation")))}]
+    (with-redefs [incident/report! (fn [stage run _] (swap! incidents conj [stage run]))
+                  journal/record! (fn [_ _ row] (swap! results conj (:result row)))]
+      (let [result (turn/record-measurement! host {:run id})]
+        (is (= {:phase :check-failed} result))
+        (is (= result (turn/record-measurement! host {:run id :measurement result})))
+        (is (= [result] @results))
+        (is (= [[:evaluate id]] @incidents))))))

@@ -237,7 +237,7 @@
           body (second (service "/prometheus" "Bearer test"))]
       (doseq [stage ["provider" "tool" "checkpoint"]]
         (is (str/includes? body (str "simmis_run_stage_seconds_count{stage=\"" stage "\"} ")))))
-    (doseq [phase [:record :publish :settle :evaluate]]
+    (doseq [phase [:restore :handover :record :publish :settle :evaluate]]
       (#'turn/phase! desk "private" phase)
       (is (= 1 (get (sample) [:simmis_work (name phase)]))))
     (#'turn/block! models)
