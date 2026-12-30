@@ -146,6 +146,7 @@
                                      (cond-> {:id (str id) :owner? (= actor owner)}
                                        (= actor owner) (assoc :label (get-in link [:item :label]))))
                              result)) {} (sort-by :id (vals @links)))))
+       :selection-id (fn [id] (get-in @links [(parse-uuid id) :item :id]))
        :prepare! prepare :approve! approve! :read! read! :remove! remove!
        :current? (fn [actor reply]
                    (let [{:keys [head item] :as link} (get @links (parse-uuid (:shared-view reply)))

@@ -615,12 +615,21 @@
       (el/button {:type "submit"} "Review room access"))))
 
 (defn- mirror-schedule [{:keys [schedule password?]} send!]
-  (if-let [{:keys [until approval failed? last-success]} schedule]
-    (el/div {}
-      (el/p {} (str "Every 15 minutes until " (.toLocaleString (js/Date. until))
-                    (when last-success (str ". Last refreshed " (.toLocaleString (js/Date. last-success))))
-                    (when failed? ". Last attempt failed. Will retry.")))
-      (el/button {:on-click #(send! {:action :schedule :stop approval})} "Stop scheduled refresh"))
+  (cond
+    (:unavailable? schedule)
+    (el/p {:role "status"} "Schedule storage unavailable. Refreshes paused until the host can read approvals.")
+    schedule
+    (let [{:keys [until approval failed? last-success next storage-error?]} schedule]
+      (el/div {}
+        (el/p {} (str "Every 15 minutes until " (.toLocaleString (js/Date. until))
+                      (if (< next until)
+                        (str ". Next check due " (.toLocaleString (js/Date. next)))
+                        ". No further checks due")
+                      (when storage-error? ". Could not save schedule progress. Will retry.")
+                      (when last-success (str ". Last refreshed " (.toLocaleString (js/Date. last-success))))
+                      (when failed? ". Last attempt failed. Will retry.")))
+        (el/button {:on-click #(send! {:action :schedule :stop approval})} "Stop scheduled refresh")))
+    :else
     (el/element :details {}
       (el/element :summary {} "Schedule private refreshes")
       (el/p {} "Check every 15 minutes for seven days, even after sign-out or restart. New versions stay private and end any room access to earlier versions.")

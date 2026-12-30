@@ -216,7 +216,10 @@ your password or paired terminal. The first check is due immediately.
 The host then checks every 15 minutes for seven days, including after
 you sign out or restart the host. Settings shows the next check, expiry
 and last successful refresh. A failed attempt leaves the published
-version unchanged. A busy host will try again.
+version unchanged. Two different mirrors can refresh in the background
+at once. Additional checks wait for capacity. If the host loses access to
+stored approvals, it pauses scheduling and retries the read after 30 seconds.
+Check Settings again to confirm a start or stop after a storage error.
 
 Choose **Stop scheduled refresh** to cancel, including during a download.
 Disconnecting the account or removing the mirror ends the schedule.

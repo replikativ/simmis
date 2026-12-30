@@ -75,6 +75,7 @@ async function run() {
       await page.locator('button.shell-actor').click();
       await page.getByText('Schedule private refreshes', {exact:true}).click();
       await confirm('Start scheduled refresh');
+      await page.getByText(/Next check due/).waitFor();
       await page.getByText(/Last refreshed/).waitFor({timeout:30000});
       await button('Stop scheduled refresh').click();
       await page.getByText('Schedule private refreshes', {exact:true}).waitFor();

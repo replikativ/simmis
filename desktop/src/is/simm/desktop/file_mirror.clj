@@ -123,7 +123,7 @@
           service (sources/service host (:selections external-accounts) describe action)
           schedule (sync/service host #(System/currentTimeMillis)
                      (fn [item live?]
-                       ((:exclusive! service)
+                       ((:exclusive! service) (:id item)
                         #(use! (get-in item [:target :person]) live? item (select-keys item [:id :revision]) true))))]
       (assoc service
              :sync schedule
@@ -138,7 +138,9 @@
                         (try
                           (case (:action data)
                             (:browse :save) (choose! host pages actor live? data)
-                            :room-read ((:exclusive! service) #((:read! shared) actor live? data))
+                            :room-read (if-let [id ((:selection-id shared) (:id data))]
+                                         ((:exclusive! service) id #((:read! shared) actor live? data))
+                                         {:error :unavailable})
                             :schedule ((:change! schedule) actor live? data)
                             :withdraw ((:remove! shared) actor live? data)
                             ((:change! service) actor live? data))

@@ -317,11 +317,13 @@ added there.
   mirror through R16. Check every 15 minutes for seven days, including
   after sign-out or restart. Keep the instruction and progress encrypted.
   Show the owner when the next attempt is due, the last successful refresh
-  and any failure. Recheck the approved selection and grant while reading
+  and any failure. Pause scheduling if stored approvals cannot be read.
+  Do not replace an unreadable roster. Recheck the selection and grant while reading
   and before publishing. Withdrawal during a refresh prevents publication.
   Expiry, disconnection, suspension or removal ends the schedule. Never
   reuse it after reconnection. A new version remains private and ends
   approval for the previous one under R18. No scheduled write back.
+  `workspace_google_test/schedule-storage-recovery-and-independent-workers`,
   `workspace_google_test/approved-mirror-refresh-resumes-and-cancels`,
   `workspace_google_test/instance-connectors-isolate-people`
 

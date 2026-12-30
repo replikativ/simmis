@@ -12,16 +12,34 @@
                now refresh!]
   (let [{:keys [read! write!]} (private/snapshot private-root credential-key "mirror-sync.sealed"
                                                 (str "mirror-sync/v1/" organization-id))
-        tasks (atom (or (read!) {}))
+        tasks (atom nil)
+        retry-at (atom 0)
+        failures (atom {})
+        running (atom #{})
         stopped (atom false)]
-    (letfn [(save! [id value]
+    (letfn [(recover! []
+              (when (and (nil? @tasks) (<= @retry-at (now)))
+                (try
+                  (let [saved (or (read!) {})]
+                    (reset! tasks saved)
+                    (swap! failures select-keys (keys saved))
+                    (doseq [actor (when (pos? @retry-at) (set (map :owner (vals saved))))] (wake! actor)))
+                  (catch Exception _ (reset! retry-at (+ (now) 30000))))))
+            (save! [id value]
+              (when-not @tasks (throw (ex-info "Schedule storage unavailable" {})))
               (let [updated (if value (assoc @tasks id value) (dissoc @tasks id))]
                 (try
                   (write! (not-empty updated))
                   (reset! tasks updated)
+                  (swap! failures dissoc id)
                   (catch Exception e
-                    (reset! tasks {})
-                    (reset! tasks (or (read!) {}))
+                    ;; A failure can occur either side of the atomic rename.
+                    ;; Block every writer until the durable roster is known.
+                    (let [actor (:owner (or value (get @tasks id)))]
+                      (reset! tasks nil)
+                      (swap! failures assoc id (+ (now) 30000))
+                      (recover!)
+                      (wake! actor))
                     (throw e)))))
             (selection [owner id revision]
               (some #(when (and (= id (:id %)) (= revision (:revision %))) %)
@@ -40,7 +58,7 @@
                       {:error :changed})))
                 (= #{:id :revision :action} (set (keys (dissoc data :confirm))))
                 (review/personal! host actor confirm
-                  #(when (and (live?) (not @stopped) (not (valid? id (get @tasks id))))
+                  #(when (and @tasks (live?) (not @stopped) (not (valid? id (get @tasks id))))
                      (when-let [{:keys [label target selection]} (selection actor id revision)]
                        {:id id :revision revision
                         :display (merge (select-keys target [:provider :address])
@@ -57,7 +75,7 @@
                          (locking fence
                            (when-let [task (and (not @stopped) (get @tasks id))]
                              (if-let [item (valid? id task)]
-                               (when (<= (:next task) (now))
+                               (when (<= (max (:next task) (get @failures id 0)) (now))
                                  (let [claimed (assoc task :next (+ (now) interval))]
                                    (save! id claimed)
                                    [claimed item]))
@@ -70,15 +88,35 @@
                                   (:head result) (assoc task :last-success (now) :failed? false)
                                   (= :busy (:error result)) (assoc task :next (+ (now) 30000))
                                   :else (assoc task :failed? true)))
-                      (wake! (:owner task)))))))]
+                      (wake! (:owner task)))))))
+            (dispatch! [submit!]
+              (locking fence (recover!))
+              ;; Reserve at most two background slots. The oldest due
+              ;; selection gets the next free slot, including after restart.
+              (doseq [[id task] (sort-by (comp :next val) @tasks)
+                      :while (and (not @stopped) (< (count @running) 2))
+                      :when (and (<= (get @failures id 0) (now))
+                                 (<= (min (:next task) (:until task)) (now))
+                                 (not (contains? @running id)))]
+                (swap! running conj id)
+                (submit! (fn []
+                           (try (tick! id)
+                                (catch Exception _ nil)
+                                (finally (swap! running disj id)))))))]
+      (locking fence (recover!))
       {:change! change!
        :status (fn [actor {:keys [id revision]}]
-                 (let [task (get @tasks id)]
-                   (when (and (= actor (:owner task)) (= revision (:revision task)) (< (now) (:until task)))
-                     (select-keys task [:approval :until :next :last-success :failed?]))))
-       :tick! (fn []
-                (doseq [[id task] @tasks :when (or (<= (:next task) (now)) (<= (:until task) (now)))]
-                  (try (tick! id) (catch Exception _ nil))))
+                 (locking fence
+                   (if-let [roster @tasks]
+                     (let [task (get roster id)
+                           retry (get @failures id)]
+                       (when (and (= actor (:owner task)) (= revision (:revision task)) (< (now) (:until task)))
+                         (cond-> (select-keys task [:approval :until :next :last-success :failed?])
+                           retry (assoc :storage-error? true :next (max (:next task) retry)))))
+                     {:unavailable? true})))
+       :tick! (fn
+                ([] (dispatch! (fn [f] (f))))
+                ([submit!] (dispatch! submit!)))
        :stopped stopped :stop! #(locking fence (reset! stopped true))})))
 
 (defn start! [host ^ExecutorService executor]
@@ -87,7 +125,7 @@
               ^Runnable (fn []
                           (try
                             (while (not @stopped)
-                              (tick!)
+                              (tick! #(.execute executor ^Runnable %))
                               (Thread/sleep 5000))
                             (catch InterruptedException _ nil)))))
   host)
