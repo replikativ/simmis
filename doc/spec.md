@@ -982,6 +982,8 @@ What makes a simulation something that others can build on:
   checks that a post keeps its receipt over a restart. With `--pressure` it also checks concurrent
   writes under guest load, loss and recovery of diagnostics, scheduled work and a saved file after
   restart. `room_memory_test/programs-have-a-limit-of-their-own` checks room limits.
+  On the server, each room asks Spindel to yield between work items after 5 ms, even before
+  the item budget is spent. A single callback can run longer. This sets no latency guarantee.
   The pressure test checks per-account CPU and memory ceilings. It does not establish a bound
   on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open

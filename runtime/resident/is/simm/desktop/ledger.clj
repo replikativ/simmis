@@ -28,7 +28,7 @@
     (r/install-connection! conn room-id chat-id)
     (let [room-store (assoc (checkpoint/embedded-store (ds/make conn)) ::scratch scratch)]
       (run/reconcile-orphaned-runs! {:id room-id :store room-store})
-      (d/make-room {:id room-id :ctx (ctx/world) :store room-store}))))
+      (d/make-room {:id room-id :ctx (ctx/world {:slice-ms 5}) :store room-store}))))
 
 (defn- with-store
   "The caller holds the profile lock. A stable mint receipt replaces a
