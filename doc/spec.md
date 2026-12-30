@@ -129,10 +129,19 @@ added there.
   The host keeps the token encrypted outside Memories and uses it only to read the
   selected GitHub repository. `git_exchange_test/github-credential-lifetime`,
   `git_exchange_test/personal-github-access`
-* **R11** An operator may dedicate a team calendar to one room. Current readers of that room
+* **R11** The room calendar works without a connected account. Day, Monday through
+  Sunday week, month and year use the same UTC interval for recorded messages,
+  published journal pages and authorized scheduled checks. Weeks use daily pages.
+  `temporal_test/weeks-cross-month-and-year-boundaries`, `upkeep_test/scheduled-wiki-uses-published-neighborhood`
+  An operator may dedicate a team calendar to one room. Current readers of that room
   can see its schedule. A stale or failed refresh serves no events. An event never issues a
   meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
+  Show overlapping events once per agenda and count them on each covered day.
+  End times are exclusive. All-day dates stay fixed. Timed events can also show
+  local time. An ambiguous wall time needs an explicit offset. A partial schedule
+  cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
+  `room_calendar_test/busy-weeks-stay-bounded`
   With a personal connection (R16), only its owner who also owns the room can
   start sharing the offered team calendar. A separate terminal decision covers
   the calendar, visible fields and all current and future room readers.
@@ -1283,7 +1292,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
+| Room calendars | `period/coordinates` defines the interval shown by `review.calendar/view`. `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Operation feedback | `command_status/view` shows the current command. `ui.feedback/attention` derives links to unresolved work from authorized views and `command_status/indicator` opens them (V5). `mirror_store/attention` reads only receipt counts for the owner's view. | |

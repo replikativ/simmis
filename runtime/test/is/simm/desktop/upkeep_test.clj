@@ -457,6 +457,9 @@
                 (is (= :stale (:error (call :calendar {:memory c/memory :generation 2}))))
                 (is (:receipt (decide! desk review "accepted")))
                 (is (= "R-017 disputed cohort: 120 or 210 samples." (get-in (call :wiki-history {}) [:rows 0 :summary])))
+                (let [week (:journal (calendar "week"))]
+                  (is (nil? (:page week)))
+                  (is (some #{(first pages)} (map :path (:children week)))))
                 (doseq [[level page child] (map vector ["year" "month" "day"] (reverse pages) [(second pages) (first pages) nil])]
                   (let [view (:journal (calendar level))]
                     (is (= (files/head conn) (:revision view)))

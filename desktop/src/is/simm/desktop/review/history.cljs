@@ -1,16 +1,11 @@
 (ns is.simm.desktop.review.history
   "Browse recorded evidence. Only explicit, authorized references connect sources."
-  (:require [is.simm.desktop.ui.date-picker :as dates]
-            [is.simm.desktop.ui.controls :refer [jump]]
+  (:require [is.simm.desktop.review.calendar :as calendar]
+            [is.simm.desktop.ui.controls :refer [choice jump]]
             [is.simm.desktop.review.ancestry :as ancestry]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.review.reviews :as reviews]
             [org.replikativ.spindel.dom.elements :as el]))
-
-(defn- choice [label value choices choose!]
-  (el/element :select {:aria-label label :on-change #(choose! (.. % -target -value))}
-    (mapv (fn [[id title]]
-            (el/element :option {:key id :value id :selected (= id value)} title)) choices)))
 
 (defn- line [key at body]
   (el/div {:key key :class "activity-line"}
@@ -209,111 +204,6 @@
         (el/p {:class "team-note"}
           "Solid lines connect commits. Dashed branches are proposals. Parent links open saved files.")))))
 
-(defn- month-grid [date {:keys [events partial? unavailable?] :as schedule} move]
-  (let [known? (and schedule (not unavailable?))
-        start (.getTime (js/Date. (str (subs date 0 7) "-01T00:00:00Z")))
-        offset (mod (+ 6 (.getUTCDay (js/Date. start))) 7)
-        day 86400000]
-    (el/div {:class "month-grid" :aria-label "Calendar in UTC"}
-      (mapv #(el/span {:key %} %) ["Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"])
-      (mapv (fn [i]
-              (let [t (+ start (* day i))
-                    d (subs (.toISOString (js/Date. t)) 0 10)
-                    n (when known? (count (filter #(and (< (:from %) (+ t day)) (> (:until %) t)) events)))]
-                (if (and (>= i 0) (= (subs date 0 7) (subs d 0 7)))
-                  (el/button {:key d :class (when (= d date) "selected")
-                              :aria-label (str d (when known? (str ", " n " listed events"
-                                                                       (when partial? ", partial results"))))
-                              :on-click #(move d "day")}
-                    (str (inc i)) (when (and n (pos? n)) (el/element :small {} (str n (when partial? "+")))))
-                  (el/span {:key d} ""))))
-            (range (- offset) 31)))))
-
-(defn- schedule [desk {:keys [events partial? unavailable? observed]} dispatch!]
-  (let [stamp #(subs (.toISOString (js/Date. %)) 0 16)]
-    (el/div {}
-      (el/h3 {} "Team calendar")
-      (if unavailable?
-        (el/p {:class "team-note"} "Calendar unavailable. Check the connection.")
-        (el/div {}
-          (el/p {:class "team-note"}
-            (str "Updated " (stamp observed) " UTC."
-                 (when partial? " Only part of this period is shown. Choose a day for detail.")))
-          (when (and (empty? events) (not partial?))
-            (el/p {:class "team-note"} "No events in this period."))
-          (mapv (fn [{:keys [id from until all-day? title room-call?]}]
-                  (el/div {:class "briefing-row" :key id}
-                    (el/element :small {}
-                      (if all-day?
-                        (let [a (subs (stamp from) 0 10) b (subs (stamp (dec until)) 0 10)]
-                          (str a (when (not= a b) (str " – " b)) " · All day"))
-                        (str (stamp from) " – " (stamp until) " UTC")))
-                    (el/span {} title)
-                    (when (and room-call? (:meeting? desk))
-                      (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
-                        "Join room call")))) events))))))
-
-(defn- calendar [{:keys [desk mount result trail cursor picker]} dispatch! select!]
-  (let [{:keys [date level previous next journal rows after]} result
-        room (:id desk)
-        move (fn [d l] (select! {:cursor {:date d :level l}}))
-        page (:page journal)
-        open (fn [{:keys [path]} label]
-               (jump dispatch! (layout/address (layout/attachment room mount)
-                                               {:path path :revision (:revision journal)}) label))]
-    (el/div {:class "room-calendar"}
-      (el/div {:class "activity-links"}
-        (el/button {:class "thread-action" :disabled (nil? previous)
-                    :aria-label "Previous period" :on-click #(move previous level)} "‹")
-        (dates/field "Calendar date (UTC)" date picker
-                     #(select! {:cursor cursor :trail trail :picker %})
-                     #(if % (move % "day") (select! {})))
-        (el/button {:class "thread-action" :disabled (nil? next)
-                    :aria-label "Next period" :on-click #(move next level)} "›")
-        (el/button {:class "thread-action" :on-click #(select! {})} "Today")
-        (el/span {} "UTC")
-        (choice "Period" level [["day" "Day"] ["month" "Month"] ["year" "Year"]] #(move date %)))
-      (when (= "month" level) (month-grid date (:schedule result) move))
-      (when-let [data (:schedule result)] (schedule desk data dispatch!))
-      (when page
-        (el/div {:class "briefing-row"}
-          (open page "Open published journal")
-          (el/p {} (:excerpt page))))
-      (when (seq (:children journal))
-        (el/div {}
-          (el/h3 {} "Published summaries")
-          (mapv (fn [{child :date :as item}]
-                  (el/div {:key child :class "briefing-row"}
-                    (el/button {:class "thread-action"
-                                :on-click #(move child (if (= level "year") "month" "day"))}
-                      (subs child 0 (if (= level "year") 7 10)))
-                    (open item (or (not-empty (:excerpt item)) "Open journal"))))
-                (:children journal))))
-      (when (seq (:planned result))
-        (el/div {}
-          (el/h3 {} "Scheduled checks")
-          (mapv (fn [{:keys [id time label]}]
-                  (el/div {:class "briefing-row" :key id}
-                    (el/element :small {} (str (subs (.toISOString (js/Date. time)) 0 16) " UTC"))
-                    (el/span {} label))) (:planned result))))
-      (el/h3 {} "Recorded messages")
-      (when (seq trail)
-        (el/button {:class "thread-action"
-                    :on-click #(select! {:cursor (peek trail) :trail (pop trail)})} "Earlier in period"))
-      (if (seq rows)
-        (mapv (fn [{:keys [id author time summary]}]
-                (let [stamp (.toISOString (js/Date. time))]
-                  (el/div {:key id :class "briefing-row"}
-                    (el/element :small {} (str (subs stamp 0 10) " · " (subs stamp 11 16) " · " author))
-                    (jump dispatch! (layout/address (layout/pane :room room) {:anchor id})
-                          (or (not-empty summary) "Open message"))))) rows)
-        (el/p {:class "team-note"} "No messages in this period."))
-      (when after
-        (el/button {:class "thread-action"
-                    :on-click #(select! {:cursor {:date date :level level :after after}
-                                         :trail (conj (vec trail) (or cursor {:date date :level level}))})}
-          "Later in period")))))
-
 (defn- records [{:keys [desk source mount result proposals cursor trail] :as state} dispatch! select!]
   (let [room (:id desk)
         message #(layout/address (layout/pane :room room) {:anchor %})
@@ -361,7 +251,7 @@
                             (changes dispatch! desk (:changes row)))))) rows)
           (el/p {} "No automatic wiki checks with messages yet.")))
 
-      (= source :calendar) (calendar state dispatch! select!)
+      (= source :calendar) (calendar/view state dispatch! select!)
       (= source :timeline) (timeline-view state dispatch! select!)
       (= source :revisions) (ancestry-view state dispatch! select!)
 
