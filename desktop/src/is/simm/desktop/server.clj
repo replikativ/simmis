@@ -693,7 +693,10 @@
                 (when calendar? (vreset! cut (version)))
                 (let [result (run actor mcp)]
                   (when-not @cut (vreset! cut (version)))
-                  result)))))))))
+                  result))))
+          (if (= uri "/mcp")
+            {:jsonrpc "2.0" :id (:id data) :error {:code -32000 :message "Room unavailable"}}
+            {:error :unavailable}))))))
 
 (defn- world-source
   "Make a live ticket's source. Read the repository outside the host fence

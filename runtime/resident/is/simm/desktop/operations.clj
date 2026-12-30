@@ -1311,11 +1311,16 @@
   "Run f with its normal session and authorization fence. Once it leaves
    that fence, let the committed room's owner take it for admission. No
    authorization or organization writes move to that second step."
-  [f]
-  (let [openings (volatile! [])
-        result (binding [*openings* {:calls openings :owner (Thread/currentThread)}] (f))]
-    (doseq [open! @openings] (open!))
-    result))
+  ([f] (with-room-openings! f {:error :unavailable}))
+  ([f unavailable]
+   (let [openings (volatile! [])
+         result (binding [*openings* {:calls openings :owner (Thread/currentThread)}] (f))]
+     (try
+       (doseq [open! @openings] (open!))
+       result
+       ;; The receipt is durable. Only recovery may retry admission. Return
+       ;; through the same session and directory checks as a successful reply.
+       (catch Exception _ unavailable)))))
 
 (defn- finish-opening! [host id]
   (let [finish #(try (open-room! host id) (finally ((:notify! host))))]
@@ -1426,8 +1431,13 @@
           (locking fence
             (let [{:keys [by] :as row} (organization/receipt? @organization (access/id command))]
               (assoc row :mine? (and (some? by) (= actor (str by))))))]
-      (when (and mine? (= op :recover) (= op-name :create-room) (not ((:lookup host) (str result))))
-        (finish-opening! host result))
+      (when (and mine? (= op :recover))
+        (when-let [id (case op-name
+                       :create-room result
+                       :add-person (organization/home @organization result)
+                       nil)]
+          (when-not ((:lookup host) (str id))
+            (finish-opening! host id))))
       {:recorded mine?})
     (catch Exception _ {:error :unavailable})))
 
