@@ -640,6 +640,44 @@
         (when password? (confirm-password))
         (el/button {:type "submit"} "Start scheduled refresh")))))
 
+(defn- mirror-proposal [{:keys [password?]} {:keys [head editable text proposal change-id exported]} send!]
+  (cond
+    exported
+    (el/div {}
+      (el/p {:role "status"} "Proposal approved for download. The cloud file is unchanged.")
+      (el/a {:download "file-proposal.json"
+             :href (str "data:application/json;charset=utf-8," (js/encodeURIComponent exported))}
+        "Download reviewed proposal"))
+    proposal
+    (el/div {}
+      (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
+      (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
+      (when-let [drive (get-in proposal [:location :drive])]
+        (el/p {} (str "Drive ID " drive)))
+      (el/p {} "Current text")
+      (el/pre {} (:before proposal))
+      (el/p {} "Proposed text")
+      (el/pre {} (:after proposal))
+      (el/p {} "Approval lets you download the proposal for one minute. The download includes the account, file identity and proposed text. Nothing is sent to the provider.")
+      (el/form {:on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! (confirmation event {:action :export-proposal :change-id change-id})))}
+        (when password? (confirm-password))
+        (el/button {:type "submit"} "Approve for download")))
+    editable
+    (el/element :details {}
+      (el/element :summary {} "Propose a text change")
+      (el/p {} "Private draft. Review within one minute. Leaving this view clears unsaved text.")
+      (el/form {:autocomplete "off"
+                :on-submit (fn [event]
+                             (.preventDefault event)
+                             (send! {:action :propose :head head :file (:id editable)
+                                     :text (.get (js/FormData. (.-currentTarget event)) "replacement")}))}
+        (el/label {} "Proposed text"
+          (el/textarea {:name "replacement" :required true :rows 6 :maxlength 8192 :spellcheck "false"
+                        :ref (fn [^js node] (when node (set! (.-defaultValue node) text)))}))
+        (el/button {:type "submit"} "Review text change")))))
+
 (defn- file-mirrors [offers rooms reply dispatch!]
   (el/section {}
     (el/strong {} "Private file mirrors")
@@ -672,6 +710,7 @@
                   :busy "Another mirror is busy."
                   "Files changed or unavailable. Check your connection and refresh again.")))
             (share-version rooms item result send!)
+            (mirror-proposal item result send!)
             (when-let [rows (:files result)]
               (el/div {}
                 (el/p {:role "status"} (str (if (:updated? result) "New version" "Up to date")

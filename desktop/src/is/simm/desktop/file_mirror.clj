@@ -4,6 +4,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.file-sources :as sources]
             [is.simm.desktop.mirror-store :as store]
+            [is.simm.desktop.mirror-proposal :as proposal]
             [is.simm.desktop.mirror-sync :as sync]
             [is.simm.desktop.room-mirrors :as rooms]
             [is.simm.desktop.trusted-review :as review]))
@@ -114,8 +115,19 @@
                        (when (or (:changed reply) (:head reply))
                          ((:changed! shared) item (:head reply))))
                      reply)))
+          proposals (proposal/service host heads
+                      (fn [actor live? item data]
+                        (try
+                          (change! host actor live? false item data)
+                          (catch Exception e
+                            (locking (:fence host)
+                              ((:invalidate! shared) (:id item))
+                              (swap! heads dissoc (:id item)))
+                            (throw e)))))
           action (fn [_ actor live? item data]
                    (case (:action data)
+                     :propose ((:propose! proposals) actor live? item data)
+                     :export-proposal ((:export! proposals) actor live? item data)
                      :review-share ((:prepare! shared) actor live? item data)
                      :share ((:approve! shared) actor live? item data)
                      (use! actor live? item data false)))

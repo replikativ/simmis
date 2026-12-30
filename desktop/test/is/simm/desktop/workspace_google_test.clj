@@ -645,7 +645,26 @@
                       start (refresh)]
                   (is (= "one" (:text (open start))))
                   (is (= ["Notes"] (get-in start [:files 0 :folders])))
-                  (advance!)
+                  (let [draft (assoc target :action :propose :head (:head start)
+                                     :file (get-in start [:files 0 :id]) :text "A different plan")
+                        approve #(assoc target :action :export-proposal :change-id (:change-id %))]
+                    (is (:error (mirror! (assoc draft :text "one"))))
+                    (is (:error (mirror! (assoc draft :text (.repeat "x" 8193)))))
+                    (let [plan (mirror! draft)
+                          request (approve plan)]
+                      (is (= "one" (get-in plan [:proposal :before])))
+                      (is (< 0 (- (get-in plan [:proposal :valid-until]) (System/currentTimeMillis)) 60001))
+                      (when (= "graph" provider) (is (string? (get-in plan [:proposal :location :drive]))))
+                      (is (:error (mirror! (assoc request :text "altered"))))
+                      (let [result (mirror! request)
+                            document (some-> (:exported result) (json/read-value json/keyword-keys-object-mapper))]
+                        (is (= "A different plan" (:after document)))
+                        (is (= ["Notes" "plan.txt"] (:path document)))
+                        (is (nil? (:before document)))
+                        (is (:error (mirror! request)))))
+                    (let [request (approve (mirror! draft))]
+                      (advance!)
+                      (is (:error (mirror! request)))))
                   (is (:error (open start)))
                   (let [renamed (refresh)]
                     (is (not= (:head start) (:head renamed)))
@@ -732,7 +751,7 @@
     (is (thrown? Exception (scan)))))
 
 (deftest instance-connectors-isolate-people
-  (with-provider "drive"
+  (with-provider "windows"
     (fn [_ _ _ _]
       (let [config {:permission :drive-read :client-id "client" :client-secret "private"}
             renewed (atom [])
@@ -1414,4 +1433,26 @@
                      (refresh))]
         (is (= 2 @reads))
         (is (= "one" (:text (mirror/preview host :test scan live! (:head result) "a")))))
+      (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
+
+(deftest only-complete-plain-files-offer-a-replacement
+  (let [root (.toFile (Files/createTempDirectory "editable" (make-array FileAttribute 0)))
+        host (mirror-host root)
+        data {"notes.md" (.getBytes "Notes" "UTF-8") "binary.txt" (byte-array 8)
+              "mixed.txt" (.getBytes "a\r\nb\n" "UTF-8")
+              "partial.txt" (.getBytes (.repeat "a" 8193) "UTF-8")
+              "report.txt" (.getBytes "A conversion" "UTF-8")}
+        scan (fn [_]
+               {:rows (mapv (fn [[id bytes]]
+                              (cond-> {:id id :name id :version "1" :folders [] :max-bytes (alength ^bytes bytes)}
+                                (= "report.txt" id) (assoc :export "text/plain"))) data)
+                :download! #(data (:id %))
+                :finish! (constantly {:token "ok"})})
+        live! (constantly true)]
+    (try
+      (let [head (:head (mirror/refresh! host :test scan live!))
+            preview #(mirror/preview host :test scan live! head %)]
+        (is (= "notes.md" (get-in (preview "notes.md") [:editable :id])))
+        (doseq [name ["binary.txt" "mixed.txt" "partial.txt" "report.txt"]]
+          (is (nil? (:editable (preview name))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

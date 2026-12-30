@@ -44,7 +44,7 @@ async function calendar() {
 
 // The general Google emulator omits version, trashed and capabilities.
 // Serve exactly the Drive folder import contract, including denied copies.
-async function drive() {
+async function drive(firstText = 'one') {
   let issued;
   const identified = new Set();
   const probed = new Set();
@@ -53,7 +53,7 @@ async function drive() {
   const root = folder('team', 'Operations');
   const sub = {...folder('plans', 'Plans'), parents:['team']};
   const file = id => ({id, name:'meeting.txt', parents:['plans'], mimeType:'text/plain',
-    size:'3', version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
+    size:String(Buffer.byteLength(version === '1' ? firstText : 'two')), version:id === 'notes' ? version : '1', trashed:false, capabilities:{canDownload:true, canCopy:id === 'notes'}});
   const server = createServer(async (req, res) => {
     const {pathname, searchParams: q} = new URL(req.url, 'http://127.0.0.1');
     if (pathname === '/token' && req.method === 'POST') {
@@ -133,7 +133,7 @@ async function drive() {
         if (q.get('q') === "'plans' in parents and trashed = false") return json({files:[file('notes'), file('restricted')]});
         break;
       case '/drive/v3/files/notes':
-        if (q.get('alt') === 'media') return res.end(version === '1' ? 'one' : 'two');
+        if (q.get('alt') === 'media') return res.end(version === '1' ? firstText : 'two');
         return json(file('notes'));
     }
     res.writeHead(404).end();
@@ -147,7 +147,7 @@ async function drive() {
   };
 }
 
-const fixture = await ({calendar, drive, graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
+const fixture = await ({calendar, drive, windows:() => drive('one\r\n'), graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
 const input = createInterface({input:process.stdin});
 console.log(JSON.stringify(fixture.setup));
 try {

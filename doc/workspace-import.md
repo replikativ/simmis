@@ -266,6 +266,24 @@ The private repository stays with its owner. To keep and share independent
 copies use a separate [reviewed import](#copy-through-a-connected-account).
 Nothing writes back.
 
+### Review a proposed file change
+
+Open a file under **Personal settings → Private file mirrors**. For complete
+UTF-8 `.txt` and `.md` files up to 8,192 characters, open **Propose a text
+change**. Simmis preserves LF and Windows CRLF. Files with mixed or bare
+CR line endings are preview-only. Enter the replacement and select
+**Review text change**. Check both versions, the path, file ID and account.
+Confirm **Approve for download**
+with your password or type `EXPORT` at the paired terminal. The preview,
+review and download link each last one minute. Closing Settings clears the
+view. If the source changes, refresh and review again.
+
+**Download reviewed proposal** saves `file-proposal.json` with the account
+address, selected location, file and mirror IDs, revision, path and proposed text.
+Keep this copy private. It survives disconnect. The provider and mirror stay
+unchanged. Applying a replacement at the provider will require separate
+write authorization and a conditional update against the reviewed revision.
+
 ### Share one version with a room
 
 1. Refresh your mirror in **Personal settings**. Pick a room you own and
