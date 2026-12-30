@@ -845,8 +845,12 @@ the others follow. An organization is such a room together with the rooms that f
   `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
 * **A10** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
+  After another merge, a coordinator can prepare selected text edits in a fresh
+  helper fork for a separate review. A change to any declared input or output
+  blocks preparation. Both forks still need an explicit decision.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
-  `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`
+  `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`,
+  `helper_review_test/two-writers-in-one-memory`, `helper_review_test/preparation-is-all-or-nothing`
 * **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
   leaves there is private and waits for the next one. It ends when the agent is paused or removed.
   `run_tools_test/a-paused-agent-keeps-nothing-it-did-not-propose`
