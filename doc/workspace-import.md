@@ -270,14 +270,16 @@ Nothing writes back.
 
 Open a file under **Personal settings → Private file mirrors**. For complete
 UTF-8 `.txt` and `.md` files up to 8,192 characters, open **Propose a text
-change**. Enter the replacement and select **Review text change**. Check
-both versions, the path and the account. Confirm **Approve for download**
+change**. Simmis preserves LF and Windows CRLF. Files with mixed or bare
+CR line endings are preview-only. Enter the replacement and select
+**Review text change**. Check both versions, the path, file ID and account.
+Confirm **Approve for download**
 with your password or type `EXPORT` at the paired terminal. The preview,
 review and download link each last one minute. Closing Settings clears the
 view. If the source changes, refresh and review again.
 
 **Download reviewed proposal** saves `file-proposal.json` with the account
-address, file and mirror identifiers, revision, path and proposed text.
+address, selected location, file and mirror IDs, revision, path and proposed text.
 Keep this copy private. It survives disconnect. The provider and mirror stay
 unchanged. Applying a replacement at the provider will require separate
 write authorization and a conditional update against the reviewed revision.

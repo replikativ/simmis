@@ -32,13 +32,22 @@
               (let [request (select-keys data [:id :revision :head :file])
                     grant ((:current external-accounts) target)
                     {:keys [editable] before :text} (preview! actor live? item request)
-                    _ (check (and editable (not= before text)))
+                    ;; A browser textarea represents CRLF as LF. Restore
+                    ;; the source convention before comparison and approval.
+                    normalized (str/replace text "\r\n" "\n")
+                    replacement (if (and before (str/includes? before "\r\n"))
+                                  (str/replace normalized "\n" "\r\n")
+                                  normalized)
+                    _ (check (and editable (not (str/includes? normalized "\r"))
+                                  (replacement? replacement) (not= before replacement)))
                     change-id (str (random-uuid))
                     until (+ (now) 60000)
                     display (merge (select-keys target [:provider :address])
-                                   {:action "file-proposal-v1" :head head :mirror (:id item)
+                                   {:action "file-proposal-v1" :valid-until until
+                                    :head head :mirror (:id item)
+                                    :location (:selection item)
                                     :file file :version (:version editable) :path (:path editable)
-                                    :before before :after text})
+                                    :before before :after replacement})
                     plan {:display display :request request :item item :head head
                           :change-id change-id :until until :grant grant}]
                 (locking fence
@@ -66,5 +75,5 @@
                     (locking fence
                       (check (and (current?) editable (= (:version display) (:version editable))
                                   (= (:before display) text) (= (:path display) (:path editable))))
-                      {:head head :exported (json/write-value-as-string (dissoc display :before))})))))]
+                      {:head head :exported (json/write-value-as-string (dissoc display :before :valid-until))})))))]
       {:propose! propose! :export! export!})))

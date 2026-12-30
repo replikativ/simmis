@@ -78,7 +78,7 @@ def show(tty, review):
         print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
         return "Type SHARE to allow this room to read these files", "SHARE"
     if review["action"] == "file-proposal-v1":
-        for name in ("provider", "address", "mirror", "head", "file", "path", "version", "before", "after"):
+        for name in ("provider", "address", "mirror", "head", "location", "file", "path", "version", "before", "after"):
             field(name, review[name])
         print("Download this reviewed proposal only. Nothing changes at the provider.", file=tty)
         return "Type EXPORT to release the proposal for download", "EXPORT"
@@ -216,7 +216,7 @@ def receive(server, tty, keyboard, pair=None):
         print("Simmis person", json.dumps(prompt["person"]), file=tty)
         question, expected = show(tty, prompt["review"])
         expires = prompt["expires"]
-        if pair is not None or review["action"] == "share-mirror-v1":
+        if pair is not None or review["action"] in {"share-mirror-v1", "file-proposal-v1"}:
             expires = min(expires, review["valid-until"])
         remaining = expires / 1000 - time.time()
         if remaining <= 0 or not expected:

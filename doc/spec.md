@@ -337,7 +337,8 @@ added there.
 * **R20** The owner of a private mirror can review a proposed replacement
   for one complete UTF-8 text or Markdown file. Bind the immutable review to
   that person, selection, current grant, Geschichte head, provider file ID,
-  revision, path and exact text. Show the original and replacement. A review
+  revision, path and exact text. Identify the file by ID during review.
+  Preserve LF or CRLF and exclude mixed line endings. Show both versions. A review
   expires after one minute and can be confirmed once, using R16. Recheck
   access and the source after confirmation. Only then offer a local document
   containing the target and proposed replacement. The document carries no

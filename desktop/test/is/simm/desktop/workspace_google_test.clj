@@ -653,6 +653,8 @@
                     (let [plan (mirror! draft)
                           request (approve plan)]
                       (is (= "one" (get-in plan [:proposal :before])))
+                      (is (< 0 (- (get-in plan [:proposal :valid-until]) (System/currentTimeMillis)) 60001))
+                      (when (= "graph" provider) (is (string? (get-in plan [:proposal :location :drive]))))
                       (is (:error (mirror! (assoc request :text "altered"))))
                       (let [result (mirror! request)
                             document (some-> (:exported result) (json/read-value json/keyword-keys-object-mapper))]
@@ -749,7 +751,7 @@
     (is (thrown? Exception (scan)))))
 
 (deftest instance-connectors-isolate-people
-  (with-provider "drive"
+  (with-provider "windows"
     (fn [_ _ _ _]
       (let [config {:permission :drive-read :client-id "client" :client-secret "private"}
             renewed (atom [])
@@ -1437,6 +1439,7 @@
   (let [root (.toFile (Files/createTempDirectory "editable" (make-array FileAttribute 0)))
         host (mirror-host root)
         data {"notes.md" (.getBytes "Notes" "UTF-8") "binary.txt" (byte-array 8)
+              "mixed.txt" (.getBytes "a\r\nb\n" "UTF-8")
               "partial.txt" (.getBytes (.repeat "a" 8193) "UTF-8")
               "report.txt" (.getBytes "A conversion" "UTF-8")}
         scan (fn [_]
@@ -1450,6 +1453,6 @@
       (let [head (:head (mirror/refresh! host :test scan live!))
             preview #(mirror/preview host :test scan live! head %)]
         (is (= "notes.md" (get-in (preview "notes.md") [:editable :id])))
-        (doseq [name ["binary.txt" "partial.txt" "report.txt"]]
+        (doseq [name ["binary.txt" "mixed.txt" "partial.txt" "report.txt"]]
           (is (nil? (:editable (preview name))))))
       (finally (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

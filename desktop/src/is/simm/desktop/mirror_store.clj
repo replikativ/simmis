@@ -186,6 +186,8 @@
             (cond-> {:head revision :files (listing rows)}
               row (assoc :name (:name row) :size (alength ^bytes data))
               (and text (<= (count text) 8192) (nil? (:export row))
+                   (not (re-find #"\r(?!\n)" text))
+                   (not (and (re-find #"\r\n" text) (re-find #"(?<!\r)\n" text)))
                    (re-find #"(?i)\.(txt|md)$" (:name row)))
               (assoc :editable {:id (:id row) :version (:version row)
                                 :path (conj (:folders row) (:name row))})

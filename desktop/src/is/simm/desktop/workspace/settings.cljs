@@ -651,7 +651,9 @@
     proposal
     (el/div {}
       (el/strong {} (str "Review replacement for " (str/join " / " (:path proposal))))
-      (el/p {} (str "Source revision " (:version proposal)))
+      (el/p {} (str "File ID " (:file proposal) " · Source revision " (:version proposal)))
+      (when-let [drive (get-in proposal [:location :drive])]
+        (el/p {} (str "Drive ID " drive)))
       (el/p {} "Current text")
       (el/pre {} (:before proposal))
       (el/p {} "Proposed text")
