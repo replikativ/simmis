@@ -262,7 +262,11 @@ added there.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   No room, Git, agent, simulation or write access. Keeping an independent
   copy still requires R12. Drive is available with a personal connection.
-  Microsoft and Dropbox have only offline adapter tests.
+  Microsoft and Dropbox exercise the same picker and mirror contract
+  offline. A folder refresh must stay within its selected subtree and
+  reject an incomplete listing or a change during transfer.
+  `workspace_google_test/folder-pickers-follow-provider-identities`,
+  `workspace_google_test/folder-inventories-reject-unrelated-results`,
   `workspace_google_test/choose-private-mirrors-without-host-mappings`,
   `workspace_google_test/one-person-can-follow-several-drives-and-accounts`,
   `session_test/private-file-previews-leave-with-settings`,

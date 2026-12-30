@@ -341,7 +341,7 @@
               {:status status :data data :result (.getHeaderField connection "Dropbox-API-Result")}))))
       (finally (.disconnect connection)))))
 
-(defn- surrogate [port provider selection downloads]
+(defn- surrogate [port provider downloads]
   (let [headers {"Authorization" "Bearer fixture"}
         decode #(json/read-value % json/keyword-keys-object-mapper)
         page (fn [{:keys [status data]}] (assoc (decode data) :status status))
@@ -351,23 +351,21 @@
                  (local-http port "GET" (subs url (count prefix)) headers nil 2097152)))]
     (case provider
       "graph"
-      (partial graph/scan (comp page get!)
+      (graph/transport (comp page get!)
                (fn [url limit]
                  (swap! downloads inc)
                  (let [{:keys [location]} (get! url)]
                    (is (= "https://fixture.sharepoint.com/private/plan" location))
-                   (:data (local-http port "GET" "/private/plan" {} nil limit))))
-               selection)
+                   (:data (local-http port "GET" "/private/plan" {} nil limit)))))
       "dropbox"
-      (partial dropbox/scan
+      (dropbox/transport
                (fn [path body] (page (local-http port "POST" path headers body 2097152)))
                (fn [path arg limit]
                  (swap! downloads inc)
                  (let [{:keys [result data]} (local-http port "POST" path
                                                         (assoc headers "Dropbox-API-Arg" (json/write-value-as-string arg))
                                                         nil limit)]
-                   {:metadata (decode result) :data data}))
-               selection))))
+                   {:metadata (decode result) :data data}))))))
 
 (deftest file-services-follow-the-same-private-history
   (doseq [[provider selection] [["graph" {:drive "personal"}] ["graph" {:drive "library"}]
@@ -376,7 +374,7 @@
       (fn [_ advance! port root]
         (let [host (mirror-host root)
               downloads (atom 0)
-              scan (surrogate port provider selection downloads)
+              scan (partial (:mirror! (surrogate port provider downloads)) selection)
               live (constantly true)
               refresh #(mirror/refresh! host selection scan live)
               open #(mirror/preview host selection scan live (:head %) (get-in % [:files 0 :id]))
@@ -591,3 +589,140 @@
                  (is (:error (mirror (assoc east :action :browse :page (:page page) :step :more))))
                  (is (nil? (mirrors)))
                  (is (= 2 (count (accounts))))))}))))))
+
+(defn- fixture-account [person provider source]
+  ;; Only the sign-in is simulated in-process. Discovery, inventory and
+  ;; downloads all go to the local HTTP service.
+  (let [offer {:person person :provider (keyword provider) :label provider
+               :permission :drive-read :description "Read files"}]
+    (assoc offer :for-address
+           (fn [address]
+             (assoc offer :address address :picker? true :binding [provider address]
+                    :begin (fn [_ state] {:url (str "https://fixture.invalid/?state=" state)})
+                    :callback-state #(second (re-find #"state=([a-f0-9-]+)" %))
+                    :complete! (fn [_ _ _ _ _] {:subject address :credential "fixture"})
+                    :open! (fn [_ _] {:subject address :transport source}))))))
+
+(deftest folder-pickers-follow-provider-identities
+  (doseq [[provider steps expected] [["graph" [:more 0 0] ["Operations" "Notes"]]
+                                     ["dropbox" [0 :more 0] ["Dropbox" "Notes"]]]]
+    (with-provider provider
+      (fn [_ advance! service-port _]
+        (let [downloads (atom 0)
+              source (surrogate service-port provider downloads)]
+          (#'server/with-server
+            (fn [post port]
+              (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+                    settings #(get-in (post "/observe" token {}) [:settings :personal])
+                    account #(first (:external-accounts (settings)))
+                    mirror! #(post "/file-mirror" token %)
+                    [headers body] (#'server/proxy-request port "/connections"
+                                     (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " token)
+                                     {:action :connect :id (:id (account)) :address "ada@example.invalid"})
+                    cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))
+                    state (second (re-find #"state=([a-f0-9-]+)" (:url (edn/read-string body))))]
+                (is (str/includes? (first (#'server/proxy-request port (str "/connections/callback?state=" state)
+                                            (str "Cookie: " cookie) nil)) "/connections/connected"))
+                (let [target (select-keys (account) [:id :revision])
+                      browse #(mirror! (merge target {:action :browse} %))
+                      pages (reductions (fn [page step] (browse {:page (:page page) :step step}))
+                                        (browse {}) steps)
+                      selected (last pages)]
+                  (is (= expected (:path selected)))
+                  (is (empty? (:folders selected)))
+                  (is (= ["Notes"] (:folders (last (butlast pages)))))
+                  (is (not (re-find #"plan.txt|Mounted|id:folder|skiptoken|graph.microsoft.com" (pr-str pages))))
+                  (is (:changed (mirror! (assoc target :action :save :label "Plans" :page (:page selected)))))
+                  (is (zero? @downloads)))
+                (let [item (first (:file-mirrors (settings)))
+                      target (select-keys item [:id :revision])
+                      refresh #(mirror! target)
+                      open #(mirror! (assoc target :head (:head %) :file (get-in % [:files 0 :id])))
+                      start (refresh)]
+                  (is (= "one" (:text (open start))))
+                  (is (= ["Notes"] (get-in start [:files 0 :folders])))
+                  (advance!)
+                  (is (:error (open start)))
+                  (let [renamed (refresh)]
+                    (is (not= (:head start) (:head renamed)))
+                    (is (= ["Archive"] (get-in renamed [:files 0 :folders])))
+                    (is (= 1 @downloads)))
+                  (advance!)
+                  (let [edited (refresh)]
+                    (is (= "two" (:text (open edited))))
+                    (is (= 2 @downloads))
+                    (advance!)
+                    (is (:error (refresh)))
+                    (is (:error (open edited)))
+                    (is (:changed (mirror! (assoc target :action :forget))))
+                    (is (nil? (:file-mirrors (settings))))))))
+            {:origin "https://desk.invalid" :authority "desk.invalid"
+             :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+             :organization-id (random-uuid) :review-setup (#'server/paired (atom :id))
+             :account-setup (fn [conn]
+                              [(fixture-account (str (:id (org/account @conn "ada@example.invalid")))
+                                                provider source)])}))))))
+
+(deftest folder-inventories-reject-unrelated-results
+  (let [root {:status 200 :id "team" :name "Team" :folder {} :parentReference {:driveId "library"}}
+        child {:id "plan" :name "plan" :file {} :size 4 :eTag "1"
+               :parentReference {:id "team" :driveId "library"}}
+        response (atom {:status 200 :value [child]})
+        request #(if (str/ends-with? % "/children") @response root)
+        source (graph/transport request nil)
+        scan #((:mirror! source) {:drive "library" :folder "team"} nil)
+        plan (scan)]
+    (let [url "https://graph.microsoft.com/v1.0/drives/library/items/team/children"
+          more (str url "?page=2")
+          last-page (atom [])
+          list! (fn [path]
+                  (cond
+                    (= path url) {:status 200 :value [child] (keyword "@odata.nextLink") more}
+                    (= path more) {:status 200 :value @last-page}
+                    :else (assoc-in root [:folder :childCount] 2)))
+          reader (:mirror! (graph/transport list! nil))
+          read! #(reader {:drive "library" :folder "team"} nil)]
+      (is (thrown? Exception (read!)) "A stable but truncated listing cannot replace the head")
+      (reset! last-page [(assoc child :id "remote" :remoteItem {})])
+      (is (= 2 (count (:rows (read!)))) "Count skipped children on later pages"))
+    (reset! response {:status 200 :value []})
+    (is (thrown? Exception ((:finish! plan))))
+    (doseq [page [{:status 403 :value []}
+                  {:status 200 :value [(assoc-in child [:parentReference :id] "elsewhere")]}
+                  {:status 200 :value [(assoc-in child [:parentReference :driveId] "personal")]}
+                  {:status 200 :value [child child]}
+                  {:status 200 :value [] (keyword "@odata.nextLink") "https://elsewhere.invalid"}]]
+      (reset! response page)
+      (is (thrown? Exception (scan)))))
+  (let [root {:status 200 :id "id:team" (keyword ".tag") "folder"
+              :path_lower "/work/team" :path_display "/Work/Team"}
+        child {:id "id:plan" :name "plan" (keyword ".tag") "file" :rev "1" :size 4
+               :is_downloadable true :path_lower "/work/team/plan" :path_display "/Work/Team/plan"}
+        result (atom child)
+        request (fn [path _]
+                  (if (= path "/2/files/get_metadata") root
+                    {:status 200 :cursor "leaf" :has_more false :entries [@result]}))
+        source (dropbox/transport request nil)
+        scan #((:mirror! source) {:folder "id:team"} nil)
+        plan (scan)]
+    (let [wrong-parent (fn [path _]
+                         (if (= path "/2/files/get_metadata") root
+                           {:status 200 :has_more false
+                            :entries [{(keyword ".tag") "folder" :id "id:reports" :name "Reports"
+                                       :path_lower "/other/reports" :path_display "/Other/Reports"}]}))
+          browse! (:browse! (dropbox/transport wrong-parent nil))]
+      (is (thrown? Exception (browse! {:folder "id:team"} "next"))))
+    (is (= ["Team"] (get-in plan [:rows 0 :folders])))
+    (is (not (str/includes? (pr-str ((:finish! plan))) "/work")))
+    (reset! result (assoc child :rev "2"))
+    (is (thrown? Exception ((:finish! plan))))
+    (let [pages (fn [path _]
+                  (case path
+                    "/2/files/get_metadata" root
+                    "/2/files/list_folder" {:status 200 :cursor "next" :has_more true :entries [child]}
+                    "/2/files/list_folder/continue"
+                    {:status 200 :cursor "done" :has_more false
+                     :entries [{(keyword ".tag") "deleted" :path_lower "/work"}]}))]
+      (is (thrown? Exception ((:mirror! (dropbox/transport pages nil)) {:folder "id:team"} nil))))
+    (reset! result (assoc child :path_lower "/work/team2/plan"))
+    (is (thrown? Exception (scan)))))

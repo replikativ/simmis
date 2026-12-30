@@ -255,6 +255,14 @@ They implement only the requests under test. No external credentials or
 provider accounts are used. The tests change a synthetic folder, edit and
 delete a file, expire the cursor and make the source unavailable.
 
+The picker tests use an in-process sign-in double and local HTTP calls.
+The Graph service returns a personal drive and a document library on
+separate pages. This tests a library already returned by the provider.
+Discovery of additional SharePoint sites is still open. The Dropbox service
+pages through folder results. Both adapters follow a selected folder by ID
+across renames and recheck its subtree before publishing. A folder refresh
+does not read the entire drive. On loss of access, previews fail closed.
+
 Only Google has a live account offer. Microsoft and Dropbox still need
 verified sign-in, permission and download checks, including sharing changes
 that a Dropbox file cursor can miss. Their test transports cannot be selected
