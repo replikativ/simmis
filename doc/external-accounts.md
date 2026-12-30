@@ -2,7 +2,7 @@
 
 Open **Personal settings → Connections → External accounts**. Choose the
 permission you need, enter the provider's primary address and choose
-**Add Google account** or **Add Dropbox account**. Confirm with your current Simmis password. If you
+the **Add** button for that account. Confirm with your current Simmis password. If you
 have a [paired terminal](mcp.md#pair-a-local-reviewer), check the provider,
 address and permission there and type `CONNECT` instead. Continue to
 the provider from the same browser within five minutes. Starting another
@@ -102,3 +102,29 @@ starts in that account's accessible root and excludes mounted folders.
 Simmis checks the scope and account ID on renewal. It refreshes metadata
 before displaying a cached preview because a cursor can miss sharing
 changes. Disconnect the account to stop every mirror under it.
+
+
+## Enable OneDrive
+
+Register a [Microsoft web application](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow)
+with the redirect `<SIMMIS_URL>/connections/callback/microsoft`.
+Request the delegated [User.Read](https://learn.microsoft.com/en-us/graph/api/user-get)
+and [Files.Read](https://learn.microsoft.com/en-us/graph/api/drive-list)
+permissions and offline access. Add one entry to the instance vector.
+
+```clojure
+{:provider :microsoft :permission :drive-read :tenant "consumers"
+ :client-id "application-id" :client-secret "secret-value"}
+```
+
+Use `"consumers"` for personal accounts or replace it with a single
+organization's lowercase tenant UUID for work or school accounts.
+A person can connect multiple accounts in the configured directory.
+Enter the primary email address as returned by Microsoft Graph. Accounts
+without a matching `mail` field cannot connect. A directory or client
+change requires fresh approval.
+
+Choose a drive returned by Microsoft or open a folder within it.
+The host follows one [download redirect](https://learn.microsoft.com/en-us/graph/api/driveitem-get-content)
+to an HTTPS subdomain of `sharepoint.com` or `files.1drv.com`.
+Other content hosts and national clouds are currently unsupported.

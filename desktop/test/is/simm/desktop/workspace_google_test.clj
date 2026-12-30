@@ -14,6 +14,7 @@
             [is.simm.desktop.mirror-store :as mirror]
             [is.simm.desktop.dropbox-mirror :as dropbox]
             [is.simm.desktop.graph-mirror :as graph]
+            [is.simm.desktop.graph-connection :as graph-connection]
             [is.simm.desktop.hidden :as hidden]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.period :as period]
@@ -837,6 +838,8 @@
           result ((:open! entry) credential valid?)]
       (is (seq credential))
       (is (= subject (:subject result)))
+      (when (= :microsoft (:provider client))
+        (is (= "rotated" (:credential result))))
       (is (:retired? ((:open! entry) "revoked" valid?)))
       (:transport result))))
 
@@ -897,3 +900,36 @@
     (reset! visible false)
     (is (thrown? Exception ((:finish! first-read))))
     (is (empty? (:rows (scan checkpoint))))))
+
+(deftest onedrive-through-local-service
+  (with-provider "graph"
+    (fn [_ advance! port root]
+      (with-redefs [http/connect (local-provider port #{"login.microsoftonline.com" "graph.microsoft.com"
+                                                       "fixture.sharepoint.com"})]
+        (let [config {:tenant "consumers" :permission :drive-read :client-id "test" :client-secret "fixture-secret"}
+              source (signed-in-source (graph-connection/client config))
+              drive (get-in ((:browse! source) nil nil) [:choices 0 :selection])
+              scan (partial (:mirror! source) drive)
+              host (mirror-host root)
+              live (constantly true)
+              start (mirror/refresh! host :test scan live)]
+          (is (= {:drive "personal"} drive))
+          (is (= "one" (:text (mirror/preview host :test scan live (:head start) "plan"))))
+          (advance!)
+          (is (thrown? Exception (mirror/preview host :test scan live (:head start) "plan")))
+          (is (thrown? Exception (graph-connection/client (assoc config :tenant "common")))))))))
+
+(deftest graph-downloads-follow-one-private-link
+  (let [link (atom "https://test.files.1drv.com/plan")
+        fetch (fn [_ _] {:status 302 :location @link})
+        calls (atom [])
+        read! #(#'graph-connection/content! fetch (constantly true) "content" 3)]
+    (with-redefs [http/request! (fn [method url headers body limit]
+                                  (swap! calls conj [method url headers body limit])
+                                  {:status 200 :body "one"})]
+      (is (= "one" (read!)))
+      (is (= [["GET" @link {} nil 3]] @calls))
+      (doseq [target ["https://notsharepoint.com/plan" "https://files.1drv.com.invalid/" "https://invalid/"]]
+        (reset! link target)
+        (is (thrown? Exception (read!))))
+      (is (= 1 (count @calls))))))

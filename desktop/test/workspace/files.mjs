@@ -8,7 +8,9 @@ export async function files(provider) {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const json = (body, status = 200) => res.writeHead(status, {'Content-Type':'application/json'}).end(JSON.stringify(body));
-    if (req.method === 'POST' && provider === 'dropbox' && url.pathname === '/oauth2/token') {
+    const graph = provider === 'graph';
+    const tokenPath = graph ? '/consumers/oauth2/v2.0/token' : '/oauth2/token';
+    if (req.method === 'POST' && url.pathname === tokenPath) {
       let raw = '';
       for await (const part of req) raw += part;
       const form = new URLSearchParams(raw);
@@ -16,9 +18,12 @@ export async function files(provider) {
         return json({error:'invalid_client'}, 401);
       const first = form.get('grant_type') === 'authorization_code';
       if (first ? form.get('code') !== 'test' || !/^[A-Za-z0-9_-]{43}$/.test(form.get('code_verifier')) ||
-                  form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/dropbox'
+                  form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/' + (graph ? 'microsoft' : 'dropbox')
                 : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
         return json({error:'invalid_grant'}, 400);
+      if (graph) return json({scope:'https://graph.microsoft.com/Files.Read User.Read',
+                              access_token:'fixture', token_type:'Bearer', expires_in:3600,
+                              refresh_token:first ? 'fixture-refresh' : 'rotated'});
       const scope = 'account_info.read files.metadata.read files.content.read';
       if (!first && form.has('scope') && form.get('scope') !== scope) return json({error:'invalid_scope'}, 400);
       return json({...(first || form.has('scope') ? {scope} : {}), ...(first ? {account_id:'dbid:ada'} : {}),
@@ -72,6 +77,8 @@ export async function files(provider) {
       }
     }
     if (provider === 'graph' && req.method === 'GET') {
+      if (url.pathname === '/v1.0/me' && url.searchParams.get('$select') === 'id,mail')
+        return json({id:'ada-id', mail:'ada@example.invalid'});
       if (url.pathname === '/v1.0/me/drives') {
         if (url.searchParams.get('$skiptoken') === 'second')
           return json({value:[{id:'library', driveType:'documentLibrary', name:'Operations'}]});

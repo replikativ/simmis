@@ -3,6 +3,7 @@
    credentials belong to individual people."
   (:require [is.simm.desktop.dropbox-connection :as dropbox]
             [is.simm.desktop.google-connection :as google]
+            [is.simm.desktop.graph-connection :as graph]
             [is.simm.desktop.private-store :as private]))
 
 (defn offers [file]
@@ -15,6 +16,7 @@
         (mapv (fn [{:keys [provider] :as config}]
                 (case provider
                   :dropbox (dropbox/client (dissoc config :provider))
+                  :microsoft (graph/client (dissoc config :provider))
                   :google (google/client (dissoc config :provider))))
               configs))
       (catch Exception _

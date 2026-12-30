@@ -1,6 +1,6 @@
 (ns is.simm.desktop.graph-mirror
   "Microsoft Graph v1.0 drive discovery, root delta and bounded folder reads.
-   The caller supplies HTTP operations. No live account offer yet."
+   The account adapter supplies the verified read transport."
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]))
 

@@ -266,10 +266,14 @@ added there.
   while other accounts stay available. Leaving Settings clears previews.
   Reconnecting starts a separate history. Encrypted data stays on the host.
   No room, Git, agent, simulation or write access. Keeping an independent
-  copy still requires R12. Google Drive and Dropbox are available with
+  copy still requires R12. Google Drive, Dropbox and OneDrive work with
   personal connections. Dropbox checks current visibility even when
-  its change cursor is quiet. Microsoft exercises the same contract offline. A folder refresh must stay within its selected subtree and
+  its change cursor is quiet. OneDrive checks the configured directory
+  and stable account ID. Never send credentials to a download redirect
+  or retain a temporary download link. A folder refresh must stay within its selected subtree and
   reject an incomplete listing or a change during transfer.
+  `workspace_google_test/onedrive-through-local-service`,
+  `workspace_google_test/graph-downloads-follow-one-private-link`,
   `workspace_google_test/dropbox-oauth-through-local-service`,
   `workspace_google_test/dropbox-rechecks-identity-permission-and-sharing`,
   `workspace_google_test/folder-pickers-follow-provider-identities`,
