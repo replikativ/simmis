@@ -77,6 +77,11 @@ def show(tty, review):
             field("File", row)
         print("Readers can copy previews. Only this version is shared, until withdrawal or host restart.", file=tty)
         return "Type SHARE to allow this room to read these files", "SHARE"
+    if review["action"] == "file-proposal-v1":
+        for name in ("provider", "address", "mirror", "head", "file", "path", "version", "before", "after"):
+            field(name, review[name])
+        print("Download this reviewed proposal only. Nothing changes at the provider.", file=tty)
+        return "Type EXPORT to release the proposal for download", "EXPORT"
     if review["action"] == "mirror-sync-v1":
         for name in ("provider", "address", "label", "selection", "minutes", "days"):
             field(name, review[name])

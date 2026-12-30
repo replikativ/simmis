@@ -334,6 +334,19 @@ added there.
   `workspace_google_test/approved-mirror-refresh-resumes-and-cancels`,
   `workspace_google_test/instance-connectors-isolate-people`
 
+* **R20** The owner of a private mirror can review a proposed replacement
+  for one complete UTF-8 text or Markdown file. Bind the immutable review to
+  that person, selection, current grant, Geschichte head, provider file ID,
+  revision, path and exact text. Show the original and replacement. A review
+  expires after one minute and can be confirmed once, using R16. Recheck
+  access and the source after confirmation. Only then offer a local document
+  containing the target and proposed replacement. The document carries no
+  permission. Neither the proposal nor approval changes the mirror, a room
+  or the provider. Never use a truncated preview, binary or converted export.
+  `workspace_google_test/only-complete-plain-files-offer-a-replacement`,
+  `workspace_google_test/folder-pickers-follow-provider-identities`,
+  `workspace_google_test/instance-connectors-isolate-people`
+
 ## Pages and blocks
 
 A file Memory is a folder of ordinary files. People can also edit them in Obsidian, in other editors and through Git.
@@ -1094,7 +1107,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Team calendars | `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
-| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). | |
+| Private file mirrors | `file_mirror/service` checks the personal permission and approval. `mirror_store/refresh!` publishes a private revision and `mirror_store/preview` reads it (R17). `room_mirrors/service` checks reviewed access to one version through `organization/mirror-path` (R18). `mirror_sync/service` manages automatic refreshes (R19). `mirror_proposal/service` reviews a proposed text replacement for download (R20). | |
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
