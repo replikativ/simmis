@@ -1147,6 +1147,21 @@ What makes a simulation something that others can build on:
   `study_review_test/review-belongs-to-two-exact-decisions`, `freight_test/freeze-before-scoring`
   **Planned:** controlled release of previously unseen evidence by an independent evaluator.
 
+* **S12** Results describe the public view of the selected copy at the tick
+  on screen, including in history and in a playtest. The live copy can have
+  moved on. A missing measure is never filled from a different tick.
+  A model can give display hints in `simmis-interface`. Without them the
+  desktop still presents the measures. A summary chooses what appears first,
+  and all returned measures remain available. Labels, grouping, units, rounding
+  and a visual comparison change only presentation. They neither change the
+  numbers used for inference and replay nor certify comparability under S8.
+  The declaration is public data in the model version and follows S3.
+  Differences between models belong in Results. Local playback and console
+  diagnostics stay with the viewer. An operation that fails or has an unknown
+  outcome follows V1 and V2 independently of its scientific results.
+  `world_tools_test/results-describe-the-frame-without-rounding-the-model`,
+  `desktop/test/browser.cjs`
+
 ## What people see
 
 * **V1** A control appears only if the server allows it, and the server checks again when it is used.
@@ -1246,6 +1261,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |
 | Background simulation batches | Dvergr Jobs and `simulation.store` | |
+| Live simulation results | Public view of the displayed frame and optional `simmis-interface` in the model (S12) | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |
 | State in the browser | `/observe`, and Kabel for a running simulation | |

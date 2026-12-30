@@ -2713,7 +2713,17 @@ async function creditAndBooks(page) {
         const basis = mcp([['files',ref]],true)[0].head;
         assert.ok(mcp([['save-file',{...ref,path,text,basis,command:uuid()}]],true)[0].receipt);
       }
-      save(base+'.model.clj', '(ns town) (defn init [_] {}) (defn step [s _ _] s) (defn view [s] s)');
+      save(base+'.model.clj', `(ns town)
+        (def simmis-interface
+          {:metrics {:near {:label "Near" :unit "s" :decimals 1}
+                     :far {:label "Setback" :unit "s" :decimals 1}
+                     :played {:label "Played" :format :boolean :group "Controls"}}
+           :summary [:far :played] :compare [:near :far]})
+        (defn init [_] {:played 0})
+        (defn step [s inputs _] (if (seq inputs) {:played 1} s))
+        (defn view [s]
+          {:metrics (cond-> {:far 4.5 :played (:played s) "Other" 153.39999999999998}
+                      (zero? (:played s)) (assoc :near 16.299999999999997))})`);
       save(base+'.assets/marker.glb', 'Ready');
       save(base+'.scene.js', `// @asset marker.glb
         export default async function(world){
@@ -2731,6 +2741,16 @@ async function creditAndBooks(page) {
       await page.getByLabel('Name of the copy').waitFor();
       await require('./scene.cjs')(page);
       const bar = page.locator('.scene-bar');
+      const results = bar.locator('.scene-results');
+      const summary = results.locator('.scene-highlights');
+      await summary.getByText('No',{exact:true}).waitFor();
+      assert.deepEqual(await summary.locator('dt').allTextContents(), ['Setback','Played']);
+      await results.locator('summary').click();
+      await results.getByText('Controls',{exact:true}).waitFor();
+      assert.deepEqual(await results.locator('.scene-compare dd').allTextContents(), ['16.3 s','4.5 s']);
+      assert.equal(await results.locator('.scene-results-panel dd').count(),4);
+      await results.getByText('153.4',{exact:true}).waitFor();
+      await results.locator('summary').click();
       const diagnostics = bar.locator('.scene-diagnostics');
       await diagnostics.locator('summary').click();
       await diagnostics.getByText(/Loaded Ready/).waitFor();
@@ -2746,12 +2766,24 @@ async function creditAndBooks(page) {
       await live.waitFor({state:'hidden'});
       await press();
       await diagnostics.getByText(/input 1 recorded/).waitFor();
+      await summary.getByText('Yes',{exact:true}).waitFor();
+      // With one member of the pair absent, show the other as an ordinary measure.
+      assert.equal(await results.locator('.scene-compare').count(),0);
+      assert.equal(await results.locator('.scene-values dd').count(),3);
+      // The live copy has changed. Rewind without changing its current result.
+      await slider.evaluate(el => {el.value=el.min; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));});
+      await live.waitFor();
+      await summary.getByText('No',{exact:true}).waitFor();
+      assert.equal(await results.locator('.scene-compare dd').count(),2);
+      await live.click();
+      await summary.getByText('Yes',{exact:true}).waitFor();
       const draft = mcp([['save-draft', {...ref, command:uuid(),
         path:base+'.assets/marker.glb', text:'Changed', basis:mcp([['files',ref]],true)[0].head}]],true)[0];
       assert.ok(draft.receipt?.proposal);
       await page.goto(origin+'/?workspace=proposal.'+STUDIO_FILES+'.'+draft.receipt.proposal);
       await page.getByRole('button',{name:'Playtest · '+base+'.scene.js',exact:true}).click();
       await page.frameLocator('.review-playtest .scene-frame').getByText('Changed').waitFor();
+      await page.locator('.review-playtest .scene-highlights').getByText('No',{exact:true}).waitFor();
       console.log('Scene media, full screen and a playtest changing only a scene asset passed');
       assert.deepEqual(errors, []);
       return;

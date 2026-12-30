@@ -39,6 +39,36 @@
                       :step-ms (:step-ms ran)))
         "and the same happens again")))
 
+(deftest results-describe-the-frame-without-rounding-the-model
+  (let [program (rules "(defn step [s _ _] s)"
+                       "(defn view [_] {:metrics {:wait 11.799999999999997 \"open\" 0}})")
+        declare! #(str program "\n(def simmis-interface " (pr-str %) ")")
+        spec {:metrics {:wait {:label "Bus wait" :unit "s" :decimals 1}
+                        "open" {:format :boolean :group "Traffic"}}
+              :summary [:wait "open"]}
+        decorated (declare! spec)
+        trial #(worlds/trial % {:seconds 1})
+        frame #(json/read-value (peek (:frames %)))
+        with (trial decorated)
+        without (trial program)]
+    (is (= ["wait" "open"] (get-in (frame with) ["interface" "summary"])))
+    (is (= (frame without) (dissoc (frame with) "interface")))
+    (is (= (:metrics without) (:metrics with)))
+    (is (= {"wait" 11.799999999999997 "open" 0.0}
+           (worlds/sample program 7 1 nil)
+           (:metrics (worlds/verified-sample decorated 7 1 nil))))
+    (doseq [invalid [(assoc spec :script "no")
+                     (assoc spec :summary [:wait "wait"])
+                     (assoc spec :summary [:missing])
+                     (assoc spec :compare [:wait :open])
+                     (assoc-in spec [:metrics "wait"] {})
+                     (assoc-in spec [:metrics :wait :decimals] 9)
+                     (assoc-in spec [:metrics :wait :format] :boolean)
+                     (assoc-in spec [:metrics "open" :label] (apply str (repeat 81 "a")))]]
+      (let [failure (:failure (trial (declare! invalid)))]
+        (is (= :load (:in failure)))
+        (is (str/includes? (:message failure) "simmis-interface"))))))
+
 (deftest a-trial-says-what-is-wrong-and-where
   (let [failure #(:failure (worlds/trial % {:seconds 5}))]
     (is (= [:load 4] ((juxt :in :line) (failure (rules "(defn step [s i c]" "  (foo s))")))))

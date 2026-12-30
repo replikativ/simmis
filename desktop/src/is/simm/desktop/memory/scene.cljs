@@ -6,6 +6,7 @@
   (:require [cljs.reader :as edn]
             [clojure.core.async :refer [<! go]]
             [clojure.string :as str]
+            [is.simm.desktop.memory.results :as results]
             [kabel.middleware.cbor :refer [cbor]]
             [kabel.peer :as peer]
             [kabel.pubsub :as pubsub]
@@ -130,7 +131,8 @@
         diagnostics (tag "details" nil "scene-diagnostics")
         status (tag "p" nil) logs (tag "pre" nil)
         received (atom nil) sent (atom nil)
-        numbers (tag "p" nil "scene-numbers") issue (tag "p" nil "scene-issue")
+        numbers (tag "div" nil "scene-results") show-results! (results/mount! numbers)
+        issue (tag "p" nil "scene-issue")
         ;; What is wrong with the scene stays until it is replaced. The rules report with every tick.
         fault (atom nil)
         problem! (fn [text] (set! (.-textContent issue) (or text "")) (set! (.-hidden issue) (not text)))
@@ -198,9 +200,7 @@
          (set! (.-hidden history) (.-live f))
          (set! (.-disabled run) (not (.-live f)))
          (inspect!)
-         (set! (.-textContent numbers)
-               (str/join " · " (for [^js b (.-branches f) :when (and (= (.-branch f) (.-id b)) (.-metrics b)) k (js-keys (.-metrics b))]
-                                 (str k " " (aget (.-metrics b) k))))))
+         (show-results! f))
        (receive! [text]
          (reset! heard @tries)
          (let [^js f (js/JSON.parse text)]
