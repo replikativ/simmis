@@ -1008,7 +1008,12 @@
                        {:permission :drive-read} {:sites [site site]}]]
             (is (thrown? Exception (graph-connection/client (merge config bad)))))
           (advance!)
+          ;; The site is still readable but no longer contains the library.
+          ;; Neither the file nor its parent changes.
           (is (empty? (:choices (browse nil nil))))
           (is (thrown? Exception ((:finish! plan))))
+          (is (thrown? Exception (read!)))
+          (advance!)
+          (is (empty? (:choices (browse nil nil))))
           (is (thrown? Exception (read!)))
           (is (thrown? Exception (mirror/refresh! host :test scan live))))))))

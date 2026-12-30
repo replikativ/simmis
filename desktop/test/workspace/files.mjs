@@ -5,6 +5,7 @@ import {once} from 'node:events';
 
 export async function files(provider) {
   let step = 0;
+  let siteTest = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const json = (body, status = 200) => res.writeHead(status, {'Content-Type':'application/json'}).end(JSON.stringify(body));
@@ -24,6 +25,7 @@ export async function files(provider) {
                   form.get('redirect_uri') !== 'https://desk.invalid/connections/callback/' + (graph ? 'microsoft' : 'dropbox')
                 : form.get('grant_type') !== 'refresh_token' || form.get('refresh_token') !== 'fixture-refresh')
         return json({error:'invalid_grant'}, 400);
+      if (selected) siteTest = true;
       if (graph) return json({scope:selected ? 'User.Read Sites.Selected' : 'https://graph.microsoft.com/Files.Read User.Read',
                               access_token:'fixture', token_type:'Bearer', expires_in:3600,
                               refresh_token:first ? 'fixture-refresh' : 'rotated'});
@@ -34,11 +36,11 @@ export async function files(provider) {
                    ...(first ? {refresh_token:'fixture-refresh'} : {})});
     }
     if (provider === 'graph' && url.pathname === '/private/plan' && !req.headers.authorization)
-      return res.end(step >= 2 ? 'two' : 'one');
+      return res.end(step >= 2 && !siteTest ? 'two' : 'one');
     if (req.headers.authorization !== 'Bearer fixture') return json({}, 403);
     const text = step >= 2 ? 'two' : 'one';
-    const folder = step ? 'Archive' : 'Notes';
-    const rev = step >= 2 ? 'v2' : 'v1';
+    const folder = step && !siteTest ? 'Archive' : 'Notes';
+    const rev = step >= 2 && !siteTest ? 'v2' : 'v1';
     if (provider === 'dropbox' && req.method === 'POST') {
       let raw = '';
       for await (const part of req) raw += part;
@@ -84,9 +86,17 @@ export async function files(provider) {
         return json({id:'ada-id', mail:'ada@example.invalid', userType:'Member', proxyAddresses:['SMTP:ada@example.invalid']});
       if (url.pathname === '/v1.0/me' && url.searchParams.get('$select') === 'id,mail')
         return json({id:'ada-id', mail:'ada@example.invalid'});
+      const partial = site.replace('example.', 'other.');
+      if (url.pathname === '/v1.0/sites/' + partial) return json({id:partial, displayName:'Partial'});
+      if (url.pathname === '/v1.0/sites/' + partial + '/drives') {
+        if (url.searchParams.has('page')) return json({}, 403);
+        return json({value:[{driveType:'documentLibrary', name:'Hidden', id:'hidden'}],
+                     '@odata.nextLink':'https://graph.microsoft.com/v1.0/sites/' + partial + '/drives?page=2'});
+      }
       if (url.pathname === '/v1.0/sites/' + site)
-        return step ? json({}, 403) : json({id:site, displayName:'Delivery'});
+        return step >= 2 ? json({}, 403) : json({id:site, displayName:'Delivery'});
       if (url.pathname === '/v1.0/sites/' + site + '/drives') {
+        if (step === 1) return json({value:[]});
         if (!url.searchParams.has('page')) return json({value:[],
           '@odata.nextLink':'https://graph.microsoft.com/v1.0/sites/' + site + '/drives?page=2'});
         return json({value:[{driveType:'documentLibrary', name:'Operations', id:'library'}]});

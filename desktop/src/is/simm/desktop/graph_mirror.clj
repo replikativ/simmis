@@ -72,14 +72,16 @@
   (str api "/drives/" (identifier drive)
        (if folder (str "/items/" (identifier folder)) "/root") "/children"))
 
-(defn- page [request url token]
-  (let [response (request (or token url))
-        more (get response (keyword "@odata.nextLink"))
+(defn- read-page [response url token]
+  (let [more (get response (keyword "@odata.nextLink"))
         rows (:value response)]
     (check (and (= 200 (:status response)) (vector? rows) (<= (count rows) 1000)
                 (or (nil? more) (and (string? more) (<= (count more) 16384)
                                      (not= token more) (str/starts-with? more (str url "?"))))))
     [rows more]))
+
+(defn- page [request url token]
+  (read-page (request (or token url)) url token))
 
 (defn- browse [request {:keys [drive folder]} token]
   (let [parent (when drive
@@ -160,13 +162,17 @@
   (let [url (str api "/sites/" site "/drives")]
     (loop [token nil seen #{} result []]
       (check (and (< (count seen) 100) (not (seen token))))
-      (let [[rows more] (page request url token)
-            choices (into result
-                          (for [{:keys [name id driveType]} rows :when (= "documentLibrary" driveType)]
-                            (do (check (and (string? name) (not (str/blank? name))))
-                                {:name name :selection {:site site :drive (identifier id)}})))]
-        (check (<= (count choices) 1000))
-        (if more (recur more (conj seen token) choices) choices)))))
+      (let [response (request (or token url))]
+        ;; A later page can be denied independently of the site metadata.
+        ;; Discard all partial choices for this site and continue discovery.
+        (when-not (#{403 404} (:status response))
+          (let [[rows more] (read-page response url token)
+                choices (into result
+                              (for [{:keys [name id driveType]} rows :when (= "documentLibrary" driveType)]
+                                (do (check (and (string? name) (not (str/blank? name))))
+                                    {:name name :selection {:site site :drive (identifier id)}})))]
+            (check (<= (count choices) 1000))
+            (if more (recur more (conj seen token) choices) choices)))))))
 
 (defn selected-sites
   "Discover only explicitly listed sites visible to this person. Present the
