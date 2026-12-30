@@ -27,7 +27,7 @@ const origin = 'http://127.0.0.1:' + port;
     assert.ok(await preview.isVisible());
     await page.keyboard.press('Escape');
     await hidden(preview);
-    await button('Browse by date').hover();
+    await button('Open room calendar').hover();
     await tip.getByText(/particular day/).waitFor();
     await page.keyboard.press('Escape');
     await hidden(tip);

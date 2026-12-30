@@ -120,7 +120,7 @@ def show(tty, review):
         print("The copy can remain in history after disconnect and may be shared with future readers.", file=tty)
         return "Type COPY to keep this independent copy", "COPY"
     if review["action"] == "team-calendar-v1":
-        for name in ("provider", "address", "calendar", "room", "room-id", "readers"):
+        for name in ("provider", "address", "calendar", "label", "room", "room-id", "readers"):
             field(name, review[name])
         print("Show busy times in Timelines for everyone listed and all future readers.", file=tty)
         if review.get("titles?"):

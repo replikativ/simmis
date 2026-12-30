@@ -1,7 +1,8 @@
 (ns is.simm.desktop.room-calendar
-  "One team calendar per room. Keep approvals and observations in memory.
+  "Independently shared team calendars. Keep approvals and observations in memory.
    The room reader separately admits each person to the timeline."
   (:require [clojure.string :as str]
+            [is.simm.desktop.period :as period]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.organization :as org]
             [is.simm.desktop.trusted-review :as review])
@@ -10,7 +11,7 @@
 (def ^:private max-age-ms 600000)
 
 (defn- fresh? [snapshot now]
-  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) max-age-ms)))
+  (and (:observed snapshot) (<= 0 (- now (:observed snapshot)) (dec max-age-ms))))
 
 (defn project [snapshot interval now]
   (if (fresh? snapshot now)
@@ -22,6 +23,68 @@
        :partial? (or (> (count events) 200) (> start (:from interval)) (< end (:until interval)))
        :events (if (< start end) (vec (take 200 events)) [])})
     {:unavailable? true}))
+
+(defn combine
+  "Combine authorized projections. Scope identity, occurrence keys and expiry
+   travel together. A failed source never makes the rest appear complete."
+  [field sources]
+  (when (seq sources)
+    (let [views (map second sources)
+          labels (vec (mapcat (fn [[scope view]]
+                                (if (= field :room)
+                                  (map #(assoc % :room scope) (:sources view))
+                                  [(assoc (select-keys view [:partial? :unavailable?]) field scope)]))
+                              sources))
+          times (keep :remaining-ms views)
+          observed (keep :observed views)
+          events (->> sources
+                      (mapcat (fn [[scope view]]
+                                (map #(assoc % field scope :id (pr-str [scope (:id %)])) (:events view))))
+                      (sort-by (juxt :from :id)) (take 201) vec)]
+      (if (every? :unavailable? views)
+        {:unavailable? true :sources labels}
+        (cond-> {:sources labels :events (vec (take 200 events))
+                 :partial? (boolean (or (> (count events) 200)
+                                        (some #(or (:partial? %) (:unavailable? %)) views)))}
+          (seq times) (assoc :remaining-ms (apply min times))
+          (seq observed) (assoc :observed (apply min observed)))))))
+
+(defn at-delivery
+  "Measure freshness after assembling the entire response. The oldest
+   observation sets the deadline, including across sequential room reads."
+  [result path now]
+  (if-let [observed (:observed (get-in result path))]
+    (let [age (- now observed)]
+      (if (<= 0 age (dec max-age-ms))
+        (assoc-in result (conj path :remaining-ms) (- max-age-ms age))
+        {:error :changed}))
+    result))
+
+(defn overview
+  "The desktop supplies the current directory, never an authority from the
+   browser. Read each room through the ordinary calendar operation."
+  [read-room allowed {:keys [rooms date level] :or {level "week"}}]
+  (if-not (and (vector? rooms) (every? (set allowed) rooms) (= rooms (vec (distinct rooms)))
+               (or (nil? date) (and (string? date) (re-matches #"[0-9]{4}-[0-9]{2}-[0-9]{2}" date)))
+               (#{"day" "week" "month" "year"} level))
+    {:error :invalid}
+    (let [interval (try (period/coordinates {:date date :level level})
+                        (catch clojure.lang.ExceptionInfo _ nil))]
+      (if-not interval
+        {:error :invalid}
+        (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level})]) rooms)
+              entries (fn [field]
+                        (->> parts (mapcat (fn [[room part]] (map #(assoc % :room room) (field part))))
+                             (sort-by (juxt :time :room :id)) (take 31) vec))
+              rows (entries :rows)
+              planned (entries :planned)
+              schedule (combine :room (keep (fn [[room part]] (when-let [v (:schedule part)] [room v])) parts))]
+          (if (some (comp :error second) parts)
+            {:error :unavailable}
+            (cond-> (assoc interval :rows (vec (take 30 rows)) :planned (vec (take 30 planned)))
+              (or (> (count rows) 30) (> (count planned) 30) (some (comp :after second) parts))
+              (assoc :more? true)
+              schedule (assoc :schedule schedule))))))))
 
 (defn- check [ok]
   (when-not ok (throw (ex-info "Invalid room calendar" {}))))
@@ -55,31 +118,37 @@
    approve that offer or stop one specific attachment. No URLs or tokens cross."
   [{:keys [fence organization account-offers external-accounts] :as host}
    selections from-file wake! now]
-  (run! (partial validate! account-offers) selections)
-  (let [states (atom {})
+  (doseq [[room sources] selections]
+    (check (and (map? sources) (seq sources)))
+    (doseq [[label selection] sources]
+      (check (and (string? label) (not (str/blank? label)) (<= (count label) 80)
+                  (not (re-find #"[\p{Cntrl}]" label))))
+      (validate! account-offers [room selection])))
+  (let [paths (fn [room] (map #(vector room %) (sort (keys (get selections room)))))
+        states (atom {})
         stopped (atom false)
         workers (Executors/newScheduledThreadPool 2)]
-    (letfn [(clear! [room]
-              (when-let [^ScheduledFuture task (get-in @states [room :task])]
+    (letfn [(clear! [path]
+              (when-let [^ScheduledFuture task (get-in @states [path :task])]
                 (.cancel task false))
-              (swap! states dissoc room))
-            (basis [room]
-              (when-let [{:keys [person] :as connection} (:connection (get selections room))]
+              (swap! states dissoc path))
+            (basis [[room _ :as path]]
+              (when-let [{:keys [person] :as connection} (:connection (get-in selections path))]
                 (when-let [readers (audience @organization person room)]
                   (let [target (assoc connection :permission :calendar-read)]
                     (when-let [grant ((:current external-accounts) target)]
                       {:audience readers :target (assoc target :subject (:subject grant))
                        :revision (:revision grant)})))))
             ;; All state access holds the host fence, including delivery after encoding.
-            (current [room]
-              (when-let [{:keys [approval] :as state} (get @states room)]
-                (if (and (not @stopped) (or (nil? approval) (= approval (basis room))))
+            (current [path]
+              (when-let [{:keys [approval] :as state} (get @states path)]
+                (if (and (not @stopped) (or (nil? approval) (= approval (basis path))))
                   state
-                  (do (clear! room) nil))))
-            (refresh! [room id]
-              (let [allowed? #(locking fence (= id (:id (current room))))
-                    selection (get selections room)]
-                (when-let [state (locking fence (when (allowed?) (current room)))]
+                  (do (clear! path) nil))))
+            (refresh! [path id]
+              (let [allowed? #(locking fence (= id (:id (current path))))
+                    selection (get-in selections path)]
+                (when-let [state (locking fence (when (allowed?) (current path)))]
                   (let [start (now)
                         snapshot (try
                                    (if-let [{:keys [target revision]} (:approval state)]
@@ -89,61 +158,68 @@
                                    (catch Exception _ nil))]
                     (locking fence
                       (when (allowed?)
-                        (swap! states assoc-in [room :snapshot] snapshot)
+                        (swap! states assoc-in [path :snapshot] snapshot)
                         (wake!)))))))
-            (start! [room approval]
+            (start! [path approval]
               (let [id (str (random-uuid))
-                    task (schedule! workers #(refresh! room id))]
-                (swap! states assoc room {:id id :approval approval :task task})
+                    task (schedule! workers #(refresh! path id))]
+                (swap! states assoc path {:id id :approval approval :task task})
                 (wake!)
                 {:changed true}))
             (settings [actor]
               (locking fence
                 (not-empty
-                 (into {}
-                   (for [[room {:keys [connection] :as selection}] selections
-                         :when (and (= actor (:person connection)) (audience @organization actor room))
-                         :let [state (current room)]]
-                     [room (merge (select-keys selection [:calendar :room-calls? :titles?])
-                                  (select-keys connection [:address :provider])
-                                  (select-keys (basis room) [:revision])
-                                  (when-not (contains? (:reviewers host) actor) {:needs-terminal? true})
-                                  (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])}))])))))
-            (prepare [actor live? room revision]
-              (let [{:keys [connection] :as selection} (get selections room)
-                    approval (basis room)]
+                  (group-by :room
+                    (for [room (keys selections)
+                          [_ label :as path] (paths room)
+                          :let [{:keys [connection] :as selection} (get-in selections path)]
+                          :when (and connection (= actor (:person connection)) (audience @organization actor room))
+                          :let [state (current path)]]
+                      (merge {:room room :label label}
+                             (select-keys selection [:calendar :room-calls? :titles?])
+                             (select-keys connection [:address :provider])
+                             (select-keys (basis path) [:revision])
+                             (when-not (contains? (:reviewers host) actor) {:needs-terminal? true})
+                             (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])})))))))
+            (prepare [actor live? [room label :as path] revision]
+              (let [{:keys [connection] :as selection} (get-in selections path)
+                    approval (basis path)]
                 (when (and (not @stopped) (live?) (= actor (:person connection))
-                           revision (= revision (:revision approval)) (not (current room)))
+                           revision (= revision (:revision approval)) (not (current path)))
                   {:approval approval
                    :display (merge (select-keys selection [:calendar :room-calls? :titles?])
                                    (select-keys connection [:address :provider])
-                                   {:action "team-calendar-v1" :room-id room
+                                   {:action "team-calendar-v1" :room-id room :label label
                                     :room (org/title @organization (parse-uuid room))
                                     :readers (org/room-people @organization (parse-uuid room))})})))
-            (change! [actor live? {:keys [room revision stop] :as data}]
-              (cond
-                (and stop (= #{:room :stop} (set (keys data))))
-                (locking fence
-                  (if (and (live?) (= actor (get-in selections [room :connection :person]))
-                           (= stop (:id (current room))))
-                    (do (clear! room) (wake!) {:changed true})
-                    {:error :changed}))
-                (= #{:room :revision} (set (keys data)))
-                (review/decide! host actor #(prepare actor live? room revision)
-                                #(start! room (:approval %)))
-                :else {:error :invalid}))
-            (visible [room]
-              (when-let [{:keys [id snapshot]} (current room)]
+            (change! [actor live? {:keys [room label revision stop] :as data}]
+              (let [path [room label]]
+                (cond
+                  (and stop (= #{:room :label :stop} (set (keys data))))
+                  (locking fence
+                    (if (and (live?) (= actor (get-in selections [room label :connection :person]))
+                             (= stop (:id (current path))))
+                      (do (clear! path) (wake!) {:changed true})
+                      {:error :changed}))
+                  (= #{:room :label :revision} (set (keys data)))
+                  (review/decide! host actor #(prepare actor live? path revision)
+                                  #(start! path (:approval %)))
+                  :else {:error :invalid})))
+            (visible [path]
+              (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]
       (locking fence
-        (doseq [[room {:keys [token-file]}] selections :when token-file]
-          (start! room nil)))
+        (doseq [room (keys selections) path (paths room) :when (:token-file (get-in selections path))]
+          (start! path nil)))
       {:settings settings :change! change!
-       :version (fn [room] (locking fence (visible room)))
+       :version (fn [room] (locking fence (mapv visible (paths room))))
        :events (fn [room interval]
                  (locking fence
-                   (when-let [state (current room)]
-                     (project (:snapshot state) interval (now)))))
+                   (let [at (now)]
+                     (combine :calendar-label
+                              (for [[_ label :as path] (paths room)
+                                    :let [state (current path)] :when state]
+                                [label (project (:snapshot state) interval at)])))))
        :service (reify java.io.Closeable
                   (close [_]
                     (locking fence

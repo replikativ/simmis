@@ -293,8 +293,29 @@
                       :on-click #(select! {:cursor {:before older} :trail (when (= source :runs) (conj (vec trail) cursor))})}
             "Older"))))))
 
-(defn view [{:keys [desk directory source mount] :as state} dispatch!]
-  (let [select! #(dispatch! [:editor :history (merge {:room (:id desk) :source source} %)])
+(defn- room-filter [{:keys [directory included rooms]} scope!]
+  (let [selected-rooms (set included)]
+    (el/details {:class "calendar-filter"}
+      (el/summary {} (if rooms (if (= 1 (count included)) "1 room selected" (str (count included) " rooms selected")) "Filter rooms"))
+      (el/div {:class "activity-links"}
+        (el/button {:class "thread-action" :on-click #(scope! nil nil)} "Select all")
+        (el/button {:class "thread-action" :on-click #(scope! nil [])} "Clear"))
+      (mapv (fn [{:keys [id title]}]
+              (let [selected (contains? selected-rooms id)]
+                (el/label {:key id}
+                  (el/input {:type "checkbox" :checked selected
+                             :on-change #(scope! nil (if selected (filterv (partial not= id) included)
+                                                         (conj included id)))})
+                  title))) directory))))
+
+(defn view [{:keys [desk directory source mount rooms overview? cursor result] :as state} dispatch!]
+  (let [select! #(dispatch! [:editor :history (merge {:room (:id desk) :rooms rooms :source source} %)])
+        scope! (fn [room ids]
+                 (select! {:source :calendar :room room :rooms ids
+                           :cursor (when (= source :calendar)
+                                     (merge (when overview? {:level "week"})
+                                            (select-keys cursor [:date :level])
+                                            (select-keys result [:date :level])))}))
         choices (cond-> [[:calendar "Calendar"] [:messages "Messages"]]
                   (seq (:memories desk)) (conj [:timeline "Memory revisions"])
                   (:run-history? desk) (conj [:runs "Runs"] [:changes "Changes"]))]
@@ -302,25 +323,31 @@
       (el/div {:class "activity-view"}
         (el/div {:class "settings-heading"}
           (el/h2 {} "Timelines")
-          (choice "History room" (:id desk) (map (juxt :id :title) directory)
-                  #(select! {:room % :source :calendar})))
-        (el/div {:class "activity-tabs"}
-          (let [graph? (= :revisions source)]
-            (el/div {:class "activity-links"}
-              (el/button {:aria-pressed (not graph?) :class (when-not graph? "selected")
-                          :on-click #(select! {:source :calendar})} "Timeline")
-              (when (seq (:memories desk))
-                (el/button {:aria-pressed graph? :class (when graph? "selected")
-                            :on-click #(select! {:source :revisions :memory (when mount [(:id mount) (:generation mount)])})} "Graph"))
-              (when-not graph?
-                (choice "Timeline source" (name source) (map (fn [[k label]] [(name k) label]) choices)
-                        #(select! {:source (keyword %)}))))))
+          (choice "History room" (cond rooms "selected" overview? "all" :else (:id desk))
+                  (concat [["all" "All rooms"]] (when rooms [["selected" "Selected rooms"]])
+                          (map (juxt :id :title) directory))
+                  #(when-not (= % "selected") (scope! (when-not (= % "all") %) nil))))
+        (if overview?
+          (room-filter state scope!)
+          (el/div {:class "activity-tabs"}
+            (let [graph? (= :revisions source)]
+              (el/div {:class "activity-links"}
+                (el/button {:aria-pressed (not graph?) :class (when-not graph? "selected")
+                            :on-click #(select! {:source :calendar})} "Timeline")
+                (when (seq (:memories desk))
+                  (el/button {:aria-pressed graph? :class (when graph? "selected")
+                              :on-click #(select! {:source :revisions :memory (when mount [(:id mount) (:generation mount)])})} "Graph"))
+                (when-not graph?
+                  (choice "Timeline source" (name source) (map (fn [[k label]] [(name k) label]) choices)
+                          #(select! {:source (keyword %)})))))))
         (when (#{:timeline :revisions} source)
           (choice "History Memory" (:id mount) (map (juxt :id :title) (:memories desk))
                   (fn [id]
                     (let [m (some #(when (= id (:id %)) %) (:memories desk))]
                       (select! {:memory [id (:generation m)]})))))
         (cond
-          (or (nil? desk) (not (or (= :revisions source) (some #(= source (first %)) choices))))
+          (and overview? (empty? (:included state)))
+          (el/p {:class "team-note"} "Select rooms to see their calendars.")
+          (and (not overview?) (or (nil? desk) (not (or (= :revisions source) (some #(= source (first %)) choices)))))
           (el/p {} "Choose an available room or source.")
           :else (records state dispatch! select!))))))

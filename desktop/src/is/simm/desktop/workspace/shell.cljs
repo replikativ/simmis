@@ -50,6 +50,8 @@
            :on-click (fn [e]
                        (when-not (or (.-ctrlKey e) (.-metaKey e) (.-altKey e))
                          (.preventDefault e)
+                         (when (= :history tab)
+                           (dispatch! [:editor :history {:source :calendar}]))
                          (dispatch! [:layout (if (.-shiftKey e) :alongside :open) tab])))}
       (icon (if (layout/conversation-memory (:owned enquiries) tab) :mail (layout/kind tab)))
       (el/span {} (or caption (title names tab)))

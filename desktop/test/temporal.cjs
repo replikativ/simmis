@@ -24,7 +24,7 @@ const origin = 'http://127.0.0.1:' + (process.env.SIMMIS_DESKTOP_PORT || '47295'
     await page.getByText('Across rooms', {exact:true}).waitFor();
     await page.locator('.activity-view .briefing-row').first().or(page.getByText('No recent posts.')).waitFor();
     await open('room.'+STUDIO);
-    await button('Browse by date').click();
+    await button('Open room calendar').click();
     await page.getByText('Recorded messages', {exact:true}).waitFor();
     const day = page.getByLabel('Calendar date (UTC)', {exact:true});
     const today = await day.inputValue();

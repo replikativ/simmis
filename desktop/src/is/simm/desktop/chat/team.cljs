@@ -89,7 +89,7 @@
       (when (and (share/supported?) (ui/allowed? state :post))
         (preview/control :screen "Share screen" "Show this room what is on your screen. Its assistants can look at pictures of it."
                          #(dispatch! [:ask-share info])))
-      (preview/control :calendar "Browse by date" "Find messages and activity on a particular day in this room."
+      (preview/control :calendar "Open room calendar" "Find messages and activity on a particular day in this room."
                        #(do (dispatch! [:editor :history {:room (layout/room pane) :source :calendar}])
                             (dispatch! [:layout :open :history])))
       (preview/control :participants "Participants"

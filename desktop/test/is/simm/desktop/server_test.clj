@@ -1437,7 +1437,7 @@
         owner #(str (:id (organization/account @% "ada@example.invalid")))
         account (fn [conn] {:person (owner conn) :provider :example :address "Scheduling"})
         login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
-        settings #(get-in (%1 "/observe" %2 {}) [:settings :calendars room])
+        settings #(get-in (%1 "/observe" %2 {}) [:settings :calendars room 0])
         today (str (java.time.LocalDate/now java.time.ZoneOffset/UTC))
         request {:op :calendar :room room :date today}
         schedule #(get-in (%1 "/command" %2 request) [:schedule])
@@ -1467,37 +1467,41 @@
                            (is (str/includes? (first (proxy-request port (str "/connections/callback/example?" (:url (edn/read-string body)))
                                                       (str "Cookie: " cookie) nil)) "/connections/connected"))))
               change #(post "/room-calendar" %1 %2)
-              start #(change ada {:room room :revision (:revision (item))})]
+              start #(change ada {:room room :label "Design team" :revision (:revision (item))})]
           (is (= room (get-in (post "/command" ada {:op :create-room :command room :title "Operations"}) [:receipt :id])))
           (is (nil? (:revision (settings post ada))))
           (connect!)
           (is (nil? (schedule post ada)))
           (is (zero? @attempts))
-          (let [data {:room room :revision (:revision (item))}]
+          (let [data {:room room :label "Design team" :revision (:revision (item))}]
             (is (:error (change ada (assoc data :calendar "other"))))
             (is (:error (change kim data)))
             (reset! answer (constantly ""))
             (is (= :declined (:error (start))))
             (is (zero? @attempts))
             (reset! answer (fn [{:keys [review id]}]
-                             (is (= ["team-calendar-v1" "planning" "Operations" true]
-                                    ((juxt :action :calendar :room :titles?) review)))
+                             (is (= ["team-calendar-v1" "planning" "Design team" "Operations" true]
+                                    ((juxt :action :calendar :label :room :titles?) review)))
                              id))
             (let [schedule! @#'calendar/schedule!]
               (with-redefs [calendar/schedule! (fn [workers refresh!]
                                                  (schedule! workers #(do (refresh!) (deliver completed true))))]
                 (is (:changed (start)))))
             (is (= {:calendar "planning" :titles? true} (deref opened 5000 nil)))
-            (let [stop {:room room :stop (:sharing (settings post ada))}]
+            (let [stop {:room room :label "Design team" :stop (:sharing (settings post ada))}]
               (is (:changed (change ada stop)))
               (is (nil? (schedule post ada)))
               (is (:changed (start)))
               (let [view (post "/observe" ada {})]
-                (when-not (get-in view [:settings :calendars room :observed])
-                  (is (get-in (post "/observe" ada {:cursor (:cursor view)}) [:settings :calendars room :observed]))))
+                (when-not (get-in view [:settings :calendars room 0 :observed])
+                  (is (get-in (post "/observe" ada {:cursor (:cursor view)}) [:settings :calendars room 0 :observed]))))
               (deliver release true)
               (is (true? (deref completed 5000 false)))
               (is (:error (change ada stop))))
+            (let [overview {:op :calendar-overview :rooms [room] :date today}]
+              (is (:error (get-in (post "/observe" kim {:activity overview}) [:activity :data])))
+              (is (= ["Design"] (mapv :title (get-in (post "/observe" ada {:activity overview})
+                                                    [:activity :data :schedule :events])))))
             (is (= :denied (:error (post "/command" kim request))))
             (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
             (is (nil? (settings post kim)))
@@ -1511,7 +1515,20 @@
                                                    (reset! elapsed 600001)
                                                    view))]
                   (is (= :changed (:error (post "/command" kim request)))))))
-            (is (:error (change kim {:room room :stop (:sharing (settings post ada))})))
+            (reset! answer :id)
+            (is (:changed (change ada (assoc data :label "Support"))))
+            (let [settings2 #(get-in (post "/observe" ada %) [:settings :calendars room 1])
+                  first-view (post "/observe" ada {})
+                  support (get-in first-view [:settings :calendars room 1])]
+              (when-not (:observed support)
+                (is (:observed (settings2 {:cursor (:cursor first-view)}))))
+              (let [events (:events (schedule post kim))]
+                (is (= #{"Design team" "Support"} (set (map :calendar-label events))))
+                (is (= 2 (count (distinct (map :id events))))))
+              (is (:error (change ada {:room room :label "Design team" :stop (:sharing support)})))
+              (is (:changed (change ada {:room room :label "Support" :stop (:sharing support)})))
+              (is (= ["Design team"] (mapv :calendar-label (:events (schedule post kim))))))
+            (is (:error (change kim {:room room :label "Design team" :stop (:sharing (settings post ada))})))
             (is (:changed (account! (assoc (select-keys (item) [:id :revision]) :action :remove))))
             (is (nil? (schedule post kim)))
             (reset! answer :id)
@@ -1533,10 +1550,11 @@
       {:origin "https://desk.invalid" :authority "desk.invalid"
        :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :organization-id (random-uuid) :review-setup (paired answer)
-       :calendar-setup (fn [conn] {room {:calendar "planning" :titles? true :connection (account conn)}})
+       :calendar-setup (fn [conn] {room {"Design team" {:calendar "planning" :titles? true :connection (account conn)}
+                                         "Support" {:calendar "support" :titles? true :connection (account conn)}}})
        :account-setup (fn [conn]
                         [(assoc (account conn) :permission :calendar-read :binding 1
-                                :accepts-calendar? #{"planning"} :callback-state identity
+                                :accepts-calendar? #{"planning" "support"} :callback-state identity
                                 :begin (fn [_ state] {:url state})
                                 :complete! (fn [& _] {:subject "team" :credential "private"})
                                 :open! (fn [_ _] {:subject "team" :transport transport}))])

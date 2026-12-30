@@ -431,6 +431,9 @@
       (map? (:issues data)) (assoc :issues (ops/invoke! host actor :issues {}))
       (map? (:search data))
       (assoc :search {:request (:search data) :data (ops/invoke! host actor :search (:search data))})
+      (= :calendar-overview (get-in data [:activity :op]))
+      (assoc :activity {:request (:activity data)
+                        :data (room-calendar/overview #(ops/invoke! host actor :calendar %) rooms (:activity data))})
       (and (map? (:activity data))
            (#{:calendar :wiki-history :message-history :run-history :file-history} (get-in data [:activity :op])))
       (assoc :activity (let [{:keys [op] :as request} (:activity data)]
@@ -546,11 +549,16 @@
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp" "/file-mirror"} uri) (active host token)))
         calendar-request (case uri "/observe" (:activity data) "/command" data nil)
-        calendar? (and (:calendars host) (= :calendar (:op calendar-request)))
+        overview? (and (= uri "/observe") (= :calendar-overview (:op calendar-request)))
+        calendar? (and (:calendars host) (or overview? (= :calendar (:op calendar-request))))
         version #(cond-> {:directory (ops/directory-version host)
                            :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
                    calendar?
-                   (assoc :schedule ((get-in host [:calendars :version]) (:room calendar-request)))
+                   (assoc :schedule (let [version! (get-in host [:calendars :version])]
+                                      (if overview?
+                                        (mapv version! (when (vector? (:rooms calendar-request))
+                                                         (:rooms calendar-request)))
+                                        (version! (:room calendar-request)))))
                    (= uri "/observe")
                    (assoc :mirror-grants (when-let [items (get-in host [:external-accounts :selections])]
                                            (mapv (juxt :id :revision) (items signed-in)))
@@ -584,7 +592,12 @@
         respond (fn [result]
                   ;; Serialize before the final policy check. Never hold the
                   ;; admission monitor during a potentially blocking socket write.
-                  (let [[mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
+                  (let [result (if calendar?
+                                 (room-calendar/at-delivery result
+                                   (if (= uri "/observe") [:activity :data :schedule] [:schedule])
+                                   (System/currentTimeMillis))
+                                 result)
+                        [mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
                                       ["application/octet-stream" (:download result)]
                                       (encode exchange result))]
                     (case (locking fence
@@ -988,7 +1001,7 @@
 
 (defn serve! [{:keys [streams room-calendars] :as host} port ready!]
   (let [wake! #(run! channel/invalidate! (vals @streams))
-        calendar-owners (set (keep #(get-in % [:connection :person]) (vals room-calendars)))
+        calendar-owners (set (keep #(get-in % [:connection :person]) (mapcat vals (vals room-calendars))))
         mirror-listener (atom nil)
         wake-person! #(some-> (get @streams %) channel/invalidate!)
         changed! (fn [actor]

@@ -1740,7 +1740,7 @@ async function collaboration(page, restored) {
   await actions.locator('..').hover();
   await threadAction.click();
   await ready('Open room');
-  assert.equal(await page.getByRole('button',{name:'Open room'}).count(),1);
+  assert.equal(await page.getByRole('button',{name:'Open room',exact:true}).count(),1);
   const threadPane = page.locator('section.column').filter({has:page.locator('.thread-root')});
   const rootText = await threadPane.locator('.thread-root p').innerText();
   await threadPane.getByLabel('Team message').fill('Implicit thread reply');

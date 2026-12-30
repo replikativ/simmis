@@ -82,38 +82,56 @@
                " – " (.toLocaleTimeString end "en-GB" #js {:hour "2-digit" :minute "2-digit" :timeZoneName "short"}))
           (str (format start) " – " (format end)))))))
 
-(defn- agenda-day [desk group dispatch!]
+(defn- room-link [context room]
+  (when-let [title (get-in context [:rooms room :title])]
+    (el/button {:class "calendar-origin" :on-click #((:scope! context) room)}
+      (el/span {:style {:background-color (str "hsl(" (mod (hash room) 360) " 60% 48%)")}})
+      title)))
+
+(defn- agenda-day [context group dispatch!]
   (let [start (:from (first group))]
     (el/div {:class "agenda-day" :key (dates/day start)}
       (el/strong {} (date-label start))
-      (mapv (fn [{:keys [id title room-call?] :as event}]
-              (el/div {:key id :class "agenda-event"}
-                (el/div {:class "agenda-details"}
-                  (el/span {:class "agenda-title"} title)
-                  (el/element :time {} (event-time event))
-                  (when-let [local (local-time event)]
-                    (el/element :small {} (str "Your time · " local))))
-                (when (and room-call? (:meeting? desk))
-                  (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
-                    "Join room call")))) group))))
+      (mapv (fn [{:keys [id title room-call? room calendar-label] :as event}]
+              (let [desk (or (get-in context [:rooms room]) (:desk context))]
+                (el/div {:key id :class "agenda-event"}
+                  (el/div {:class "agenda-details"}
+                    (when room (room-link context room))
+                    (when calendar-label (el/element :small {} calendar-label))
+                    (el/span {:class "agenda-title"} title)
+                    (el/element :time {} (event-time event))
+                    (when-let [local (local-time event)]
+                      (el/element :small {} (str "Your time · " local))))
+                  (when (and room-call? (:meeting? desk))
+                    (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
+                      "Join room call"))))) group))))
 
-(defn- schedule [desk {:keys [events partial? unavailable? observed]} dispatch!]
+(defn- schedule [context {:keys [events partial? unavailable? observed sources]} dispatch!]
   (let [days (partition-by #(dates/day (:from %)) events)]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
-        (el/h3 {} "Team calendar")
+        (el/h3 {} (if (:desk context) "Team calendar" "Team calendars"))
         (when observed
           (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
+      (when (seq sources)
+        (el/div {:class "calendar-sources"}
+          (mapv (fn [{:keys [room calendar-label unavailable? partial?]}]
+                  (el/span {:key (pr-str [room calendar-label])}
+                    (when room (str (get-in context [:rooms room :title]) " · "))
+                    calendar-label
+                    (cond unavailable? " (unavailable)" partial? " (partial)"))) sources)))
       (cond
         unavailable? (el/p {:class "team-note" :role "status"} "Calendar unavailable. Check the connection.")
         partial? (el/p {:class "team-note" :role "status"}
                    "Only part of this period is available. Unlisted times may still be busy.")
         (empty? events) (el/p {:class "team-note"} "No events in this period."))
-      (mapv #(agenda-day desk % dispatch!) days))))
+      (mapv #(agenda-day context % dispatch!) days))))
 
-(defn view [{:keys [desk mount result trail cursor picker]} dispatch! select!]
+(defn view [{:keys [desk mount result trail cursor picker directory]} dispatch! select!]
   (let [{:keys [date level previous next journal rows after]} result
         room (:id desk)
+        context {:desk desk :rooms (into {} (map (juxt :id identity)) directory)
+                 :scope! #(select! {:room % :rooms nil :cursor {:date date :level level}})}
         move (fn [d l] (select! {:cursor {:date d :level l}}))
         page (:page journal)
         open (fn [{:keys [path]} label]
@@ -134,7 +152,9 @@
         (el/button {:class "thread-action" :on-click #(select! {:cursor {:level level}})} "Today")
         (el/span {} "UTC"))
       (when (#{"month" "week"} level) (date-grid result move))
-      (when-let [data (:schedule result)] (schedule desk data dispatch!))
+      (when-let [data (:schedule result)] (schedule context data dispatch!))
+      (when (:more? result)
+        (el/p {:class "team-note" :role "status"} "Showing a selection of activity. Open a room for its full timeline."))
       (when page
         (el/div {:class "briefing-row"}
           (open page "Open published journal")
@@ -152,8 +172,9 @@
       (when (seq (:planned result))
         (el/div {}
           (el/h3 {} "Scheduled checks")
-          (mapv (fn [{:keys [id time label]}]
-                  (el/div {:class "briefing-row" :key id}
+          (mapv (fn [{:keys [id time label room]}]
+                  (el/div {:class "briefing-row" :key (str room id)}
+                    (when room (room-link context room))
                     (el/element :small {} (str (subs (.toISOString (js/Date. time)) 0 16) " UTC"))
                     (el/span {} label))) (:planned result))))
       (el/h3 {} "Recorded messages")
@@ -161,11 +182,12 @@
         (el/button {:class "thread-action"
                     :on-click #(select! {:cursor (peek trail) :trail (pop trail)})} "Earlier in period"))
       (if (seq rows)
-        (mapv (fn [{:keys [id author time summary]}]
+        (mapv (fn [{:keys [id author time summary] origin :room}]
                 (let [stamp (.toISOString (js/Date. time))]
-                  (el/div {:key id :class "briefing-row"}
+                  (el/div {:key (str origin id) :class "briefing-row"}
+                    (when origin (room-link context origin))
                     (el/element :small {} (str (subs stamp 0 10) " · " (subs stamp 11 16) " · " author))
-                    (jump dispatch! (layout/address (layout/pane :room room) {:anchor id})
+                    (jump dispatch! (layout/address (layout/pane :room (or origin room)) {:anchor id})
                           (or (not-empty summary) "Open message"))))) rows)
         (el/p {:class "team-note"} "No messages in this period."))
       (when after

@@ -106,7 +106,10 @@
                 (is (< (:from meeting) (:from (first events))))
                 (is (false? (:room-call? (first events)))))))
           {:room-events (fn [requested interval]
-                          (when (= room requested) (calendar/project @snapshot interval now)))})))))
+                          (when (= room requested)
+                            (calendar/combine :calendar-label
+                              [["Team schedule" (calendar/project @snapshot interval now)]
+                               ["On call" (calendar/project (assoc @snapshot :events []) interval now)]])))})))))
 
 (deftest nested-drive-folder-import
   (with-provider "drive"

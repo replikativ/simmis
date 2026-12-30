@@ -334,8 +334,14 @@ before proposing them. Copies remain independent after disconnecting.
 
 ## Calendar
 
-Open **Timelines → Calendar**. Choose a room, then Day, Week, Month
-or Year. Weeks start on Monday. Week and Month show which days have a published
+Open **Timelines** from the sidebar for this week across **All rooms** you
+can read. Use **Filter rooms** to combine a few. Colored room labels open the
+source room's timeline. The overview shows up to 30 messages, 30 checks and 200
+events. Each room keeps its own permissions.
+
+Choose a room in the top right or use **Open room calendar** in the room
+toolbar for its journal, full message navigation and other timeline sources.
+Select **All rooms** to clear the scope. Choose Day, Week, Month or Year. Weeks start on Monday. Week and Month show which days have a published
 journal, a scheduled check you can see or messages on the current page.
 Select a day for details. **Today** keeps the selected period.
 Use the message list to jump back to the conversation. Published journal

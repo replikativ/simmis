@@ -421,7 +421,9 @@
                :enquiries {:directory [desk]}}
         request #(get (session/interests %) :activity)
         select #(assoc-in state [:enquiries :editors :history] %)]
-    (is (= {:op :calendar :room "team"} (request state)))
+    (is (= {:op :calendar-overview :rooms ["team"]} (request state)))
+    (is (= {:op :calendar :room "team"} (request (select {:room "team"}))))
+    (is (= {:op :calendar-overview :rooms []} (request (select {:rooms ["revoked"]}))))
     (is (nil? (request (assoc state :layout (layout/initial)))))
     (is (nil? (request (select {:source :runs}))))
     (is (nil? (request (select {:source :messages :room "revoked"}))))
@@ -441,7 +443,8 @@
   (let [q {:directory [{:id "studio" :memories [{:id "notes" :native? true :generation 4}]}]}
         select #(assoc-in q [:editors :history] {:source :timeline :memory ["notes" %] :point "past"})
         request {:op :file-history :room "studio" :memory "notes" :generation 4}]
-    (is (= (assoc request :op :calendar) (:request (session/history-scope q))))
+    (is (= (assoc request :op :calendar)
+           (:request (session/history-scope (assoc-in q [:editors :history :room] "studio")))))
     (is (= request (:request (session/history-scope (select 4)))))
     (is (= "past" (:point (session/history-scope (select 4)))))
     (is (nil? (:request (session/history-scope (select 3)))))))

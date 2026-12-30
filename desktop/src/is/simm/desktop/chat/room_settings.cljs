@@ -223,10 +223,10 @@
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
         room-mirrors))))
 
-(defn- team-calendar [room {:keys [calendar calendar-reply]} dispatch!]
-  (when-let [{:keys [provider address calendar titles? room-calls? revision sharing observed needs-terminal?]} calendar]
-    (el/div {:class "memory-links"}
-      (el/h3 {} "Team calendar")
+(defn- team-calendar [room calendar calendar-reply dispatch!]
+  (when-let [{:keys [provider address calendar label titles? room-calls? revision sharing observed needs-terminal?]} calendar]
+    (el/div {:class "memory-links" :key label}
+      (el/h3 {} (str "Team calendar · " label))
       (el/p {} (str (name provider) " · " address " · " calendar))
       (el/p {:class "team-note"}
         (str "All current and future readers see "
@@ -242,8 +242,8 @@
         (el/p {:class "team-note"} "Pair a local terminal before sharing a calendar with this room.")
         revision
         (el/button {:class "thread-action" :disabled (boolean (:pending calendar-reply))
-                    :on-click #(dispatch! [:room-calendar (if sharing {:room room :stop sharing}
-                                                             {:room room :revision revision})])}
+                    :on-click #(dispatch! [:room-calendar (if sharing {:room room :label label :stop sharing}
+                                                             {:room room :label label :revision revision})])}
           (if sharing "Stop sharing calendar" "Share calendar in Timelines"))
         :else (el/p {:class "team-note"} "Connect calendar access in Personal settings first."))
       (when (:pending calendar-reply)
@@ -273,7 +273,7 @@
                   [["transcript" (:captions? info) (:offer-captions? info) "Write down what is said"]
                    ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
       (room-mirrors id state dispatch!)
-      (team-calendar id state dispatch!)
+      (mapv #(team-calendar id % (get-in state [:calendar-replies (:label %)]) dispatch!) (:calendars state))
       (external/settings state (navigation/room-info directory id) dispatch!)
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}
