@@ -1147,7 +1147,11 @@
 .media-failed, .media-view[data-failed] > :not(.media-failed) { display: none; } .media-view[data-failed] > .media-failed { display: block; }
 .media-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; } .media-comparison strong { display: block; margin-bottom: 6px; }
 .file-attachment:has(.note-picture) { flex-wrap: wrap; } .file-attachment > .note-picture { flex-basis: 100%; width: auto; object-fit: contain; object-position: left; } :is(.message-body, .file-attachment) .note-picture { max-height: 320px; } .note-picture[title] { cursor: pointer; }
-.web-link { color: inherit; text-underline-offset: .18em; overflow-wrap: anywhere; } .web-host { opacity: .65; font-size: .9em; }
+.web-link { color: inherit; text-underline-offset: .18em; overflow-wrap: anywhere; } .link-place:empty { display: none; } .link-card { display: flex; gap: 12px; margin-top: 8px; padding: 10px; max-width: 560px; border: 1px solid var(--mono-border); border-radius: 8px; }
+.link-card.with-video { flex-direction: column; max-width: 400px; } .link-words { display: grid; gap: 2px; min-width: 0; align-content: start; } .link-site, .link-text { opacity: .7; font-size: .85em; } .link-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.link-picture { width: 96px; height: 72px; flex: none; object-fit: cover; border-radius: 6px; } .room-desktop .link-play { position: relative; padding: 0; border: 0; background: none; cursor: pointer; line-height: 0; } .link-play img, .link-video { width: 100%; aspect-ratio: 16/9; object-fit: cover; border: 0; border-radius: 6px; }
+.link-play::after { content: "▶"; position: absolute; inset: 0; margin: auto; width: 56px; height: 40px; line-height: 40px; text-align: center; font-size: 18px; color: #fff; background: #000a; border-radius: 10px; }
+.web-host { opacity: .65; font-size: .9em; }
 .note-picture { display: block; max-width: 100%; border-radius: 6px; background: #fff; }
 .word-actions { display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px; }
 .word-actions span { opacity:.7; }

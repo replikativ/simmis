@@ -2974,6 +2974,36 @@
         (assoc (private-mail file work) :review-setup (paired answer)))
       (finally (io/delete-file file) (io/delete-file work)))))
 
+(deftest a-linked-page-has-a-card
+  (let [asked (atom []) picture "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+        page "https://example.com/screws_(metal)" film "https://youtu.be/jNQXAC9IVRw"]
+    (with-server
+      (fn [post port]
+        (let [login (fn [email password] (:token (post "/login" nil {:email email :password password})))
+              ada (login "ada@example.invalid" "correct horse")
+              eve (:token (post "/join" nil {:invitation (:invitation (post "/command" ada {:op :add-person :command (str (random-uuid)) :name "Lee" :email "lee@example.invalid"}))
+                                             :password "second member"}))
+              room (get-in (post "/command" ada {:op :create-room :command (str (random-uuid)) :title "Team"}) [:receipt :id])
+              message (get-in (post "/command" ada {:op :post :room room :command (str (random-uuid))
+                                                    :text (str "See " page ", and (" film "). Not `https://example.com/code` or https://example.com/nothing")}) [:receipt :message])
+              card (fn [who link & [other]] (post "/link-card" who {:room room :message (or other message) :link link}))]
+          (is (= "A page about screws" (:title (card ada page))))
+          (testing "is only fetched for what somebody wrote in a message that one can read"
+            (reset! asked [])
+            (is (= [:invalid :invalid :invalid]
+                   (map :error [(card eve page) (card ada "https://example.com/other") (card ada page (str (random-uuid)))])))
+            (is (= [] @asked)))
+          (when (Boolean/getBoolean "simmis.test.room-mail")
+            (let [{:keys [exit err]} (shell/sh "node" "test/link-card.cjs" (str port))]
+              (is (zero? exit) err)))))
+      {:link-card (fn [link]
+                    (swap! asked conj link)
+                    (condp = link
+                      page {:title "A page about screws" :text "All of them" :site "Example" :image picture}
+                      film {:title "A film" :site "YouTube" :video "jNQXAC9IVRw" :image picture}
+                      {}))})))
+
 (defn -main []
-  (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test)]
+  (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test
+                             'is.simm.desktop.link-card-test)]
     (System/exit (if (t/successful? result) 0 1))))

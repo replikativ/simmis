@@ -487,6 +487,12 @@ file would be exported from, so every part of the tree has a place in the text:
   pays. A message that waited ten minutes for a busy room starts nothing. Unlinking or leaving the room ends this, also for edits in Telegram of what was said before. After /forget the bot also deletes what it said for them, as far as it remembers.
   `server_test/a-room-and-its-telegram-group-are-one`
 
+* **E18** A web page linked in a message of a person gets a card with its title and picture. Showing it makes no
+  reader's browser contact the site: the server asks, once a day at most for all readers, for https addresses
+  that stand in a message the reader can see, and never for one inside a private network.
+  A video plays only after a click, which contacts YouTube.
+  Tests: `a-linked-page-has-a-card`, `only-public-sites-are-asked`, `a-site-is-asked-once`.
+
 ## Decisions
 
 * **D1** An agent of a room does not edit a Memory. It proposes, or asks for an action (C3).

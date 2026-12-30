@@ -27,6 +27,7 @@
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.telegram-media :as media]
             [is.simm.desktop.telegram-store :as telegram-store]
+            [is.simm.desktop.link-card :as link-card]
             [is.simm.desktop.live :as live]
             [is.simm.desktop.meeting :as meeting]
             [is.simm.desktop.attendance :as attendance]
@@ -92,7 +93,7 @@
 (defn- page-policy
   "A frame could otherwise carry what it knows to another site by going there."
   []
-  (str/trim (str "frame-src 'self' blob: " (System/getenv "SIMMIS_JITSI_URL"))))
+  (str/trim (str "frame-src 'self' blob: https://www.youtube-nocookie.com " (System/getenv "SIMMIS_JITSI_URL"))))
 
 (defn- policies [uri]
   (cond
@@ -548,6 +549,12 @@
       (respond (mail-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/mail-sync")
       (respond (mail-sync/change! host signed-in #(= signed-in (:actor (active host token))) data))
+      (= uri "/link-card")
+      ;; Only what somebody wrote in a message that this person can read. The site can take its time, so this is outside the fence.
+      (let [{:keys [room message link]} data
+            named? (and (:link-card host) (string? link) (parse-uuid (str message))
+                        (locking fence (some-> (get (ops/words host signed-in room [message]) message) (str/includes? link))))]
+        (respond (if named? ((:link-card host) link) {:error :invalid})))
       (= uri "/google/refresh")
       (respond (google/refresh! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/google/share")
@@ -969,6 +976,7 @@
                                   :telegram-stores (telegram-store/stores path (or credential-key
                                                                     (credentials/load-key (System/getenv "SIMMIS_TELEGRAM_KEY_FILE"))) id)
                                   :telegram-audio media/audio
+                                  :link-card (link-card/cards)
                                   :google (google/configuration (:origin address) (System/getenv "SIMMIS_GMAIL_OAUTH_FILE"))
                                   :room-events (:events calendar) :meeting issue :narrate narrate :transcribe-file (when narrate (file-transcriber)) :captions? (some? inbox) :records-calls? (some? recordings) :hear! hear!
                                   :limiter (accounts/limiter) :dev-login dev-login

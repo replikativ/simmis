@@ -7,6 +7,7 @@
             [is.simm.desktop.workspace.tab-drag :as drag]
             [is.simm.desktop.chat.call :as call]
             [is.simm.desktop.chat.capture :as capture]
+            [is.simm.desktop.chat.link-card :as link-card]
             [is.simm.desktop.chat.share :as share]
             [is.simm.desktop.workspace.preview :as preview]
             [cljs.reader :as edn]
@@ -130,6 +131,7 @@
                             (session/interrupted cmd))))
                  (reset! link nil)
                  (save! js/sessionStorage session-key nil)
+                 (link-card/clear!)
                  (reset! state {}))
         transport (transport/open!
                     (fn []
@@ -524,6 +526,19 @@
                       (:state large) (.dispatchEvent y (js/Event. "error"))
                       (media/plays? path) (address! x true #(set! (.-src y) %))
                       :else (blob! x #(media/show! y document %)))))
+                :link-card
+                (when-not (contains? (get-in @state [:enquiries :link-cards]) (:link x))
+                  (let [token (:token @link)]
+                    (swap! state assoc-in [:enquiries :link-cards (:link x)] {})
+                    (link-card/ask!
+                     (fn [done!]
+                       ((:link-card! transport) token x
+                        (fn [reply]
+                          (done!)
+                          (when (= token (:token @link))
+                            (swap! state update-in [:enquiries :link-cards]
+                                   #(if (:error reply) (dissoc % (:link x)) (assoc % (:link x) reply))))))))))
+                :play-link (swap! state assoc-in [:enquiries :playing] [x y])
                 :read-sheet
                 ((:send! transport) (:token @link) (assoc x :op :files :grid true)
                  (fn [{:keys [document error]}]
