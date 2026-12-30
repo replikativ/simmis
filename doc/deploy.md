@@ -157,6 +157,7 @@ The example assumes at least four host CPUs. Tune the following together in the 
 | `SIMMIS_MEMORY` | 5g | Same container, including native memory and cache |
 | `SIMMIS_POOL_MCPU` | 2000 | All room machines together, in thousandths of a CPU |
 | `SIMMIS_POOL_MIB` | 1024 | All room machines together, in MiB |
+| `SIMMIS_POOL_SLOTS` | unset | Optional maximum number of resident machine accounts |
 
 The overlay leaves the JVM outside the machine pool. It also rotates the container logs of the server
 and proxy. Without this overlay the usual settings are unchanged. Use both pool settings together,
@@ -168,6 +169,12 @@ one room using its entire default program memory allowance. Raise the pool and t
 for concurrent machines or larger rooms. At the pool ceiling Linux may kill a machine in another room
 even when that room is below its own limit. Check `memory.events.local` and `cpu.stat` under
 `/sys/fs/cgroup/machines` in the container. Do not infer the responsible room from the victim alone.
+
+To limit contention, set `SIMMIS_POOL_SLOTS=2` with the overlay. With the example limits
+each room and its forks together can use at most 512 MiB and one CPU. Smaller room limits
+still apply. A third room gets exit 75 and can retry once another room ends or freezes its
+last guest. Idle live guests count. Unused shares stay idle. Allow at least 10 millicpus per
+slot and size each share for a real program, including its runtime.
 
 A named volume does not reserve disk space. For production, provision the data volume on a filesystem
 with its own enforced capacity, separate from diagnostic storage. Include space for checkpoints, history

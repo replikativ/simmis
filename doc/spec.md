@@ -977,13 +977,19 @@ What makes a simulation something that others can build on:
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
   memory ceilings below those of the instance. Room capacities still apply inside the pool.
+  With optional room slots, Ableger caps each resident account at one equal share of the pool.
+  Forks share the account. A full pool refuses new accounts before execution with a retryable
+  result. A frozen machine holds no slot. Idle live machines do.
   Reject a configuration that leaves no room for the server. Limits do not guarantee a minimum
   share for a room. Keep accounting and admission independent of diagnostics.
   `deploy/check-limits.sh` runs two instances, checks the effective limits, runs a machine and
   checks that a post keeps its receipt over a restart. With `--pressure` it also checks concurrent
   writes under guest load, loss and recovery of diagnostics, scheduled work and a saved file after
   restart. `room_memory_test/programs-have-a-limit-of-their-own` checks room limits.
-  **Gap:** No test establishes fair scheduling between rooms in the same instance.
+  On the server, each room asks Spindel to yield between work items after 5 ms, even before
+  the item budget is spent. A single callback can run longer. This sets no latency guarantee.
+  The pressure test checks per-account CPU and memory ceilings. It does not establish a bound
+  on waiting time for a room when all slots are occupied.
 * **O1** Liveness means the server answers. Readiness also checks free space for changes, reads from open
   databases and checks that local writers still accept work. It makes no test transaction.
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
