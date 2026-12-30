@@ -135,6 +135,57 @@
             {:changed true})
           {:error :login})))))
 
+;; A forgotten password. Whoever reads the mail of an account may choose a new one. Only the hash of
+;; a link is kept, in memory, so a restart ends all of them. A link stands for the password that it
+;; replaces, so one use or any other change of the password ends the rest.
+
+(def ^:private link-ms 3600000)
+(def ^:private links-each 5)
+
+(defn- live [links now] (into {} (filter #(< now (:until (val %)))) links))
+
+(defn reset-link!
+  "A one-time secret that lets the person with this id choose a new password, or nil. A stranger
+   can ask for one too, so a new one leaves the earlier ones alone and there are only a few."
+  [organization links id]
+  (when-let [stored (and (organization/active? @organization id) (organization/password-hash @organization id))]
+    (let [secret (organization/secret) now (System/currentTimeMillis) k (organization/digest secret)
+          after (swap! links (fn [m]
+                               (let [m (live m now)]
+                                 (if (< (count (filter #(= id (:id %)) (vals m))) links-each)
+                                   (assoc m k {:id id :password-hash stored :until (+ now link-ms)})
+                                   m))))]
+      (when (contains? after k) secret))))
+
+(defn forgotten!
+  "Answer {:error :limit}, or {} whether or not there is such an account. `offer!` gets the
+   account as {:id :name :email} and a secret for it."
+  [organization limiter links address {:keys [email]} offer!]
+  (let [key (when (and (string? email) (<= (count email) 254)) (str/lower-case (str/trim email)))]
+    (cond
+      (str/blank? key) {:error :login}
+      (not (attempt! limiter address [:forgotten key])) {:error :limit}
+      :else (let [{:keys [id name]} (organization/account @organization key)]
+              (when-let [secret (when id (reset-link! organization links id))]
+                (offer! {:id id :name name :email key} secret))
+              {}))))
+
+(defn reset-password!
+  "Replace the password with the secret of a link, once."
+  [organization links {:keys [reset password]}]
+  (let [{:keys [id] stored :password-hash} (get (live @links (System/currentTimeMillis)) (organization/digest reset))]
+    (cond
+      (not (password? password)) {:error :password}
+      (nil? id) {:error :link}
+      :else
+      (or-busy
+        (let [hash (hash-password password)]
+          (try
+            (organization/set-password! organization id stored hash)
+            (swap! links #(into {} (remove (fn [[_ link]] (= id (:id link)))) %))
+            {:id id :name (get (organization/names @organization) id) :password-hash hash}
+            (catch Exception e {:error (if (= :denied (organization/reason e)) :link :unavailable)})))))))
+
 (defn ensure-admin!
   "Create the first admin of a new instance from {:email :name :password}.
    Without a password, return the one-time invitation to set one."

@@ -127,6 +127,13 @@ The proxy gets its certificate by itself. If another web server has these ports 
 let it forward to `127.0.0.1` and `SIMMIS_PORT`, WebSockets included. It must keep the `Host` header and set
 `X-Forwarded-For`.
 
+**Links for forgotten passwords** need a mail account. Write [the file for it](desktop.md#mail-about-accounts), bring it
+into the volume, and add `SIMMIS_SMTP_FILE=/data/smtp.edn` to `.env`:
+
+```sh
+docker compose run --rm -T simmis sh -c 'umask 077; cat >/data/smtp.edn' <smtp.edn
+```
+
 **Several instances** can share a computer. Give each a directory of its own with its own `.env`, in which
 `COMPOSE_PROJECT_NAME`, `SIMMIS_PORT` and `SIMMIS_URL` differ, behind one web server. They share no data, no accounts and
 no settings. Their limits of memory should fit into the computer together.

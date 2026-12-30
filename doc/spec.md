@@ -198,6 +198,12 @@ added there.
   address alone. Signing out ends it in all tabs of the browser. A new password or a suspension
   ends it everywhere, and being active again does not bring it back.
   `server_test/a-browser-stays-signed-in-over-a-restart`
+* **R15** Whoever reads the mail of an account can choose a new password for it, with a link that works once,
+  for an hour. An admin can have one sent to that address, but never sees it, since it opens private rooms. Asking for one
+  does not tell whether there is such an account, and changes nothing. The new password signs out every other browser.
+  A restart ends all links. Whoever runs a server without a mail account finds them there.
+  `server_test/a-forgotten-password`, `server_test/account-mail-without-a-mail-account`,
+  `server_test/account-mail-needs-an-encrypted-connection`
 
 ## Pages and blocks
 
