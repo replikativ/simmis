@@ -346,10 +346,14 @@ journal, a scheduled check you can see or messages on the current page.
 Select a day for details. **Today** keeps the selected period.
 Use the message list to jump back to the conversation. Published journal
 summaries come from the room’s own Memory when available.
-If a [team calendar](workspace-import.md#a-calendar-for-a-room) is shared,
-the grid counts events by UTC day. Timed events also show your local time when
-it differs from UTC. All-day dates stay the same. Private events show as
-**Busy**. The schedule is read-only.
+
+Timelines starts in UTC. If your device uses another zone, use **Time zone**
+beside **Today** to switch to it. The calendar, scheduled checks and recorded
+messages then follow your local day, including when you filter rooms. Published
+journal pages and all-day events keep their dates. For example, a meeting
+from 11 pm until 1 am appears on both local dates and once in the weekly
+agenda. A [team calendar](workspace-import.md#a-calendar-for-a-room) shows
+private events as **Busy**. The schedule is read-only.
 
 Connect Google Calendar in **Personal settings → Connections → External
 accounts**. Approve read access to your calendar list and events. Then open
@@ -394,7 +398,7 @@ connected. Restarting the host also stops this share.
 
 ### Week by hour
 
-In **Week**, expand **Week by hour · UTC** under Calendar events to compare
+In **Week**, expand **Week by hour** under Calendar events to compare
 overlapping appointments. All-day events sit above the time slots. Select
 a date or event to open that day. Each block takes at least half an hour of
 space so a short appointment can still be selected. The agenda gives exact

@@ -16,13 +16,18 @@
 
 (defn project [snapshot interval now]
   (if (fresh? snapshot now)
-    (let [start (max (:from interval) (:from snapshot))
-          end (min (:until interval) (:until snapshot))
-          events (take 201 (filter #(and (< (:from %) end) (> (:until %) start)) (:events snapshot)))]
+    (let [{:keys [from until civil-from civil-until]} interval
+          day-start (or civil-from from) day-end (or civil-until until)
+          visible? (fn [event]
+                     (let [date? (:all-day? event)]
+                       (< (max (:from snapshot) (:from event) (if date? day-start from))
+                          (min (:until snapshot) (:until event) (if date? day-end until)))))
+          events (take 201 (filter visible? (:events snapshot)))]
       {:observed (:observed snapshot)
        :remaining-ms (- max-age-ms (- now (:observed snapshot)))
-       :partial? (or (> (count events) 200) (> start (:from interval)) (< end (:until interval)))
-       :events (if (< start end) (vec (take 200 events)) [])})
+       :partial? (or (> (count events) 200) (< (min from day-start) (:from snapshot))
+                     (> (max until day-end) (:until snapshot)))
+       :events (vec (take 200 events))})
     {:unavailable? true}))
 
 (defn combine
@@ -73,16 +78,16 @@
 (defn overview
   "The desktop supplies the current directory, never an authority from the
    browser. Read each room through the ordinary calendar operation."
-  [read-room allowed {:keys [rooms date level] :or {level "week"}}]
+  [read-room allowed {:keys [rooms date level zone] :or {level "week" zone "UTC"}}]
   (if-not (and (vector? rooms) (every? (set allowed) rooms) (= rooms (vec (distinct rooms)))
                (or (nil? date) (and (string? date) (re-matches #"[0-9]{4}-[0-9]{2}-[0-9]{2}" date)))
                (#{"day" "week" "month" "year"} level))
     {:error :invalid}
-    (let [interval (try (period/coordinates {:date date :level level})
+    (let [interval (try (period/coordinates {:date date :level level :zone zone})
                         (catch clojure.lang.ExceptionInfo _ nil))]
       (if-not interval
         {:error :invalid}
-        (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level})]) rooms)
+        (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level :zone zone})]) rooms)
               entries (fn [field]
                         (->> parts (mapcat (fn [[room part]] (map #(assoc % :room room) (field part))))
                              (sort-by (juxt :time :room :id)) (take 31) vec))

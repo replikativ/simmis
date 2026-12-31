@@ -119,3 +119,27 @@
                       :working_hours {:zone "America/New_York" :days [7] :start "01:30" :end "04:00"})]]
       (is (thrown? clojure.lang.ExceptionInfo (search r []))))
     (is (empty? @reads))))
+
+(deftest local-calendar-boundaries
+  (let [local #(period/coordinates {:date % :level %2 :zone "America/New_York"})
+        hours (fn [{:keys [from until]}] (quot (- until from) 3600000))]
+    (is (= 23 (hours (local "2027-03-14" "day"))))
+    (is (= 25 (hours (local "2027-11-07" "day"))))
+    (is (= 167 (hours (local "2027-03-14" "week"))))
+    (doseq [level ["day" "week" "month" "year"]]
+      (let [{:keys [civil-from civil-until previous next from until segments]}
+            (local "2027-03-14" level)]
+        (is (= [civil-from civil-until]
+               ((juxt :from :until) (period/coordinates {:date "2027-03-14" :level level}))))
+        (is (= from (:until (local previous level)) (ffirst segments)))
+        (is (= until (:from (local next level)) (second (last segments))))))
+    (doseq [zone ["-05:00" "unknown" ""]]
+      (is (thrown? clojure.lang.ExceptionInfo (period/coordinates {:zone zone}))))))
+
+(deftest skipped-date-keeps-navigation
+  (let [day #(period/coordinates {:date % :zone "Pacific/Apia"})
+        skipped (day (:next (day "2011-12-29")))]
+    (is (= "2011-12-30" (:date skipped)))
+    (is (= (:from skipped) (:until skipped)))
+    (is (= 86400000 (- (:civil-until skipped) (:civil-from skipped))))
+    (is (= "2011-12-31" (:next skipped)))))

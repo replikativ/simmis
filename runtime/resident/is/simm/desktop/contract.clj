@@ -301,8 +301,8 @@
                          {:command id-field :memory text-field :action (assoc text-field :maxLength 512)} [:command :memory :action]]
    :change-message ["Correct one of your messages in a room, or delete one. Supply either text or delete. The room's owner can delete anybody's. Everybody then sees the new text, or that a message was deleted. Assistants are not asked again. The earlier text stays in the server's history until it is erased." :contribute
                     {:command id-field :message id-field :text (assoc text-field :maxLength 4000) :delete {:type "boolean"}} [:command :message]]
-   :calendar ["UTC year, month, week (starts Monday) or day containing date (YYYY-MM-DD, defaults to today). Page public messages with after. Supply native memory and generation for published journal summaries." :read
-              {:date text-field :level {:type "string" :enum ["year" "month" "week" "day"]}
+   :calendar ["Year, month, week (starts Monday) or day containing date (YYYY-MM-DD, defaults to today) in an optional named time zone (default UTC). Page public messages with after. Supply native memory and generation for published journal summaries." :read
+              {:date text-field :zone (assoc text-field :maxLength 64) :level {:type "string" :enum ["year" "month" "week" "day"]}
                :after id-field :memory text-field :generation {:type "integer" :minimum 1}} []]
    :message-history ["Newest public room messages first. Pass older as before to continue." :read
                      {:before id-field :anchor id-field} []]

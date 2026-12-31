@@ -9,9 +9,29 @@
 (defn- millis [^LocalDate d]
   (.toEpochMilli (.toInstant (.atStartOfDay d ZoneOffset/UTC))))
 
-(defn coordinates [{:keys [date level] :or {level "day"}}]
+(def ^:private named-zones (ZoneId/getAvailableZoneIds))
+
+(defn- named-zone [zone]
+  (when-not (.contains ^java.util.Set named-zones zone)
+    (throw (DateTimeException. "Expected a named time zone")))
+  (ZoneId/of zone))
+
+(defn- segments [^ZoneId zone start end]
+  ;; Use the same time zone rules for the query and the hour grid. A
+  ;; repeated clock hour has two distinct runs of real time.
+  (let [rules (.getRules zone)]
+    (loop [at start out []]
+      (if (< at end)
+        (let [t (Instant/ofEpochMilli at)
+              change (.nextTransition rules t)
+              stop (if change (min end (.toEpochMilli (.getInstant change))) end)]
+          (recur stop (conj out [at stop (* 1000 (.getTotalSeconds (.getOffset rules t)))])))
+        out))))
+
+(defn coordinates [{:keys [date level zone] :or {level "day" zone "UTC"}}]
   (try
-    (let [selected (if date (LocalDate/parse date) (LocalDate/now ZoneOffset/UTC))
+    (let [tz (named-zone zone)
+          selected (if date (LocalDate/parse date) (LocalDate/now tz))
           start (case level
                   "year" (.withDayOfYear selected 1)
                   "month" (.withDayOfMonth selected 1)
@@ -22,13 +42,19 @@
                          "month" (.plusMonths start n)
                          "week" (.plusWeeks start n)
                          "day" (.plusDays start n)))
-          end (move 1)]
+          end (move 1)
+          limit (if (> (.getYear end) 9999) (LocalDate/of 10000 1 1) end)
+          midnight (fn [^LocalDate d] (.toEpochMilli (.toInstant (.atStartOfDay d tz))))
+          from (midnight start) until (midnight limit)]
       (when-not (<= 1 (.getYear selected) 9999)
         (throw (DateTimeException. "Unsupported year")))
-      {:date (str selected) :level level :zone "UTC"
-       :from (millis start) :until (millis (if (> (.getYear end) 9999) (LocalDate/of 10000 1 1) end))
-       :previous (when (pos? (.getYear (move -1))) (str (move -1)))
-       :next (when (< (.getYear end) 10000) (str end))})
+      ;; A whole civil date can be skipped. It still has a journal and
+      ;; all-day dates, but its two midnights bound an empty time interval.
+      (cond-> {:date (str selected) :level level :zone zone :from from :until until
+               :previous (when (pos? (.getYear (move -1))) (str (move -1)))
+               :next (when (< (.getYear end) 10000) (str end))}
+        (not= "UTC" zone) (assoc :civil-from (millis start) :civil-until (millis limit)
+                                 :segments (segments tz from until))))
     (catch DateTimeException _
       (throw (ex-info "Invalid calendar date" {:reason :invalid})))))
 
@@ -48,16 +74,12 @@
       (throw (DateTimeException. "Skipped or repeated time")))
     (.toEpochMilli (.toInstant wall (first offsets)))))
 
-(def ^:private named-zones (ZoneId/getAvailableZoneIds))
-
 (defn- work-windows [from until {:keys [zone start end days] :or {days [1 2 3 4 5]}}]
   (try
-    (when-not (.contains ^java.util.Set named-zones zone)
-      (throw (DateTimeException. "Expected a named time zone")))
     (let [first-day (LocalDate/parse from)
           limit (LocalDate/parse until)
           n (- (.toEpochDay limit) (.toEpochDay first-day))
-          zone (ZoneId/of zone)
+          zone (named-zone zone)
           opens (LocalTime/parse start)
           closes (LocalTime/parse end)
           selected (set days)]
@@ -127,13 +149,13 @@
 (defn journal-view
   "Read the published path and a bounded set of children at one Geschichte
    revision. Missing pages are not evidence of an empty conversation."
-  [conn room {:keys [level date from]}]
+  [conn room {:keys [level date from civil-from]}]
   (let [snapshot (atom @conn)
         revision (files/head snapshot)]
     (when-not (= "empty" revision)
       (let [db (files/revision-db snapshot revision)
             at (partial entry snapshot db revision)
-            [day month year] (journal/paths room from)
+            [day month year] (journal/paths room (or civil-from from))
             selected (LocalDate/parse date)
             monday (when (= level "week") (.with selected DayOfWeek/MONDAY))
             n (case level "year" 12 "month" (.lengthOfMonth selected) "week" 7 "day" 0)

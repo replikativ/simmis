@@ -63,7 +63,7 @@ copies and rotate it externally. The same file precautions apply to Drive below.
 
 Open **Timelines** and choose all rooms, a subset or one room. Week and Month show counts and open a day. The
 host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
-for 31 past days, today and 90 future days. The grid uses UTC. Timed events also
+for 31 past days, today and 90 future days. The grid starts in UTC. Choose your local zone beside **Today**. Timed events also
 show local time when it differs. An [event](https://developers.google.com/workspace/calendar/api/v3/reference/events)
 needs an offset or a named zone that identifies one instant. All-day end dates
 are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a

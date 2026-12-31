@@ -45,6 +45,17 @@
             (is (= 22 (count (:rows next-page))))
             (is (= 52 (count (distinct (map :id rows)))))
             (is (= thread (:id (first rows))))
+            (let [instant (java.time.Instant/ofEpochMilli (:time (first rows)))
+                  zone "Asia/Tokyo"
+                  local {:date (str (java.time.LocalDate/ofInstant instant (java.time.ZoneId/of zone))) :zone zone}
+                  page (invoke! :calendar local)
+                  more (invoke! :calendar (assoc local :after (:after page)))]
+              (is (= zone (:zone page) (:zone more)))
+              (is (= rows (concat (:rows page) (:rows more))))
+              (is (= :invalid (:error (invoke! :calendar (assoc local :date (:next page) :after thread))))))
+            (let [skipped (invoke! :calendar {:date "2011-12-30" :zone "Pacific/Apia"})]
+              (is (= [] (:rows skipped)))
+              (is (= "2011-12-31" (:next skipped))))
             (is (empty? (:rows (invoke! :calendar {:date (:next first-page)}))))
             (is (= :invalid (:error (invoke! :calendar {:date "2025-02-29"}))))
             (is (= :invalid (:error (invoke! :calendar {:date day :after (str (:id secret))}))))
