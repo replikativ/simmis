@@ -686,6 +686,7 @@
           (read-page db (:id control) chat thread-id cursor anchor limit))
         snapshot @state
         people (participants people snapshot)
+        summarize (delay (steps/summaries db @(:organization host) actor))
         loaded (cond-> (into #{} (map :id) items) root (conj thread-id))]
     {:root (when root (cond-> (assoc (author people (:message/from root))
                                      :id thread :text (:message/content root))
@@ -703,7 +704,7 @@
                        changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
                        ;; Under the question while the agent works, then with its answer.
                        (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
-                       (update :model-run merge (cond-> (steps/summary host actor turn)
+                       (update :model-run merge (cond-> (@summarize turn)
                                                   ;; The figures under a deleted answer go with it.
                                                   (:deleted? changed) (dissoc :tried))
                                (when-let [reason (steps/failure turn)] {:failure reason})

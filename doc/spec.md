@@ -1288,15 +1288,18 @@ What makes a simulation something that others can build on:
   current value or computes it without waiting for another reader. Readers can use an open
   Memory while another opens. Preparation reads book titles once per visible open Memory.
   A cold open or changed organization requires a read at admission. A newly created book
-  can appear on the next refresh. The desktop
-  requests at most three visible rooms. The server checks the organization and room database
-  values again at admission. Rights, names on messages, Run details and live controls are
-  applied for the current viewer. A new post can arrive on the next refresh.
+  can appear on the next refresh. The desktop requests at most three visible rooms.
+  The server checks the organization and room database values again at admission.
+  Rights, names on messages, Run details and live controls are applied for the current
+  viewer. Run summaries read traces at the page's room value and check each referenced
+  Memory at most once for this viewer at one organization value. Those decisions expire
+  with the page. A new post can arrive on the next refresh.
   Before sending, a changed session, access revision, room delivery owner or edit marker
   invalidates a pending answer. This is a final check before writing, not a transaction across stores.
   `files_test/published-stores-are-readable-during-an-open`, `server_test/book-titles-follow-room-access`,
   `channel_test/independent-projection-bases`, `channel_test/admission-never-waits-for-preparation`,
-  `server_test/observations-during-a-post-and-deletion` `server_test/observing-while-access-changes`
+  `runs_test/an-answer-keeps-the-steps-behind-it`,
+  `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`
 * **V8** The desktop can keep a directory or latest chat page only when the server names the
   same prior content for that viewer and access revision. A page may advance by one post.
   A missing room disappears. A missing predecessor requires a fresh view. An answer to an old

@@ -37,8 +37,11 @@
     (when (and (open? desk) (organization/can? db person :manage [:room room]))
       (organization/room-version db person room))))
 
+(defn memory-can-at? [db actor action memory]
+  (organization/can? db (id actor) action [:memory (id memory)]))
+
 (defn memory-can? [{:keys [organization]} actor action memory]
-  (organization/can? @organization (id actor) action [:memory (id memory)]))
+  (memory-can-at? @organization actor action memory))
 
 (defn names-at
   "Names for attributing posts, including people who have since left."
