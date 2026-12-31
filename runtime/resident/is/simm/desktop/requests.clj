@@ -11,7 +11,9 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.actions :as actions]
             [is.simm.desktop.arrange :as arrange]
+            [is.simm.desktop.contract :as contract]
             [is.simm.desktop.files :as files]
+            [is.simm.desktop.period :as period]
             [is.simm.desktop.memory-tools :as memory-tools]
             [is.simm.rooms.journal :as journal]
             [jsonista.core :as json]))
@@ -73,6 +75,29 @@
          (let [{:keys [problem reason]} (ex-data e)]
            {:type :error :error (or problem (str "Action refused: " (name (or reason :invalid))))}))))})
 
+(defn- event-text [{:keys [title from until people]}]
+  (str title " · " from " – " until (when people (str " · " people))))
+
+(def event-tool
+  {:name "simmis_suggest_event"
+   :description (str "When asked to schedule, offer a timed event for review on this room's own calendar. "
+                     "Everyone in the room can see the details. Only the requester can edit and add it. "
+                     "No time is reserved, no invitations are sent and no connected calendars are changed. "
+                     "Use simmis_calendar_gaps separately to check availability. Include explicit offsets.")
+   :effect :reads
+   :parameters contract/calendar-entry
+   :authorize memory-tools/authorize
+   :execute
+   (fn [input {:keys [run-id] :as ctx}]
+     (try
+       (let [event (walk/keywordize-keys input)]
+         ((memory-tools/reader ctx) :suggest-event event)
+         (check (ask! run-id {:id (str (hasch/uuid [::event run-id event]))
+                              :event event :says (event-text event)}) :limit)
+         {:type :success :content "Suggested for review below your answer. Nothing has been booked or sent."})
+       (catch clojure.lang.ExceptionInfo _
+         {:type :error :error "Event refused. Use a title and two times with explicit offsets, up to 24 hours apart."})))})
+
 ;; The journal
 
 (defn admit
@@ -83,11 +108,19 @@
                 (update-in [:turns run :requests] (fnil conj []) id)))
           s requests))
 
+(defn- index-event [s id {:keys [event status]}]
+  (let [{:keys [from] :as entry} (period/appointment event)
+        k [from id]]
+    (if (= :done status)
+      (update s :appointments (fnil assoc (sorted-map)) k (assoc entry :id id :uid id))
+      (update s :appointments dissoc k))))
+
 (defn project [s {:keys [op request outcome offer allow memory action]}]
   (case op
     :request-changed (update-in s [:requests request] merge offer)
     :answer-request (let [{:keys [memory action] :as row} (get-in s [:requests request])]
                       (cond-> (assoc-in s [:requests request] (merge row outcome))
+                        (:event row) (index-event request (merge row outcome))
                         (:pending-answers s) (update :pending-answers dissoc request)
                         allow (assoc-in [:allowed [memory action]] allow)))
     :withdraw-permission (update s :allowed dissoc [memory action])))
@@ -97,7 +130,7 @@
    changes, or when somebody else owns the room."
   [{:keys [state] :as desk} {:keys [memory action rules]}]
   (let [permission (get-in @state [:allowed [memory action]])]
-    (boolean (and permission (= rules (:rules permission)) (= (:by permission) (access/owner desk))))))
+    (boolean (and memory action permission (= rules (:rules permission)) (= (:by permission) (access/owner desk))))))
 
 (defn waiting
   "What an answered Run asked for and nobody has decided yet."
@@ -127,37 +160,54 @@
                                          :problem "Something about this is different now. Look at it again, then press the button once more."})))
             (throw e))))))
 
+(defn- answer-event!
+  [{:keys [state notify! allowed?] :as host} fold {:keys [actor request answer event] :as intent} row]
+  (let [turn (agent-of @state row)]
+    (check (and (not allowed?) (:published? turn) (= actor (:actor turn))) :denied)
+    (check (and (#{"do" "no" "undo"} answer) (= (= "do" answer) (some? event))) :invalid)
+    (when event (period/appointment event))
+    (let [outcome (cond-> {:by actor :at (System/currentTimeMillis)
+                           :status (case answer "do" :done "no" :declined "undo" :undone)}
+                    event (assoc :event event :says (event-text event)))]
+      (journal/record! host fold (assoc intent :outcome outcome))
+      (notify!)
+      {:receipt intent})))
+
 (defn answer!
   "Do it, decline it, take it back, or do it and allow it here from now on.
    `edit-memory` returns the Memory if this person may edit it."
-  [{:keys [state edit-memory notify! allowed?] :as host} fold actor {:keys [command request answer today]}]
+  [{:keys [state edit-memory notify! allowed?] :as host} fold actor {:keys [command request answer today event]}]
   (let [s @state
         prior (get-in s [:receipts command])
         {:keys [status memory generation revision rules title] :as row} (get-in s [:requests request])
-        intent {:op :answer-request :command command :actor actor :request request :answer answer}]
+        intent (cond-> {:op :answer-request :command command :actor actor :request request :answer answer}
+                 event (assoc :event event))]
     (if prior
-      (do (check (= intent (select-keys prior (keys intent))) :conflict)
+      (do (check (= intent (select-keys prior [:op :command :actor :request :answer :event])) :conflict)
           (journal/acknowledge-duplicate! host)
           {:receipt intent})
       (let [_ (check row :missing)
             _ (if (= "undo" answer)
                 (check (= :done status) :decided)
                 ;; Whose yes this is, `edit-memory` checks below.
-                (when-let [reason (decision/refusal {:status status :agrees? true})] (check false reason)))
-            _ (when (= "always" answer) (check (access/can? host actor :admin) :denied))
-            conn (edit-memory memory generation)]
-        (try
-          (let [outcome (case answer
-                          "no" {:status :declined}
-                          "undo" (do (arrange/write! conn actor {:op :arrange-files :kind "undo" :revision revision :basis revision
-                                                                 :command (str (hasch/uuid [::undo request]))})
-                                     {:status :undone})
-                          ("do" "always") (assoc (run-action! host fold conn actor row today) :status :done))
-                at (System/currentTimeMillis)]
-            (journal/record! host fold (cond-> (assoc intent :outcome (cond-> (assoc outcome :by actor :at at) allowed? (assoc :allowed? true)))
-                                         (= "always" answer) (assoc :allow {:rules rules :title title :by actor :at at})))
-            {:receipt intent})
-          (finally (notify!)))))))
+                (when-let [reason (decision/refusal {:status status :agrees? true})] (check false reason)))]
+        (if (:event row)
+          (answer-event! host fold intent row)
+          (let [_ (when (= "always" answer) (check (access/can? host actor :admin) :denied))
+                _ (check (nil? event) :invalid)
+                conn (edit-memory memory generation)]
+            (try
+              (let [outcome (case answer
+                              "no" {:status :declined}
+                              "undo" (do (arrange/write! conn actor {:op :arrange-files :kind "undo" :revision revision :basis revision
+                                                                     :command (str (hasch/uuid [::undo request]))})
+                                         {:status :undone})
+                              ("do" "always") (assoc (run-action! host fold conn actor row today) :status :done))
+                    at (System/currentTimeMillis)]
+                (journal/record! host fold (cond-> (assoc intent :outcome (cond-> (assoc outcome :by actor :at at) allowed? (assoc :allowed? true)))
+                                             (= "always" answer) (assoc :allow {:rules rules :title title :by actor :at at})))
+                {:receipt intent})
+              (finally (notify!)))))))))
 
 (defn withdraw!
   "Ask again before this action from now on."
@@ -175,11 +225,12 @@
 
 (defn view
   "What a Run asked for, as the room sees it."
-  [{:keys [people]} s run]
+  [{:keys [people]} s run actor]
   (when-let [ids (seq (get-in s [:turns run :requests]))]
     (mapv (fn [id]
             (let [{:keys [by] :as row} (get-in s [:requests id])]
               (cond-> (select-keys row [:id :memory :generation :action :title :button :says :said :status :at :allowed?])
+                (:event row) (assoc :event (:event row) :mine? (= actor (:actor (agent-of s row))))
                 by (assoc :by (get people by "Somebody")))))
           ids)))
 

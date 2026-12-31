@@ -684,7 +684,7 @@
                                                    notes)}))
                        summary (assoc :discussion summary)
                        (and (:published? turn) (= (str id) (:response turn)) (seq (:requests turn)))
-                       (assoc :requests (requests/view host snapshot (:run turn)))
+                       (assoc :requests (requests/view host snapshot (:run turn) actor))
                        (get-in snapshot [:issue-posts (str id)])
                        (assoc :issue (issues/view host snapshot actor (get-in snapshot [:issues (get-in snapshot [:issue-posts (str id)])])))
                        (= ::call (get-in msg [:metadata :object :kind]))

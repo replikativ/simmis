@@ -417,6 +417,23 @@ Timelines** and confirm on the paired terminal. All current and future room
 readers see the selected fields. **Stop sharing calendar** leaves your account
 connected. Restarting the host also stops this share.
 
+### Add an event from chat
+
+Try `/ask @mira Suggest a planning call with Sam on Monday from 9 to 10
+Vancouver time`. Use **My assistants** for a private entry or ask in a shared
+room for a team event. Everyone in the room can see the suggestion.
+
+Review the title, times and optional names below the answer. Edits use the
+UTC offsets shown, even if you change the date. Check the offsets when moving
+across a clock change. Choose **Add to room calendar** to put the event in
+**Timelines**, or **Not now** to decline it. Only the person who asked can
+decide. **Undo** on the same card removes it.
+
+The entry counts as busy when an assistant checks that room's calendar.
+It sends no invitations and leaves connected calendars alone. Checks of
+personal calendars and common gaps still use only the calendars people
+approved for them.
+
 ### Week by hour
 
 In **Week**, expand **Week by hour** under Calendar events to compare

@@ -67,6 +67,35 @@
     (catch DateTimeException _
       (throw (ex-info "Invalid calendar timestamp" {:reason :invalid})))))
 
+(defn appointment
+  "Validate the exact times on the review card. Keep the supplied offsets for
+   review, but compare and index by instant."
+  [{:keys [title people from until]}]
+  (when (or (some #(re-find #"[\p{Cntrl}\p{Cf}\p{Zl}\p{Zp}]" %) (keep identity [title people]))
+            (not-every? #(re-matches #"\d{4}-\d\d-\d\dT\d\d:\d\d(?:Z|[+-]\d\d:\d\d)" %) [from until]))
+    (throw (ex-info "Invalid calendar entry" {:reason :invalid})))
+  (let [a (endpoint from) b (endpoint until)]
+    (when-not (<= 1 (- b a) 86400000)
+      (throw (ex-info "Invalid calendar duration" {:reason :invalid})))
+    (cond-> {:title title :from a :until b}
+      people (assoc :people people))))
+
+(defn room-schedule
+  "Merge decided room entries into the authorized view. A partial or failed
+   external source still prevents an availability claim."
+  [appointments {:keys [from until]} external]
+  (if-not (seq appointments)
+    external
+    (let [label "Room calendar"
+          local (->> (subseq appointments > [(- from 86400000) ""] < [until ""])
+                     (map val) (filter #(< (max from (:from %)) (min until (:until %))))
+                     (take 201) (map #(assoc % :calendar-label label)))
+          events (->> (concat (:events external) local) (sort-by (juxt :from :id)) (take 201) vec)]
+      (-> (dissoc external :unavailable?)
+          (update :sources (fnil conj []) {:calendar-label label :native? true})
+          (assoc :events (vec (take 200 events))
+                 :partial? (boolean (or (:unavailable? external) (:partial? external) (> (count events) 200))))))))
+
 (defn- local-boundary [^ZoneId zone ^LocalDate date ^LocalTime time]
   (let [wall (.atTime date time)
         offsets (.getValidOffsets (.getRules zone) wall)]

@@ -521,7 +521,14 @@
   "Leave the choice for Kim in the browser."
   []
   (c/with-company {:prepare front-desk}
-    (fn [{:keys [open] :as company}] (open #(compare-packs! % company)))))
+    (fn [{:keys [open kim] :as company}]
+      (open
+        (fn [host]
+          (compare-packs! host company)
+          (ask! host kim company "Suggest a planning call"
+                [(constantly ["simmis_suggest_event" {:title "Planning call" :people "Sam and Kim"
+                                                      :from "2027-01-04T09:00-08:00" :until "2027-01-04T10:00-08:00"}])
+                 (constantly "Review the time below.")]))))))
 
 (deftest order-stock-from-a-copy
   (c/with-company {:prepare front-desk}

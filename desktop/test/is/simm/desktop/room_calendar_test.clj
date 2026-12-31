@@ -245,3 +245,28 @@
         holiday {:from civil-from :all-day? true}]
     (is (= [[civil-from [holiday earlier later]]]
            (week/agenda segments [later earlier holiday])))))
+
+(deftest room-entries-preserve-coverage
+  (let [interval (period/coordinates {:date "2027-01-04"})
+        start (:from interval)
+        slot (fn [n offset]
+               (let [from (+ start offset) id (str n)]
+                 [[from id] {:id id :uid id :from from :until (+ from 3600000) :title "Review"}]))
+        entries (into (sorted-map) [(slot 1 -3600000) (slot 2 -60000) (slot 3 86400000)])
+        unavailable {:unavailable? true :sources [{:calendar-label "Shared" :unavailable? true}]}
+        mixed (period/room-schedule entries interval unavailable)
+        displayed (calendar/overview (constantly {:schedule mixed}) ["r"] {:date "2027-01-04" :rooms ["r"] :level "day"})
+        dense (into (sorted-map) (map #(slot % 0) (range 201)))
+        limited (period/room-schedule dense interval nil)]
+    (is (= ["2"] (mapv :uid (:events mixed))))
+    (is (:partial? mixed))
+    (is (= ["2"] (mapv :uid (get-in displayed [:schedule :events]))))
+    (is (get-in displayed [:schedule :partial?]))
+    (is (= 200 (count (:events limited))))
+    (is (:partial? limited))
+    (is (= unavailable (period/room-schedule nil interval unavailable)))
+    (let [host {:lookup (fn [_] {:state (atom {:appointments entries})}) :fence (Object.)}
+          service (calendar/service host {} nil (fn []) (constantly start))]
+      (with-open [_ (:service service)]
+        (is (= [["2027-01-04T00:59:00Z" "2027-01-04T02:00:00Z"]]
+               (:gaps ((:gaps service) "r" nil {:from "2027-01-04T00:00Z" :until "2027-01-04T02:00Z" :minutes 30}))))))))

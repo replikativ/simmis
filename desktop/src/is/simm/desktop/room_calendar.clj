@@ -434,7 +434,11 @@
                  (let [read (cond
                               (:with request) (partial group-times person room (:with request))
                               person (partial personal-times person room)
-                              :else (partial events nil room))
+                              :else (fn [interval]
+                                      (let [external (events nil room interval)
+                                            entries (when-let [lookup (:lookup host)] (some-> (lookup room) :state deref :appointments))]
+                                        (period/room-schedule entries interval
+                                          (or external (when (seq entries) {:observed (now)}))))))
                        result (period/calendar-gaps request read #(fresh? % (now)))]
                    (if (and person (> (count (:gaps result)) 5))
                      (assoc result :gaps (vec (take 5 (:gaps result))) :more? true)
