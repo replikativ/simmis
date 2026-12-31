@@ -57,8 +57,6 @@ It requires the verified email and checks the provider account ID again on renew
 
 Calendar and Drive permissions can cover more than one calendar or folder.
 Each person can show [selected calendars](desktop.md#calendar) privately.
-Reconnect existing calendar accounts to approve list access. This also applies
-to accounts used for team sharing. Reapprove each share after reconnecting.
 The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
 to offer. The person must own the room and approve sharing there separately.
 For [private mirrors](workspace-import.md#private-file-mirrors), the owner
