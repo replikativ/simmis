@@ -1039,7 +1039,9 @@ the others follow. An organization is such a room together with the rooms that f
   available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
-  `asking_test/a-room-has-its-own-limit`
+  For a settled Run with helpers, the owner sees the total including helpers and the coordinator's
+  own charge separately. The total comes from the ledger even when the helper list is shortened.
+  `asking_test/a-room-has-its-own-limit`, `run_money_test/the-room-pays-for-the-coordinator-and-its-helpers`
 * **M3** Admins see how much of an allowance was used, and not in which rooms.
   `credit_test/admins-set-the-limits`
 * **M4** An entry in a book never changes. It can be reversed by a second one. Agents read a

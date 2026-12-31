@@ -8,6 +8,7 @@
             [is.simm.desktop.incident :as incident]
             [replikativ.metrics :as metrics]
             [dvergr.agent.program :as program]
+            [dvergr.agent.run :as run]
             [dvergr.room.operation :as operation]
             [dvergr.resource.statement :as statement]
             [dvergr.agent.workspace :as ws]
@@ -291,8 +292,17 @@
   "A Run can finish before the answer reaches the journal. Report the
    durable execution and its debit independently of answer publication."
   [room id result]
-  (let [facts (harness/receipt room id)]
-    (merge {:settled? false} result (statement/plain (dissoc facts :run)))))
+  (let [{:keys [run settled?] :as facts} (harness/receipt room id)
+        ;; A receipt covers the coordinator's own wallet. Read the ledger once
+        ;; at settlement for the total, including nested and discarded helpers.
+        ;; The bounded tree shown in the UI can omit some of them.
+        family (when (and settled? run (seq (run/runs room {:parent-run-id run :limit 1})))
+                 (statement/subtree room run))]
+    (merge {:settled? false} result
+           (statement/plain
+            (cond-> (dissoc facts :run)
+              (:subtree-charged family) (assoc-in [:accounting :family-charged] (:subtree-charged family))
+              (pos? (:subtree-unpaid family 0)) (assoc :usage-incomplete? true))))))
 
 (defn- result! [{:keys [state control] :as host} id result]
   (phase! host id :record)

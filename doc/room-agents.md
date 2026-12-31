@@ -23,6 +23,10 @@ answer, that answer is held back and it writes one that covers both. A message
 stays unread if the Run was stopped, failed or ran out of steps or credit
 first. **Send now** then asks again. **Stop** is next to
 the composer. Open Activity → Runs for charges, tools and settlement.
+When the wallet closes, the total includes all helpers, even those whose
+work was discarded. The coordinator's own charge is part of that total.
+The Run receipt keeps this amount in `charged` and the combined amount
+in `accounting.family-charged` when there were helpers.
 
 ## Decide who may ask and when an agent answers
 

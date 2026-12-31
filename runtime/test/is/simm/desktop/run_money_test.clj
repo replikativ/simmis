@@ -334,6 +334,37 @@
                       (is (:settled? row))
                       (is (= (- before cost) (:microdollars (turn/view host (:owner host))))))))))))))))
 
+(deftest the-room-pays-for-the-coordinator-and-its-helpers
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host call]
+        (let [code "(do (require '[dvergr.agent :as a])
+                        (let [team (a/make-agent (a/roster)
+                                     {:id :reader :tools #{} :sandbox #{}
+                                      :model-policy {:provider :is.simm.desktop.scripted/scripted
+                                                     :model \"scripted/rehearsal\"}
+                                      :program {:kind :llm :max-model-steps 1}})]
+                          (:run/status @(a/result (a/hire! team :reader
+                                         {:task \"read\" :resources {\"microUSD\" 1000000M}
+                                          :settlement :discard})))))"]
+          (with-model
+            (fn [{:keys [task step]}]
+              (cond
+                (= task "read") {:content "read" :usage {:input-tokens 0 :output-tokens 7}}
+                (zero? step) (tool-call "clojure_eval" {:code code} 2)
+                :else {:content "done" :usage {:input-tokens 0 :output-tokens 3}}))
+            (let [id (get-in (call :ask-model request) [:receipt :run])]
+              (join! host)
+              (let [row (turn/receipt host id)
+                    view (turn/view host (:owner host))]
+                (is (= :completed (:status row)))
+                (is (:settled? row))
+                (is (= 5 (:charged row)))
+                (is (= 12 (get-in row [:accounting :family-charged])))
+                (is (= 12 (get-in view [:runs 0 :accounting :family-charged])))
+                (is (= (- budget 12) (:microdollars view))))))))))))
+
 (deftest concurrent-helpers-can-have-a-larger-opening-hold
   (c/with-rooms {:peers ["Member"]}
     (fn [{:keys [open owner] [member] :peers}]
