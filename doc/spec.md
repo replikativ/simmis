@@ -180,9 +180,18 @@ added there.
   include it. A personal choice never creates a shared team calendar.
   `room_calendar_test/discover-readable-calendars`, `room_calendar_test/secondary-calendar-rechecks-visibility`,
   `workspace_google_test/calendar-read-consent`
-  It never enters room history, agent context, MCP or the shared calendar
-  offers. Show private and confidential events as Busy. Stop, disconnect,
-  loss of the grant or host restart ends the private view.
+  Personal event data never enters room history, agent context, MCP or the
+  shared calendar offers. Show private and confidential events as Busy.
+  For each displayed calendar, a separate decision under R16 can allow gap
+  checks by the owner's assistants in My assistants. Only an owner request
+  there may select personal scope. Exclude helpers and automatic work. Check
+  current grants at use. Compute across only those calendars, separately from
+  team calendars. Return up to five UTC gaps per 24-hour query, an indication
+  of further gaps and the oldest observation time. Missing, partial or stale
+  coverage gives no answer. The model sees these results and they can remain
+  in history. Revoking checks leaves the private view intact. Stopping the view,
+  disconnecting, losing the grant or restarting the host ends both permissions.
+  `reading_test/personal-gaps-use-the-home-owner`,
   `server_test/personal-calendar-belongs-to-my-assistants`
   A person may download one listed occurrence or the displayed schedule
   as an iCalendar snapshot. Export only visible titles and times. Private
@@ -303,7 +312,8 @@ added there.
   same account and permission. Removing access here, changing identity or permission,
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
   A private mail sync (R13) or a personal or team calendar (R11) can use a matching
-  read connection by separate approval.
+  read connection by separate approval. Personal gap checks need their own
+  approval tied to that calendar view. Revocation needs no confirmation.
   Each real reply (E9) still needs its own review and separate sending permission.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers

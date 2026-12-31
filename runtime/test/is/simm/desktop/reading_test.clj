@@ -137,9 +137,9 @@
       (change! sam {:ask "room"})
       (let [seen (atom []) calls (atom [])
             request {:from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z" :minutes 30}]
-        (reset! (:team-gaps host)
-                (fn [id input]
-                  (swap! calls conj id)
+        (reset! (:calendar-gaps host)
+                (fn [id person input]
+                  (swap! calls conj [id person])
                   (period/calendar-gaps input
                     (fn [{:keys [from until]}]
                       {:observed 1000 :events [{:title "Confidential" :from (+ from 3600000) :until until}]})
@@ -149,13 +149,40 @@
             (case step
               0 (scripted/tool-call "simmis_calendar_gaps" request 0)
               1 (scripted/tool-call "simmis_calendar_gaps" (assoc request :room "elsewhere") 0)
-              2 (do (reset! (:team-gaps host) nil)
+              2 (scripted/tool-call "simmis_calendar_gaps" (assoc request :scope "personal") 0)
+              3 (do (reset! (:calendar-gaps host) nil)
                     (scripted/tool-call "simmis_calendar_gaps" request 0))
               (do (reset! seen results) "Done")))
           #(ask! kim "Find an hour"))
-        (let [[found refused stopped] @seen]
-          (is (= [room] @calls))
+        (let [[found refused private stopped] @seen]
+          (is (= [[room nil]] @calls))
+          (is (str/includes? private "refused"))
           (is (str/includes? found "2027-01-04T18:00:00Z"))
           (is (not (str/includes? found "Confidential")))
           (is (str/includes? refused "refused"))
           (is (str/includes? stopped ":unknown")))))))
+
+(deftest personal-gaps-use-the-home-owner
+  (with-team
+    (fn [{:keys [host sam]}]
+      (let [room (c/home host sam)
+            desk ((:lookup host) room)
+            agent (first (keys (:roster @(:state desk))))
+            seen (atom nil)
+            calls (atom [])]
+        (do! host sam :set-room-model {:room room :basis 0 :route "rehearsal"})
+        (reset! (:calendar-gaps host)
+                (fn [id person _]
+                  (swap! calls conj [id person])
+                  {:status :complete :gaps []}))
+        (scripted/with-model*
+          (fn [{:keys [step results]}]
+            (if (zero? step)
+              (scripted/tool-call "simmis_calendar_gaps" {:scope "personal" :minutes 30
+                                                         :from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z"} 0)
+              (do (reset! seen results) "Done")))
+          (fn []
+            (do! host sam :ask-model {:room room :agent agent :text "Check my availability"})
+            (scripted/join! desk)))
+        (is (= [[room sam]] @calls))
+        (is (str/includes? (str @seen) ":complete"))))))

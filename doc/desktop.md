@@ -363,7 +363,21 @@ each connected account.
   time are omitted.
 
 Confirm each calendar with your Simmis password or your paired terminal.
-Only you see the schedule in Timelines. Your assistants do not receive it.
+Only you see the schedule in Timelines. Availability checks start off.
+
+To ask “Do I have 45 minutes tomorrow between 9 and noon Pacific?”, open
+**Let my assistants check availability** under each calendar to include.
+Confirm **Allow availability checks** separately for each. Your assistants
+in **My assistants** can then see gaps across those calendars. The model
+receives times without event names or details. Answers can remain in your history.
+
+Each check covers up to 24 hours and returns up to five gaps. Every listed
+event counts as busy, including all-day events on their UTC dates. Calendars
+you left out can still have appointments. If an included calendar is stale
+or incomplete, the assistant cannot confirm a gap. This does not book a meeting.
+
+Choose **Stop availability checks** to keep a calendar visible only to you.
+Stopping the calendar itself also ends its availability checks.
 
 Refresh runs every five minutes, including after sign-out. Stop each calendar
 separately in Room settings. This keeps the account connected. Restarting

@@ -121,14 +121,17 @@
    :execute (execute :book-report)})
 
 (def gap-request
-  (contract/object {:from (assoc contract/text-field :maxLength 32)
+  (contract/object {:scope {:type "string" :enum ["team" "personal"]}
+                    :from (assoc contract/text-field :maxLength 32)
                     :until (assoc contract/text-field :maxLength 32)
                     :minutes {:type "integer" :minimum 1 :maximum 1440}}
                    [:from :until :minutes]))
 
 (def calendar-tool
   {:name "simmis_calendar_gaps"
-   :description (str "Find gaps of at least minutes in this room's shared calendars. "
+   :description (str "Find gaps of at least minutes in this room's shared calendars (scope team, default). "
+                     "Only in My assistants, use scope personal to check the owner's opted-in calendars instead. "
+                     "Personal results show up to five gaps. Never assume all calendars are included. "
                      "Use ISO timestamps with UTC offsets for from and until, e.g. 2027-01-04T09:00-08:00. "
                      "Search up to 24 hours. Every listed event blocks time. All-day dates use UTC. "
                      "Returns UTC ranges in EDN. Unknown means no reliable answer. "

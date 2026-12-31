@@ -34,6 +34,10 @@ async function run() {
       await card.getByLabel('Confirm your Simmis password').fill('correct horse');
       await card.getByRole('button', {name:'Show my calendar'}).click();
       await button('Stop personal calendar').waitFor();
+      await card.getByText('Let my assistants check availability', {exact:true}).click();
+      await card.getByLabel('Confirm your Simmis password').fill('correct horse');
+      await button('Allow availability checks').click();
+      await button('Stop availability checks').waitFor();
       await card.getByRole('button', {name:'Find other calendars'}).click();
       const extra = card.getByLabel('Additional calendar');
       await extra.selectOption({label:'Design'});
@@ -64,6 +68,8 @@ async function run() {
       await settings();
       await button('Stop showing Studio').click();
       await button('Stop showing Studio').waitFor({state:'detached'});
+      await button('Stop availability checks').click();
+      await button('Stop availability checks').waitFor({state:'detached'});
       await button('Stop personal calendar').click();
       await button('Show my calendar').waitFor();
       assert.deepEqual(errors, []);
