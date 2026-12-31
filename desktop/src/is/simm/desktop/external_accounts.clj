@@ -132,7 +132,7 @@
                                         (:personal-calendar entry))
                              :let [g (grant entry)] :when g]
                          {:account (:id entry) :revision (:revision g)
-                          :calendar (:personal-calendar entry)
+                          :calendar (:personal-calendar entry) :calendar-list? (:calendar-list? entry)
                           :connection (select-keys entry [:person :provider :address])}))))
               (picker [actor id rev]
                 (locking fence

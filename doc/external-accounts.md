@@ -45,18 +45,20 @@ Configuring a mailbox, sharing a calendar or copying into a Memory still
 requires its own setup and approval.
 
 Restart the desktop. The Google adapter requests offline access with `openid`,
-`email` and exactly one service scope under `https://www.googleapis.com/auth/`.
+`email` and exactly the listed service scopes under `https://www.googleapis.com/auth/`.
 It requires the verified email and checks the provider account ID again on renewal.
 
 | Permission | Scope | What uses it today |
 | --- | --- | --- |
 | `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
 | `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
-| `:calendar-read` | `calendar.events.readonly` | Approve a personal calendar in My assistants or a team calendar in Timelines |
+| `:calendar-read` | `calendar.events.readonly`, `calendar.calendarlist.readonly` | Approve a personal calendar in My assistants or a team calendar in Timelines |
 | `:drive-read` | `drive.readonly` | Browse drives and folders, refresh a private mirror or review a draft import |
 
 Calendar and Drive permissions can cover more than one calendar or folder.
-Each person can show their own [primary calendar](desktop.md#calendar).
+Each person can show [selected calendars](desktop.md#calendar) privately.
+Reconnect existing calendar accounts to approve list access. This also applies
+to accounts used for team sharing. Reapprove each share after reconnecting.
 The host selects which [team calendar](workspace-import.md#a-calendar-for-a-room)
 to offer. The person must own the room and approve sharing there separately.
 For [private mirrors](workspace-import.md#private-file-mirrors), the owner

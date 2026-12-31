@@ -49,13 +49,43 @@
 (defn team-calendar? [id]
   (boolean (and (string? id) (re-matches #"[^@\s/]+@group\.calendar\.google\.com" id))))
 
+(defn calendars [fetch]
+  (let [items (google/pages fetch "/calendar/v3/users/me/calendarList"
+                            {:minAccessRole "reader" :maxResults 250
+                             :fields "nextPageToken,items(id,summary,summaryOverride,primary,deleted,hidden,accessRole)"}
+                            :items 8)
+        choices (vec
+                  (for [{:keys [id summary summaryOverride primary hidden deleted accessRole]} items
+                        :when (and (not (or primary hidden deleted))
+                                   (#{"owner" "writer" "writerWithoutPrivateAccess" "reader"} accessRole)
+                                   (string? id) (not= "primary" id)
+                                   (re-matches #"[^/\s\p{Cntrl}]{1,1024}" id)
+                                   (not (str/includes? id "..")))
+                        :let [title (some-> (if (str/blank? summaryOverride) summary summaryOverride)
+                                            (str/replace #"[\p{Cntrl}\p{Cf}]" " ") str/trim)]
+                        :when (seq title)]
+                    {:calendar id :name (if (> (count title) 160)
+                                          (str (subs title 0 (if (Character/isHighSurrogate (nth title 159)) 159 160)) "…")
+                                          title)}))
+        counts (frequencies (map :name choices))]
+    (google/check (= (count choices) (count (set (map :calendar choices)))) :incomplete)
+    (mapv (fn [{:keys [calendar name] :as choice}]
+            (cond-> choice
+              (> (counts name) 1) (update :name str " · " (subs (str (hasch/uuid calendar)) 0 8))))
+          choices)))
+
 (defn transport [token valid?]
   (let [fetch (google/calendar-reader token valid?)]
-    (fn [selection now]
-      (google/check (if (:private? selection)
-                      (= "primary" (:calendar selection))
-                      (team-calendar? (:calendar selection))) :invalid)
-      (observe fetch selection now))))
+    (fn
+      ([] (calendars fetch))
+      ([{:keys [calendar private?] :as selection} now]
+       (if (and private? (not= "primary" calendar))
+         (let [title (some #(when (= calendar (:calendar %)) (:name %)) (calendars fetch))]
+           (google/check title :invalid)
+           (assoc (observe fetch selection now) :calendar-name title))
+         (do
+           (google/check (or private? (team-calendar? calendar)) :invalid)
+           (observe fetch selection now)))))))
 
 (defn from-file [{:keys [token-file] :as selection} now]
   (observe (google/reader token-file) selection now))

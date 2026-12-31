@@ -213,7 +213,7 @@
 (def ^:private permissions
   {:mail-read     ["Read Gmail, including mailbox history" "gmail.readonly"]
    :mail-send     ["Send email through Gmail" "gmail.send"]
-   :calendar-read ["Read events on accessible calendars" "calendar.events.readonly"]
+   :calendar-read ["List calendars and read events on accessible calendars" "calendar.events.readonly"]
    :drive-read    ["Read and download accessible Drive files" "drive.readonly"]})
 
 (defn- account-description [{:keys [person permission client-id client-secret] :as config}]
@@ -227,7 +227,9 @@
 (defn- account-offer [{:keys [address permission client-id client-secret] :as config}]
   (let [details (account-description (dissoc config :address))
         scope (second (get permissions permission))
-        required ["openid" "email" (str "https://www.googleapis.com/auth/" scope)]
+        required (cond-> ["openid" "email" (str "https://www.googleapis.com/auth/" scope)]
+                   (= permission :calendar-read)
+                   (conj "https://www.googleapis.com/auth/calendar.calendarlist.readonly"))
         exchange #(exchange! (assoc % :client_id client-id :client_secret client-secret))
         verify (fn [response valid?]
                  (let [[token] (checked-token required response)
@@ -250,6 +252,7 @@
     (check (and (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)))
     (assoc details :address address :binding [client-id required]
            :personal-calendar (when (= permission :calendar-read) "primary")
+           :calendar-list? (= permission :calendar-read)
            :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
            :begin (fn [redirect state]
                     (let [verifier (http/pkce)]

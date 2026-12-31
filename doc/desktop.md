@@ -356,9 +356,17 @@ To see your primary Google calendar privately, connect calendar access in
 **My assistants → Room settings** and choose **Show my calendar** for that
 account. Confirm with your Simmis password or your paired terminal. Only you
 see the schedule in Timelines. Your assistants do not receive it. Repeat for
-another account as needed. Refresh runs every five minutes, including after
-sign-out. **Stop personal calendar** removes the schedule and keeps the
-account connected. Restarting the host also stops the schedule.
+another account as needed.
+
+Use **Find other calendars** under that account to list additional readable
+calendars. Choose one and confirm **Show selected calendar**. You can show
+several independently and leave the primary calendar off. Hidden calendars
+and calendars that only report free/busy time are omitted. If you connected
+before list access was available, reconnect in Personal settings.
+
+Refresh runs every five minutes, including after sign-out. Stop each calendar
+separately in Room settings. This keeps the account connected. Restarting
+the host stops all private calendar views.
 
 When the host offers a calendar through your connected account and you own
 the room, open **Room settings → Team calendar**. Choose **Share calendar in

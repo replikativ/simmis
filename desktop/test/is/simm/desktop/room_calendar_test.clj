@@ -144,7 +144,45 @@
     (is (thrown? clojure.lang.ExceptionInfo (observe {:calendar "primary"} 0)))
     (is (thrown? clojure.lang.ExceptionInfo (observe {:private? true :calendar "other"} 0)))
     (is (empty? (:events (observe {:private? true :calendar "primary"} 0))))
-    (is (= ["/calendar/v3/calendars/primary/events"] @paths))))
+    (is (= ["/calendar/v3/users/me/calendarList" "/calendar/v3/calendars/primary/events"] @paths))))
+
+(deftest discover-readable-calendars
+  (let [pages (atom [])
+        fetch (fn [path params _]
+                (swap! pages conj [path params])
+                (json/write-value-as-bytes
+                  (if (:pageToken params)
+                    {:items [{:id "project" :accessRole "reader" :summary "Default" :summaryOverride "Design"}]}
+                    {:nextPageToken "2"
+                     :items [{:id "me" :primary true :summary "Me" :accessRole "owner"}
+                             {:id "secret" :hidden true :summary "Hidden" :accessRole "reader"}
+                             {:id "old" :deleted true :summary "Old" :accessRole "owner"}
+                             {:id "busy" :summary "Busy only" :accessRole "freeBusyReader"}
+                             {:id "../events" :summary "Invalid" :accessRole "reader"}]})))]
+    (is (= [{:calendar "project" :name "Design"}] (google-calendar/calendars fetch)))
+    (is (= [nil "2"] (mapv (comp :pageToken second) @pages)))
+    (is (every? #(= "reader" (:minAccessRole (second %))) @pages))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (google-calendar/calendars (fn [& _] (json/write-value-as-bytes {:items [] :nextPageToken "again"})))))))
+
+(deftest secondary-calendar-rechecks-visibility
+  (let [visible? (atom true)
+        event-reads (atom 0)
+        fetch (fn [path _ _]
+                (json/write-value-as-bytes
+                  (case path
+                    "/calendar/v3/users/me/calendarList"
+                    {:items (if @visible? [{:id "staff@example.org" :summary "Staff" :accessRole "owner"}] [])}
+                    "/calendar/v3/calendars/staff%40example.org/events"
+                    (do (swap! event-reads inc) {:items []}))))
+        observe (with-redefs [google/calendar-reader (fn [_ _] fetch)]
+                  (google-calendar/transport "fixture" (constantly true)))
+        read! #(observe {:private? true :calendar "staff@example.org"} 0)]
+    (is (= [{:calendar "staff@example.org" :name "Staff"}] (observe)))
+    (is (= {:calendar-name "Staff" :events []} (select-keys (read!) [:calendar-name :events])))
+    (reset! visible? false)
+    (is (thrown? clojure.lang.ExceptionInfo (read!)))
+    (is (= 1 @event-reads))))
 
 (deftest calendar-identities-survive-filtering
   (let [schedule (fn [room title]
@@ -155,7 +193,11 @@
     (is (uuid? (parse-uuid (uid a))))
     (is (= (uid a) (uid (schedule "a" "New title"))))
     (is (= (uid a) (uid (calendar/combine :room [["a" a]]))))
-    (is (not= (uid a) (uid b)))))
+    (is (not= (uid a) (uid b)))
+    (let [personal (fn [key label]
+                     (uid (calendar/named-schedule "home" [[label {:source-key key :events [{:id "one"}]}]])))]
+      (is (= (personal "a" "Design") (personal "a" "Studio")))
+      (is (not= (personal "a" "Design") (personal "b" "Design"))))))
 
 (deftest weekly-event-columns
   (let [event (fn [id start end] {:id id :from (* start week/hour) :until (* end week/hour)})

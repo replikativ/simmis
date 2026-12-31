@@ -9,6 +9,9 @@
                              ;; Merging a whole imported history takes a while, and
                              ;; a large file gets a second more for every 100 KB.
                              (+ (cond (= path "/transcribe") 3600000
+                                   ;; Up to two minutes to verify a listed calendar,
+                                   ;; then the paired terminal's two-minute decision.
+                                   (and (= path "/room-calendar") (:choice data) (:revision data)) 255000
                                    (#{"/room-calendar" "/connections" "/mail-review" "/conversation-source" "/mail-sync"} path) 135000
                                    (= path "/google/verify") 195000
                                    (= path "/google/share") 315000
