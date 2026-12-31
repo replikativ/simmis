@@ -223,6 +223,33 @@
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
         room-mirrors))))
 
+(defn- personal-calendar [room {:keys [account address revision password? sharing observed]} reply dispatch!]
+  (let [target {:room room :account account}]
+    (el/div {:class "memory-links" :key account}
+      (el/h3 {} (str "Personal calendar · " address))
+      (el/p {:class "team-note"}
+        (str "Show your primary calendar in My assistants and Timelines. "
+             "Only you see it. Private and confidential events show as Busy. "
+             "Refreshes every five minutes, even after sign-out, until you stop or the host restarts."))
+      (if sharing
+        (el/div {}
+          (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
+                                    "Waiting for a complete calendar update."))
+          (el/button {:class "thread-action" :disabled (boolean (:pending reply))
+                      :on-click #(dispatch! [:room-calendar (assoc target :stop sharing)])}
+            "Stop personal calendar"))
+        (el/form {:class "settings-rename" :key revision
+                  :on-submit (fn [e]
+                               (.preventDefault e)
+                               (dispatch! [:room-calendar (settings/confirmation e (assoc target :revision revision))]))}
+          (when password? (settings/confirm-password))
+          (el/button {:type "submit" :disabled (boolean (:pending reply))} "Show my calendar")))
+      (when (:pending reply)
+        (el/p {:role "status"} (cond sharing "Stopping…" password? "Confirming…" :else "Confirm on your paired terminal.")))
+      (when (:error reply)
+        (el/p {:role "alert"} (if (= :login (:error reply)) "Check your Simmis password."
+                                "Could not change your calendar. Check the account in Personal settings."))))))
+
 (defn- team-calendar [room calendar calendar-reply dispatch!]
   (when-let [{:keys [provider address calendar label titles? room-calls? revision sharing observed needs-terminal?]} calendar]
     (el/div {:class "memory-links" :key label}
@@ -273,7 +300,10 @@
                   [["transcript" (:captions? info) (:offer-captions? info) "Write down what is said"]
                    ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
       (room-mirrors id state dispatch!)
-      (mapv #(team-calendar id % (get-in state [:calendar-replies (:label %)]) dispatch!) (:calendars state))
+      (mapv (fn [{:keys [account label] :as item}]
+              ((if account personal-calendar team-calendar) id item
+               (get-in state [:calendar-replies (or account label)]) dispatch!))
+            (:calendars state))
       (external/settings state (navigation/room-info directory id) dispatch!)
       (when (:manage-agents? workspace)
         (el/div {:class "memory-links"}

@@ -160,6 +160,13 @@ added there.
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
   `room_calendar_test/busy-weeks-stay-bounded`
+  In My assistants, the owner can show a connected account's primary calendar
+  privately. Confirm each account separately with the current password or the
+  paired terminal (R16). Only the owner's desktop Timelines can include it.
+  It never enters room history, agent context, MCP or the shared calendar
+  offers. Show private and confidential events as Busy. Stop, disconnect,
+  loss of the grant or host restart ends the private view.
+  `server_test/personal-calendar-belongs-to-my-assistants`
   With a personal connection (R16), only its owner who also owns the room can
   start sharing the offered team calendar. A separate terminal decision covers
   the calendar, public label, visible fields and all current and future room readers.
@@ -271,7 +278,7 @@ added there.
   A connection alone starts no work and shares nothing. Checking it verifies the
   same account and permission. Removing access here, changing identity or permission,
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
-  A private mail sync (R13) or a shared team calendar (R11) can use a matching
+  A private mail sync (R13) or a personal or team calendar (R11) can use a matching
   read connection by separate approval.
   Each real reply (E9) still needs its own review and separate sending permission.
   A definitive provider rejection ends that permission even if the person has

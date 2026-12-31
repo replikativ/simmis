@@ -125,6 +125,15 @@
                              (not (contains? reviewers actor)) (assoc :password? true)
                              g (assoc :revision (:revision g))
                              (and g (:picker? entry)) (assoc :picker? true)))))))
+              (personal-calendars [actor]
+                (locking fence
+                  (vec (for [entry (vals @entries)
+                             :when (and (= actor (:person entry)) (= :calendar-read (:permission entry))
+                                        (:personal-calendar entry))
+                             :let [g (grant entry)] :when g]
+                         {:account (:id entry) :revision (:revision g)
+                          :calendar (:personal-calendar entry)
+                          :connection (select-keys entry [:person :provider :address])}))))
               (picker [actor id rev]
                 (locking fence
                   (let [entry (get @entries id)]
@@ -230,7 +239,8 @@
                   (catch Exception _ false)))]
         (doseq [entry (vals @entries) :when (and @(:current entry) (not (grant entry)))]
           (retire! entry))
-        {:selections selections :edit-selections! edit!
+        {:personal-calendars personal-calendars
+         :selections selections :edit-selections! edit!
          :picker (when (or (seq templates) (some :picker? offers))
                    (fn [actor id rev]
                      (some-> (picker actor id rev) (select-keys [:person :provider :permission :address]))))
@@ -271,6 +281,7 @@
       (doseq [person (distinct (keep :person offers))]
         (check (ensure! person)))
       {:settings #(call % :settings %)
+       :personal-calendars #(call % :personal-calendars %)
        :selections #(call % :selections %)
        :change! (fn [actor live? data]
                   (let [change #(or (call actor :change! actor live? data) {:error :denied})]

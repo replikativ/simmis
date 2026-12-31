@@ -119,6 +119,13 @@ def show(tty, review):
         print("Copy only these files into a new draft. Existing paths can be replaced on acceptance.", file=tty)
         print("The copy can remain in history after disconnect and may be shared with future readers.", file=tty)
         return "Type COPY to keep this independent copy", "COPY"
+    if review["action"] == "personal-calendar-v1":
+        for name in ("provider", "address", "calendar", "room-id"):
+            field(name, review[name])
+        print("Show event times and titles only to you in My assistants and Timelines.", file=tty)
+        print("Private and confidential events show as Busy. Refresh every five minutes after sign-out too.", file=tty)
+        print("Stop in room settings or restart the host.", file=tty)
+        return "Type SHOW to start your personal calendar", "SHOW"
     if review["action"] == "team-calendar-v1":
         for name in ("provider", "address", "calendar", "label", "room", "room-id", "readers"):
             field(name, review[name])

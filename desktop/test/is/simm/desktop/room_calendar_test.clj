@@ -131,3 +131,16 @@
         path [:activity :data :schedule]]
     (is (= 100 (get-in (calendar/at-delivery result path @now) (conj path :remaining-ms))))
     (is (= {:error :changed} (calendar/at-delivery result path (swap! now + 100))))))
+
+(deftest primary-calendar-is-private-only
+  (let [paths (atom [])
+        observe (with-redefs [google/calendar-reader
+                              (fn [_ _]
+                                (fn [path _ _]
+                                  (swap! paths conj path)
+                                  (json/write-value-as-bytes {:items []})))]
+                  (google-calendar/transport "fixture" (constantly true)))]
+    (is (thrown? clojure.lang.ExceptionInfo (observe {:calendar "primary"} 0)))
+    (is (thrown? clojure.lang.ExceptionInfo (observe {:private? true :calendar "other"} 0)))
+    (is (empty? (:events (observe {:private? true :calendar "primary"} 0))))
+    (is (= ["/calendar/v3/calendars/primary/events"] @paths))))

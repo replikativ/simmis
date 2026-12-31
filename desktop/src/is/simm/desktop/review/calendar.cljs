@@ -110,7 +110,7 @@
   (let [days (partition-by #(dates/day (:from %)) events)]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
-        (el/h3 {} (if (:desk context) "Team calendar" "Team calendars"))
+        (el/h3 {} "Calendar events")
         (when observed
           (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
       (when (seq sources)

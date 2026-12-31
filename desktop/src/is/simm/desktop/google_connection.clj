@@ -249,6 +249,7 @@
                                  nil)}))]
     (check (and (string? address) (re-matches #"[^\s@]+@[^\s@]+" address)))
     (assoc details :address address :binding [client-id required]
+           :personal-calendar (when (= permission :calendar-read) "primary")
            :accepts-calendar? (when (= permission :calendar-read) calendar/team-calendar?)
            :begin (fn [redirect state]
                     (let [verifier (http/pkce)]

@@ -114,8 +114,9 @@
   (.scheduleWithFixedDelay workers ^Runnable refresh! 0 300 TimeUnit/SECONDS))
 
 (defn service
-  "The host offers a fixed calendar and disclosure options. The browser can
-   approve that offer or stop one specific attachment. No URLs or tokens cross."
+  "Team calendars come from host offers. Personal calendars come from verified
+   accounts, always in the account owner's home. Both use the same refresh,
+   expiry and revocation checks. Only the owner's desktop can read a private source."
   [{:keys [fence organization account-offers external-accounts] :as host}
    selections from-file wake! now]
   (doseq [[room sources] selections]
@@ -124,66 +125,89 @@
       (check (and (string? label) (not (str/blank? label)) (<= (count label) 80)
                   (not (re-find #"[\p{Cntrl}]" label))))
       (validate! account-offers [room selection])))
-  (let [paths (fn [room] (map #(vector room %) (sort (keys (get selections room)))))
+  (let [team-paths (fn [room] (map #(vector room %) (sort (keys (get selections room)))))
         states (atom {})
         stopped (atom false)
         workers (Executors/newScheduledThreadPool 2)]
-    (letfn [(clear! [path]
-              (when-let [^ScheduledFuture task (get-in @states [path :task])]
+    (letfn [(personal [actor]
+              (when-let [accounts (:personal-calendars external-accounts)]
+                (when-let [choices (seq (accounts actor))]
+                  (let [room (str (org/home @organization (parse-uuid actor)))]
+                    (for [{:keys [account connection] :as choice} choices]
+                      [[room [actor account]] (assoc choice :private? true :titles? true
+                                                     :label (:address connection))])))))
+            (paths [room]
+              (concat (team-paths room)
+                      (for [k (keys (get @states room)) :when (vector? k)] [room k])))
+            (notify! [[_ key]]
+              (if (vector? key) ((:wake! host) (first key)) (wake!)))
+            (clear! [path]
+              (when-let [^ScheduledFuture task (get-in @states (conj path :task))]
                 (.cancel task false))
-              (swap! states dissoc path))
-            (basis [[room _ :as path]]
-              (when-let [{:keys [person] :as connection} (:connection (get-in selections path))]
-                (when-let [readers (audience @organization person room)]
+              (swap! states update (first path) dissoc (second path))
+              (when (empty? (get @states (first path))) (swap! states dissoc (first path))))
+            (basis [[room _] {:keys [connection private?]}]
+              (when-let [person (:person connection)]
+                (when-let [readers (if private?
+                                     (when (= room (str (org/home @organization (parse-uuid person))))
+                                       {:owner person :home room})
+                                     (audience @organization person room))]
                   (let [target (assoc connection :permission :calendar-read)]
                     (when-let [grant ((:current external-accounts) target)]
                       {:audience readers :target (assoc target :subject (:subject grant))
                        :revision (:revision grant)})))))
             ;; All state access holds the host fence, including delivery after encoding.
             (current [path]
-              (when-let [{:keys [approval] :as state} (get @states path)]
-                (if (and (not @stopped) (or (nil? approval) (= approval (basis path))))
+              (when-let [{:keys [approval] :as state} (get-in @states path)]
+                (if (and (not @stopped) (or (nil? approval) (= approval (basis path (:selection state)))))
                   state
                   (do (clear! path) nil))))
             (refresh! [path id]
-              (let [allowed? #(locking fence (= id (:id (current path))))
-                    selection (get-in selections path)]
+              (let [allowed? #(locking fence (= id (:id (current path))))]
                 (when-let [state (locking fence (when (allowed?) (current path)))]
                   (let [start (now)
+                        selection (:selection state)
                         snapshot (try
                                    (if-let [{:keys [target revision]} (:approval state)]
                                      (let [observe ((:transport external-accounts) target revision allowed?)]
-                                       (observe (dissoc selection :connection) start))
+                                       (observe (dissoc selection :connection :label :account :revision) start))
                                      (from-file selection start))
                                    (catch Exception _ nil))]
                     (locking fence
                       (when (allowed?)
-                        (swap! states assoc-in [path :snapshot] snapshot)
-                        (wake!)))))))
-            (start! [path approval]
+                        (swap! states assoc-in (conj path :snapshot) snapshot)
+                        (notify! path)))))))
+            (start! [path approval selection]
               (let [id (str (random-uuid))
                     task (schedule! workers #(refresh! path id))]
-                (swap! states assoc path {:id id :approval approval :task task})
-                (wake!)
+                (swap! states assoc-in path {:id id :approval approval :selection selection :task task})
+                (notify! path)
                 {:changed true}))
             (settings [actor]
               (locking fence
                 (not-empty
                   (group-by :room
-                    (for [room (keys selections)
-                          [_ label :as path] (paths room)
-                          :let [{:keys [connection] :as selection} (get-in selections path)]
-                          :when (and connection (= actor (:person connection)) (audience @organization actor room))
-                          :let [state (current path)]]
-                      (merge {:room room :label label}
-                             (select-keys selection [:calendar :room-calls? :titles?])
-                             (select-keys connection [:address :provider])
-                             (select-keys (basis path) [:revision])
-                             (when-not (contains? (:reviewers host) actor) {:needs-terminal? true})
-                             (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])})))))))
+                    (concat
+                      (for [[[room _ :as path] {:keys [account revision connection label]}] (personal actor)
+                            :let [state (current path)]]
+                        (merge {:room room :account account :revision revision :label label
+                                :password? (not (contains? (:reviewers host) actor))}
+                               (select-keys connection [:address :provider])
+                               (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])})))
+                      (for [room (keys selections)
+                            [_ label :as path] (team-paths room)
+                            :let [{:keys [connection] :as selection} (get-in selections path)]
+                            :when (and connection (= actor (:person connection)) (audience @organization actor room))
+                            :let [state (current path)]]
+                        (merge {:room room :label label}
+                               (select-keys selection [:calendar :room-calls? :titles?])
+                               (select-keys connection [:address :provider])
+                               (select-keys (basis path selection) [:revision])
+                               (when-not (contains? (:reviewers host) actor) {:needs-terminal? true})
+                               (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])}))))))))
             (prepare [actor live? [room label :as path] revision]
               (let [{:keys [connection] :as selection} (get-in selections path)
-                    approval (basis path)]
+                    approval (basis path selection)]
                 (when (and (not @stopped) (live?) (= actor (:person connection))
                            revision (= revision (:revision approval)) (not (current path)))
                   {:approval approval
@@ -192,7 +216,28 @@
                                    {:action "team-calendar-v1" :room-id room :label label
                                     :room (org/title @organization (parse-uuid room))
                                     :readers (org/room-people @organization (parse-uuid room))})})))
-            (change! [actor live? {:keys [room label revision stop] :as data}]
+            (personal-change! [actor live? {:keys [room account revision stop confirm] :as data}]
+              (let [path [room [actor account]]
+                    prepare! (fn []
+                               (when-let [selection (get (into {} (personal actor)) path)]
+                                 (let [approval (basis path selection)]
+                                   (when (and (live?) (not @stopped) revision
+                                              (= revision (:revision selection) (:revision approval))
+                                              (not (current path)))
+                                     {:selection selection :approval approval
+                                      :display (assoc (select-keys (:connection selection) [:address :provider])
+                                                      :action "personal-calendar-v1" :room-id room
+                                                      :calendar (:calendar selection))}))))]
+                (cond
+                  (and stop (= #{:room :account :stop} (set (keys data))))
+                  (locking fence
+                    (if (and (live?) (= stop (:id (current path))))
+                      (do (clear! path) (notify! path) {:changed true})
+                      {:error :changed}))
+                  (= #{:room :account :revision} (set (keys (dissoc data :confirm))))
+                  (review/personal! host actor confirm prepare! #(start! path (:approval %) (:selection %)))
+                  :else {:error :invalid})))
+            (team-change! [actor live? {:keys [room label revision stop] :as data}]
               (let [path [room label]]
                 (cond
                   (and stop (= #{:room :label :stop} (set (keys data))))
@@ -203,23 +248,31 @@
                       {:error :changed}))
                   (= #{:room :label :revision} (set (keys data)))
                   (review/decide! host actor #(prepare actor live? path revision)
-                                  #(start! path (:approval %)))
+                                  #(start! path (:approval %) (get-in selections path)))
                   :else {:error :invalid})))
+            (events [actor room interval]
+              (locking fence
+                (let [at (now)]
+                  (combine :calendar-label
+                    (for [[_ key :as path] (paths room)
+                          :when (or (string? key) (= actor (first key)))
+                          :let [state (current path)] :when state]
+                      [(if (string? key) key (get-in state [:selection :label]))
+                       (project (:snapshot state) interval at)])))))
             (visible [path]
               (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]
       (locking fence
-        (doseq [room (keys selections) path (paths room) :when (:token-file (get-in selections path))]
-          (start! path nil)))
-      {:settings settings :change! change!
-       :version (fn [room] (locking fence (mapv visible (paths room))))
-       :events (fn [room interval]
-                 (locking fence
-                   (let [at (now)]
-                     (combine :calendar-label
-                              (for [[_ label :as path] (paths room)
-                                    :let [state (current path)] :when state]
-                                [label (project (:snapshot state) interval at)])))))
+        (doseq [room (keys selections) path (team-paths room) :when (:token-file (get-in selections path))]
+          (start! path nil (get-in selections path))))
+      {:settings settings
+       :change! (fn [actor live? data]
+                  (if (contains? data :account)
+                    (personal-change! actor live? data)
+                    (team-change! actor live? data)))
+       :version (fn [room] (locking fence (into [] (keep visible) (paths room))))
+       :events (partial events nil)
+       :desktop-events events
        :service (reify java.io.Closeable
                   (close [_]
                     (locking fence

@@ -360,6 +360,9 @@
                                             (:narrate host) (assoc :narration? true))) %))
         mailbox (mail/settings host actor)
         calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
+        ;; Only authenticated desktop observations add the owner's private schedule.
+        calendar-host (if-let [events (get-in host [:calendars :desktop-events])]
+                        (assoc host :room-events (partial events actor)) host)
         accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
         room-mirrors (when-let [rooms (get-in host [:mirrors :rooms])] (rooms actor))
         mirrors (when-let [settings (get-in host [:mirrors :settings])] (settings actor))
@@ -433,11 +436,11 @@
       (assoc :search {:request (:search data) :data (ops/invoke! host actor :search (:search data))})
       (= :calendar-overview (get-in data [:activity :op]))
       (assoc :activity {:request (:activity data)
-                        :data (room-calendar/overview #(ops/invoke! host actor :calendar %) rooms (:activity data))})
+                        :data (room-calendar/overview #(ops/invoke! calendar-host actor :calendar %) rooms (:activity data))})
       (and (map? (:activity data))
            (#{:calendar :wiki-history :message-history :run-history :file-history} (get-in data [:activity :op])))
       (assoc :activity (let [{:keys [op] :as request} (:activity data)]
-                         {:request request :data (ops/invoke! host actor op (dissoc request :op))})))))
+                         {:request request :data (ops/invoke! (if (= op :calendar) calendar-host host) actor op (dissoc request :op))})))))
 
 (def ^:private ticket-ms 60000)
 
@@ -1013,7 +1016,7 @@
                                       (:private-root host) (:credential-key host) (:account-offers host)))
         host (assoc host :imports (file-import/service host) :mirrors (file-mirror/service host))]
     (reset! mirror-listener (get-in host [:mirrors :account-changed!]))
-    (if (seq room-calendars)
+    (if (or (seq room-calendars) (some #(= :calendar-read (:permission %)) (:account-offers host)))
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]
         (with-open [service (:service calendars)]
