@@ -45,11 +45,14 @@
   [{:keys [organization]}]
   (into {} (map (fn [[k v]] [(str k) v])) (organization/names @organization)))
 
-(defn members [{:keys [organization room-id]}]
+(defn members-at [db room-id]
   (mapv (fn [{:keys [id name handle owner?]}]
           {:actor (str id) :name name :handle (str "@" handle)
            :role (if owner? :owner :contributor) :active true})
-        (organization/room-people @organization (id room-id))))
+        (organization/room-people db (id room-id))))
+
+(defn members [{:keys [organization room-id]}]
+  (members-at @organization room-id))
 
 (defn owner [desk] (some #(when (= :owner (:role %)) (:actor %)) (members desk)))
 

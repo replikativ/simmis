@@ -1,6 +1,7 @@
 (ns is.simm.desktop.conversation
   "Bounded views and addressed delivery on the canonical Dvergr message log."
-  (:require [clojure.edn :as edn]
+  (:require [is.simm.desktop.projection :as projection]
+            [clojure.edn :as edn]
             [clojure.string :as str]
             [datahike.api :as dh]
             [datahike.index.entity-set :as es]
@@ -10,6 +11,7 @@
             [dvergr.discourse :as d]
             [dvergr.activity :as activity]
             [dvergr.room.store :as store]
+            [dvergr.room.store.datahike :as messages]
             [hasch.core :as hasch]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.issues :as issues]
@@ -559,11 +561,11 @@
     (into {} (for [id ids :let [m (public-message db chat (parse-uuid id))]]
                [id (when (and m (not (deleted? snapshot m))) (:message/content m))]))))
 
-(defn- thread-summary [db chat people id]
+(defn- thread-summary [db chat id]
   (let [tail (thread-tail db chat id 51)]
     (when-let [last-post (first tail)]
       {:replies (min 50 (count tail)) :more? (> (count tail) 50)
-       :author (:author (author people (:message/from last-post)))
+       :from (:message/from last-post)
        :time (some-> (:message/created-at last-post) inst-ms)})))
 
 (defn- group-id [row] (or (:message/thread-root-id row) (:message/id row)))
@@ -625,12 +627,42 @@
 
 (def ^:private heard-limit "How many sentences of a call people see before its transcript is there." 200)
 
+(defn- read-page [db room-id chat thread-id cursor anchor limit]
+  (let [rows (page db chat thread-id
+                   (cond anchor (inc (:db/id cursor)) cursor (:db/id cursor) :else Long/MAX_VALUE)
+                   :older (inc limit))
+        selected (vec (reverse (take limit rows)))
+        items (messages/messages-at db room-id selected)
+        ;; The last partial page can overlap its predecessor.
+        ahead (when (and cursor (seq rows)) (page db chat thread-id (ffirst rows) :newer (inc limit)))]
+    {:items items
+     :older (when (> (count rows) limit) (str (:id (first items))))
+     :newer (when (seq ahead) (str (second (last (take limit ahead)))))
+     :discussions (when-not thread-id
+                    (into {} (for [{:keys [id thread-root-id]} items
+                                   :when (= id thread-root-id)
+                                   :let [summary (thread-summary db chat id)]
+                                   :when summary]
+                               [id summary])))}))
+
+(defn- chat-id [db room-id]
+  (:db/id (dh/entity db [:room/slug (store/room-id->slug room-id)])))
+
+(defn prepare-latest
+  "Coalesce concurrent latest-page reads for this desk. The slot contains no
+   permissions, names or rendered rows. Only callers outside admission wait.
+   Do not keep the database alive after the read."
+  [{:keys [control latest-page conn]}]
+  (let [db @conn
+        room (:id control)]
+    {:db db :page (projection/at latest-page db
+                                 #(read-page % room (chat-id % room) nil nil nil 50))}))
+
 (defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
-        slug (store/room-id->slug (:id control))
-        chat (:db/id (dh/entity db [:room/slug slug]))
+        chat (chat-id db (:id control))
         visible (memoize (partial public-message db chat))
         thread-id (some-> thread parse-uuid)
         root (visible thread-id)
@@ -642,28 +674,21 @@
         _ (when cursor-id
             (require! (and cursor (or (nil? thread) (= thread-id (:message/thread-root-id cursor)))) :invalid))
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
-        rows (page db chat thread-id
-                   (cond anchor (inc (:db/id cursor)) before (:db/id cursor) :else Long/MAX_VALUE)
-                   :older (inc limit))
-        ids (mapv second (reverse (take limit rows)))
-        ;; The final partial page overlaps the preceding window, so a client
-        ;; with an expanded window can still advance without dropping rows.
-        ahead (when (and cursor (seq rows)) (page db chat thread-id (ffirst rows) :newer (inc limit)))
-        by-id (when (seq ids) (into {} (map (juxt :id identity))
-                                    (d/messages control {:message-ids ids :limit limit})))
+        prepared (::prepared host)
+        {:keys [items discussions older newer]}
+        (if (and (not thread) (not cursor-id) (= 50 limit) (identical? db (:db prepared)))
+          (:page prepared)
+          (read-page db (:id control) chat thread-id cursor anchor limit))
         snapshot @state
         people (participants people snapshot)
-        loaded (cond-> (set ids) root (conj thread-id))]
+        loaded (cond-> (into #{} (map :id) items) root (conj thread-id))]
     {:root (when root (cond-> (assoc (author people (:message/from root))
                                      :id thread :text (:message/content root))
                         (= ::discussion (:message/object-kind root)) (assoc :source-discussion? true)))
-     :older (when (> (count rows) limit) (str (first ids)))
-     :newer (when (seq ahead) (str (second (last (take limit ahead)))))
+     :older older :newer newer
      :anchor anchor :chat-limit limit :thread thread
-     :chat (mapv (fn [id]
-                   (let [msg (by-id id)
-                         summary (when (and (not thread) (= id (:thread-root-id msg)))
-                                   (thread-summary db chat people id))
+     :chat (mapv (fn [{:keys [id] :as msg}]
+                   (let [summary (get discussions id)
                          row (project control people snapshot visible loaded msg)
                          turn (get-in snapshot [:turns (get-in row [:model-run :run])])
                          changed (get-in snapshot [:changed (str id)])
@@ -682,7 +707,9 @@
                                  {:additions (mapv (fn [{:keys [command text step]}]
                                                      {:id command :text text :read? (some? step)})
                                                    notes)}))
-                       summary (assoc :discussion summary)
+                       summary (assoc :discussion
+                                      (assoc (dissoc summary :from)
+                                             :author (:author (author people (:from summary)))))
                        (and (:published? turn) (= (str id) (:response turn)) (seq (:requests turn)))
                        (assoc :requests (requests/view host snapshot (:run turn)))
                        (get-in snapshot [:issue-posts (str id)])
@@ -700,7 +727,7 @@
                        (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
                        (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
-                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) ids)}))
+                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) items)}))
 
 (defn history [host request]
   (let [{:keys [chat older newer]} (window host (assoc request :limit 30))]

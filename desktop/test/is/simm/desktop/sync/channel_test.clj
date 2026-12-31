@@ -1,6 +1,7 @@
 (ns is.simm.desktop.sync.channel-test
   (:require [clojure.test :refer [deftest is]]
-            [is.simm.desktop.sync.channel :as channel]))
+            [is.simm.desktop.sync.channel :as channel]
+            [is.simm.desktop.sync.observation :as observation]))
 
 (deftest updates-between-subscription-and-snapshot-are-visible
   (let [stream (channel/stream)
@@ -19,3 +20,37 @@
     (doall observers)
     (channel/invalidate! stream)
     (is (= [2 2 2] (mapv #(:position (deref % 2000 nil)) observers)))))
+
+(deftest subscription-pages
+  (let [page (fn [rows] {:directory [{:id "r" :title "Room"}] :membership-revision 7
+                         :loaded {"r" {:chat rows}} :browsers {}})
+        prepare #(channel/compact "a" {} (page %))]
+    (doseq [n [0 1 12 49 50]
+            :let [rows (mapv #(hash-map :id % :text (str %)) (range n))
+                  first (prepare rows)
+                  basis (:view-heads first)
+                  prior (observation/remember first)]
+            current [rows (vec (take-last 50 (conj rows {:id n})))
+                     (vec (rest rows)) (mapv #(assoc % :may #{:edit}) rows)]]
+      (let [packet (channel/compact "a" basis (page current))]
+        (is (= (page current) (dissoc (observation/restore prior packet) :view-heads)))
+        (is (= :changed (:error (observation/restore nil packet))))
+        (is (nil? (observation/receive 2 1 prior packet)))
+        (when (= n (count current) 50)
+          (cond
+            (= rows current) (is (string? (get-in packet [:loaded "r" :chat :retain])))
+            (= n (:id (peek current))) (is (true? (get-in packet [:loaded "r" :chat :shift])))
+            :else (is (vector? (get-in packet [:loaded "r" :chat])))))))
+    (let [first (prepare [{:id 1}])
+          prior (observation/remember (assoc first :external {:remaining-ms 100} :room-mail {:remaining-ms 30}))
+          basis (:view-heads first)
+          same (channel/compact "a" basis (page [{:id 1}]))
+          gone (channel/compact "a" basis (assoc (page []) :directory [] :loaded {}))]
+      (is (= (page []) (channel/compact "a" nil (page []))))
+      (is (vector? (:directory (channel/compact "b" basis (page [])))))
+      (is (vector? (:directory (channel/compact "a" basis (assoc (page []) :membership-revision 8)))))
+      (is (= :changed (:error (observation/restore (dissoc prior :chats) same))))
+      (is (not-any? (observation/restore prior same) [:external :room-mail]))
+      (is (= {} (:loaded (observation/restore prior gone))))
+      (is (= :changed (:error (observation/restore prior
+                                (assoc same :browsers {"p" {:request {} :data {:unchanged? true}}}))))))))

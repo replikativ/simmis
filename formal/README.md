@@ -50,6 +50,12 @@ new state before publishing. It compares every field of the observed projection
 metadata with the model and checks payloads and callbacks separately.
 No WebSocket, browser, authentication or domain store participates in this probe.
 
+The check named `desktop-observation` compares the desktop reducer with the
+interest model for delayed packets, a missing predecessor and a new grant.
+It exercises the same CLJC function the browser calls. HTTP tests in
+`server_test.clj` cover how the server checks grants and edits. Neither
+check proves network delivery or browser scheduling.
+
 ## Assumptions and limits
 
 The host supplies correct effective rights and binds packet origin, payload

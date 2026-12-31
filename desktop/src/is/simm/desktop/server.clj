@@ -13,6 +13,7 @@
             [geschichte.lfs.http :as lfs-http]
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
@@ -63,7 +64,7 @@
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
-           [java.util.concurrent Executors]))
+           [java.util.concurrent Executors Semaphore]))
 
 (defn- asset [uri]
   (case uri
@@ -208,7 +209,7 @@
       (do (swap! sessions (fn [m] (assoc (into {} (filter #(> (:until (val %)) now)) m)
                                          (str "Bearer " token)
                                          {:actor actor :until (+ now session-ms) :epoch (epoch host actor)
-                                          :mcp (mcp/session host actor)})))
+                                          :roster (atom nil) :mcp (mcp/session host actor)})))
           {:token token :actor actor :name name})
       {:error :login})))
 
@@ -349,6 +350,35 @@
       (tell-of-change! host (parse-uuid actor)))
     reply))
 
+(defn- requested-rooms [data]
+  (when (vector? (:rooms data)) (:rooms data)))
+
+(defn- chat-versions
+  "Check under admission, including after encoding. Appends wake the next
+   poll. Edits, removal and a fenced or replaced delivery invalidate this one."
+  [{:keys [lookup]} actor data]
+  (let [windows (when (map? (:windows data)) (take 3 (vals (:windows data))))]
+    (into {}
+          (for [id (distinct (concat (requested-rooms data) (map :room windows)))
+                :when (and (string? id) (access/id id))
+                :let [{:keys [state delivery] :as desk} (lookup id)]
+                :when (and delivery (access/can? desk actor :read))]
+            (locking state
+              [id [(:closed? delivery) @(:closed? delivery) (:last-message-change @state)]])))))
+
+(defn- prepare-observation
+  "Speculative only. The directory and each room validate their own basis
+   again inside invoke!. Never wait for another reader under admission."
+  [{:keys [lookup] :as host} actor data]
+  (let [directory (ops/prepare-directory host actor)
+        visible (set (get-in directory [:roster :rooms]))
+        pages (into {} (for [id (take 3 (distinct (requested-rooms data)))
+                             :when (visible id)
+                             :let [desk (lookup id)]
+                             :when (and desk (access/can? desk actor :read))]
+                         [id (conversation/prepare-latest desk)]))]
+    (assoc host ::ops/prepared directory ::ops/pages pages)))
+
 (defn- snapshot [host actor data cursor {:keys [controlled room-pages external]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
@@ -404,7 +434,7 @@
                                              (and (get-in data [:root :source-discussion?])
                                                   (= (:thread request) (get-in data [:root :id]))))]
                                pane)))
-        requested (when (vector? (:rooms data)) (set (:rooms data)))
+        requested (set (requested-rooms data))
         loaded (into {} (for [room rooms :when (contains? requested room)]
                           [room (ops/invoke! host actor :workspace {:room room})]))]
     (cond-> (merge roster
@@ -563,7 +593,8 @@
                                                          (:rooms calendar-request)))
                                         (version! (:room calendar-request)))))
                    (= uri "/observe")
-                   (assoc :mirror-grants (when-let [items (get-in host [:external-accounts :selections])]
+                   (assoc :chats (chat-versions host signed-in data)
+                          :mirror-grants (when-let [items (get-in host [:external-accounts :selections])]
                                            (mapv (juxt :id :revision) (items signed-in)))
                           :controlled (controlled-mail/observations host signed-in data)
                           :room-pages (controlled-mail/room-pages host signed-in data)
@@ -691,11 +722,20 @@
                                                    (take 16 (when (map? (:rail data)) (vals (:rail data))))))
         (connections/prepare! host signed-in data)
         (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
-        (respond
-          (locking fence
-            (when-let [{:keys [actor]} (active host token)]
-              (vreset! cut (version))
-              (snapshot host actor data cursor @cut)))))
+        ;; Bound the immutable values retained while waiting to enter the
+        ;; host. Neither the long poll nor a socket write holds a permit.
+        (let [^Semaphore readers (:readers host)]
+          (.acquire readers)
+          (respond
+            (try
+              (when-let [session (active host token)]
+                (let [prepared (prepare-observation (assoc host ::ops/roster (:roster session)) signed-in data)
+                      result (locking fence
+                               (when-let [{:keys [actor]} (active host token)]
+                                 (vreset! cut (version))
+                                 (snapshot prepared actor data cursor @cut)))]
+                  (channel/compact signed-in (:view-heads data) result)))
+              (finally (.release readers))))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host
@@ -982,7 +1022,7 @@
           host (cond-> host
                  (:account-mail host)
                  (assoc-in [:account-mail :origin] (or (:origin host) (str "http://127.0.0.1:" (.getPort (.getAddress server))))))
-          host (cond-> (assoc host :live live)
+          host (cond-> (assoc host :live live :readers (Semaphore. 8 true))
                  (:google host) (assoc :gmail-connector (google/service host (:google host)))
                  (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
                  (assoc :controlled-mail {:registry? true :approvals (atom {}) :now (get-in host [:google :now])}))]

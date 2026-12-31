@@ -42,11 +42,13 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.telegram :as telegram]
             [is.simm.desktop.telegram-bridge :as telegram-bridge]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.sync.channel :as channel]
+            [is.simm.desktop.sync.observation :as observation]
             [replikativ.logging :as log]
             [taoensso.trove :as trove])
   (:import [java.net URI StandardProtocolFamily UnixDomainSocketAddress]
@@ -123,6 +125,106 @@
     (when token (.header builder "Authorization" (str "Bearer " token)))
     (let [reply (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofString))]
       [(.statusCode reply) (.body reply)])))
+
+(defn- while-paused
+  "Stop exactly one request at a known boundary. Never rely on a sleep."
+  [v match? observe change!]
+  (let [ready (promise) resume (promise) f @v]
+    (with-redefs-fn
+      {v (fn [& args]
+           (let [result (apply f args)]
+             (when (and (match? args) (not (realized? ready)))
+               (deliver ready true)
+               (is (= true (deref resume 30000 :timeout))))
+             result))}
+      (fn []
+        (let [reply (future (observe))]
+          (try
+            (is (= true (deref ready 30000 :blocked)))
+            (change!)
+            (finally (deliver resume true)))
+          (deref reply 30000 :blocked))))))
+
+(deftest observations-during-a-post-and-deletion
+  (with-server
+    (fn [post _]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+            create #(get-in (command :create-room {:title %}) [:receipt :id])
+            a (create "Reading") b (create "Posting")
+            say #(get-in (command :post {:room %1 :text %2}) [:receipt :message])
+            read! #(post "/observe" token {:rooms [%]})
+            text #(mapv :text (get-in % [:loaded a :chat]))
+            slow #(while-paused #'conversation/prepare-latest
+                                (fn [[desk]] (= a (:room-id desk))) (fn [] (read! a)) %)
+            encoding #(while-paused #'server/encode
+                                    (fn [[_ result]] (get-in result [:loaded a :chat])) (fn [] (read! a)) %)
+            first-post (say a "before")]
+        (is first-post)
+        (let [full (post "/observe" token {:rooms [a] :view-heads {}})
+              retained (post "/observe" token {:rooms [a] :view-heads (:view-heads full)})
+              restored (observation/restore (observation/remember full) retained)]
+          (is (get-in retained [:directory :retain]))
+          (is (get-in retained [:loaded a :chat :retain]))
+          (is (= (select-keys full [:directory :loaded]) (select-keys restored [:directory :loaded])))
+          (is (nil? (:view-heads (read! a))))
+          (with-redefs [conversation/prepare-latest (fn [_] (throw (ex-info "inactive pane" {})))]
+            (is (= {} (:loaded (post "/observe" token {:rooms [] :view-heads (:view-heads full)}))))))
+        (is (= ["before"] (text (slow (fn []
+                                        (is (say b "independent"))
+                                        (is (= "independent" (get-in (read! b) [:loaded b :chat 0 :text]))))))))
+        (let [reply (encoding #(is (say a "after")))]
+          (is (= ["before"] (text reply)))
+          (is (= ["before" "after"] (text (post "/observe" token {:rooms [a] :cursor (:cursor reply)})))))
+        (is (= :changed (:error (encoding #(is (:receipt (command :change-message
+                                                                  {:room a :message first-post :text "edited"})))))))
+        (is (= ["edited" "after"] (text (read! a))))
+        ;; The durable write succeeds, but its acknowledgement is lost before
+        ;; the journal projection can update the edit marker.
+        (let [append! journal/append! committed? (atom false)
+              reply (encoding
+                      #(with-redefs [journal/append!
+                                     (fn [desk event]
+                                       (let [r (append! desk event)]
+                                         (when (= :change-message (:op event))
+                                           (reset! committed? true)
+                                           (throw (ex-info "lost reply" {})))
+                                         r))]
+                         (command :change-message {:room a :message first-post :delete true})))]
+          (is @committed?)
+          (is (= :changed (:error reply)))
+          (is (nil? (get-in (read! a) [:loaded a :chat]))))))))
+
+(deftest observing-while-access-changes
+  (with-server
+    (fn [post _]
+      (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+            invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+            {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+            room (get-in (command :create-room {:title "Private after removal"}) [:receipt :id])
+            scope {:room room :person actor}
+            observe #(post "/observe" token {:rooms [room]})
+            during #(while-paused #'operations/prepare-directory
+                                  (fn [[host who]] (and (= who actor) (not (Thread/holdsLock (:fence host)))))
+                                  observe %)]
+        (is (:receipt (command :add-member scope)))
+        (is (get-in (observe) [:loaded room]))
+        (let [initial (post "/observe" token {:rooms [room] :view-heads {}})
+              reply (while-paused #'server/encode
+                                  (fn [[_ result]] (get-in result [:loaded room]))
+                                  #(post "/observe" token {:rooms [room] :view-heads (:view-heads initial)})
+                                  #(do (is (:receipt (command :remove-member scope)))
+                                       (is (:receipt (command :add-member scope)))))
+              fresh (post "/observe" token {:rooms [room] :view-heads (:view-heads initial)})]
+          (is (= :changed (:error reply)))
+          (is (vector? (:directory fresh)))
+          (is (vector? (get-in fresh [:loaded room :chat]))))
+        (let [r (during #(is (:receipt (command :remove-member scope))))]
+          (is (= 200 (:status r)))
+          (is (nil? (get-in r [:loaded room])))
+          (is (not (str/includes? (pr-str r) "Private after removal"))))
+        (is (= 401 (:status (during #(is (= 200 (:status (post "/logout" token {}))))))))))))
 
 (deftest health-and-measurements
   (with-server

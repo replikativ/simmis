@@ -2,7 +2,8 @@
   "Every command of the desktop and MCP. The host holds the organization and
    the open rooms. Clients cannot select a tenant, wallet, interpreter, source
    or writer."
-  (:require [is.simm.desktop.git-sync :as git-sync]
+  (:require [is.simm.desktop.projection :as projection]
+            [is.simm.desktop.git-sync :as git-sync]
             [is.simm.desktop.git-server :as git-server]
             [is.simm.desktop.hidden :as hidden]
             [clojure.set :as set]
@@ -519,10 +520,10 @@
   (cond-> (-> request (update :id str) (update :memory str) (dissoc :decided-by))
     (not (organization/can? db person :hide [:memory memory])) (dissoc :memory :oid)))
 
-(defn- settings [{:keys [organization template routes git-sync]} actor]
+(defn- settings [{:keys [template routes git-sync]} db actor]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
-  (let [db @organization id (access/id actor)
+  (let [id (access/id actor)
         admin? (organization/can? db id :manage-people :organization)
         used (when admin? (usage/totals db))
         people (mapv #(cond-> (update % :id str) (get used (:id %)) (assoc :usage (used (:id %)))) (organization/people db id))]
@@ -544,9 +545,38 @@
                             :program-memory (when (programs/default-memory)
                                               (or (organization/each-room-memory db :programs) (quot (programs/default-memory) 1048576)))} :system {:template template}))))
 
-(defn- describe [host actor]
-  (let [view (directory-view host actor)
-        proposals (git-server/listing host actor)
+(defn- roster-at [actor db]
+  (let [view (directory/view-at db actor)
+        members (fn [{:keys [id] :as room}]
+                  (assoc room :members
+                         (mapv #(select-keys % [:actor :name :handle :role])
+                               (access/members-at db id))))]
+    {:memories (->> (get-in view [:catalog :memories])
+                    (map (fn [[id {:keys [title]}]] {:id (access/id id) :title title}))
+                    (sort-by (juxt :title :id)) vec)
+     :roster (update (directory/describe view) :directory #(mapv members %))}))
+
+(defn prepare-directory
+  "Only the pure roster can be reused in this session. Refresh settings each
+   time. Leave live desks, repositories and permission checks to admission."
+  [{:keys [organization] :as host} actor]
+  (let [db @organization
+        result (if-let [slot (::roster host)]
+                 (projection/at slot db (partial roster-at actor))
+                 (roster-at actor db))]
+    (-> result
+        (assoc :actor actor :db db)
+        (assoc-in [:roster :settings] (settings host db actor)))))
+
+(defn- describe [{:keys [lookup organization] :as host} actor]
+  (let [prepared (::prepared host)
+        {:keys [roster memories]} (if (and (= actor (:actor prepared))
+                                           (identical? @organization (:db prepared)))
+                                    prepared
+                                    (prepare-directory (dissoc host ::roster) actor))
+        rooms (filterv lookup (:rooms roster))
+        open? (set rooms)
+        proposals (git-server/listing host actor memories)
         addressed (partial mapv #(assoc % :git (git-server/address %)))
         with-books (fn [memories]
                      (mapv (fn [{:keys [id] :as memory}]
@@ -554,7 +584,7 @@
                                (cond-> memory title (assoc :book title))))
                            memories))
         permissions (fn [{:keys [id] :as room}]
-                      (let [desk (room-host host id) s @(:state desk) owner? (can? desk actor :admin)]
+                      (let [desk (lookup id) s @(:state desk) owner? (can? desk actor :admin)]
                         (assoc room
                                :offer-captions? (:offer-captions? s true) :call-version (:call-version s 0)
                                :call-off (get-in s [:calls (:live-call s) :off])
@@ -566,15 +596,15 @@
                                                {:transcript (boolean (and captioned? (not off))) :video (boolean filming?)})
                                ;; What somebody in the call asked for, so that a browser that can start it does
                                :call-wished (get-in s [:calls (:live-call s) :wished] #{})
-                               :members (mapv #(select-keys % [:actor :name :handle :role]) (:members desk))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))
                                :image (when owner? (organization/image @(:organization desk) (access/id id)))
                                :network (when owner? (organization/network @(:organization desk) (access/id id))))))]
-    (cond-> (-> (directory/describe view)
-                (update :directory #(mapv (fn [room] (update (permissions room) :memories (comp addressed with-books))) %))
-                (update :owned (comp addressed with-books))
-                (assoc :settings (settings host actor)))
+    (cond-> (-> roster
+                (assoc :rooms rooms)
+                (update :directory #(mapv (fn [room] (update (permissions room) :memories (comp addressed with-books)))
+                                          (filter (comp open? :id) %)))
+                (update :owned (comp addressed with-books)))
       (seq proposals) (assoc :proposals proposals))))
 
 (defn- briefing [host actor {:keys [offset] :or {offset 0}}]
@@ -1461,6 +1491,7 @@
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> (assoc target ::submission (::submission host))
+                        (= op :workspace) (assoc ::conversation/prepared (get (::pages host) room))
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
                                               :room-events (:room-events host))
                         (#{:set-room-model :set-monitor :wiki-note :ask-model :model-context} op) (assoc :wiki-grant wiki-grant :wiki-room room)
@@ -1897,7 +1928,7 @@
           delivery (delivery/owner state)
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
-                 :room-id room-id :native-id memory :history-pages (atom []) :delivery delivery
+                 :room-id room-id :native-id memory :history-pages (atom []) :latest-page (atom nil) :delivery delivery
                  :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try

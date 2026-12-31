@@ -2,6 +2,7 @@
   (:require [ansatz.core :as a]
             [clojure.test :refer [deftest is run-tests successful?]]
             [simmis.model :as m]
+            [is.simm.desktop.sync.observation :as observation]
             [simmis.proof]))
 
 (deftest kernel
@@ -36,6 +37,25 @@
     (is (= 5 (:basis (m/observe fresh (delta 3 1 5)))))
     ;; A reused epoch would accept that delayed packet. The host must rotate it.
     (is (:shown (m/observe (assoc restored :epoch 1) (snapshot 1 99))))))
+
+(deftest desktop-observation
+  ;; A poll has one successor. Label two opaque content identities by
+  ;; their position in this trace, never by comparing the hashes.
+  (let [first (m/observe-all empty-view [(replace-view true) (snapshot 1 1)])
+        old (observation/remember {:directory [] :loaded {"r" {:chat [1]}}
+                                   :view-heads {:directory "d" :chats {"r" {:all "a"}}}})
+        next (m/observe first (delta 1 1 2))
+        rejoined (m/observe-all next [(replace-view false) (replace-view true)])]
+    (doseq [[state prior] [[first old] [rejoined nil]]
+            issued [1 2 3]
+            [base token] [[1 "a"] [2 "b"]]]
+      (let [expected (m/observe state (delta issued base 2))
+            received (observation/receive (:epoch state) issued prior
+                                          {:directory {:retain "d"}
+                                           :loaded {"r" {:chat {:retain token :append 2}}}})]
+        (is (= (not= state expected) (= [1 2] (get-in received [:loaded "r" :chat]))))))
+    (is (= (:shown (m/observe rejoined (snapshot 3 1)))
+           (some? (observation/receive 3 3 nil {:directory [] :loaded {}}))))))
 
 (deftest queued-dispatch
   (let [charged (m/admit live (dispatch 0))

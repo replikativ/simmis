@@ -1276,6 +1276,20 @@ What makes a simulation something that others can build on:
   `world_tools_test/preview-the-opening-frame-before-any-step`,
   `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
 
+* **V7** A desktop refresh takes its wake cursor before reading. The server may share the latest
+  public page at one room database value and reuse a roster for one session at one organization
+  value. It checks those values again at admission. Rights, names on messages, Run details and
+  live controls are applied for the current viewer. A new post can arrive on the next refresh.
+  Before sending, a changed session, access revision, room delivery owner or edit marker
+  invalidates a pending answer. This is a final check before writing, not a transaction across stores.
+  `server_test/observations-during-a-post-and-deletion` `server_test/observing-while-access-changes`
+* **V8** The desktop can keep a directory or latest chat page only when the server names the
+  same prior content for that viewer and access revision. A page may advance by one post.
+  A missing room disappears. A missing predecessor requires a fresh view. An answer to an old
+  subscription cannot advance the cursor. Private mail, calendar and external status keep their
+  own freshness checks. Clients that do not send view heads get full pages.
+  `channel_test/subscription-pages`
+
 ## Operating an instance
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
