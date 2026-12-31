@@ -734,16 +734,23 @@
   "The one assistant a message mentions, wherever it stands in the text, or
    plain text to the sole contextual assistant in a personal room. In a shared
    room a message that names nobody goes to the one agent that answers such
-   messages, marked `:unaddressed?`. A message that mentions anyone else as
-   well, threads and one-off requests keep their own routing."
+   messages, marked `:unaddressed?`. Explicit /ask may name other room
+   members after the assistant. Ordinary mixed mentions stay room posts."
   [workspace draft replying]
   (when-not (or replying (:route draft) (:citation draft))
-    (let [text (str/replace (str/trim (or (:text draft) "")) #"^/ask\s+" "")
+    (let [raw (str/trim (or (:text draft) ""))
+          explicit (some-> (re-find #"^/ask\s+(@[A-Za-z][A-Za-z0-9-]*)(?:[\s,:]|$)" raw) second str/lower-case)
+          text (str/replace raw #"^/ask\s+" "")
           mention #"(^|[\s(])(@[A-Za-z][A-Za-z0-9-]*)"
           handles (into #{} (map (comp str/lower-case peek)) (re-seq mention text))
           agents (filter #(and (:active %) (= "contextual" (:policy %))) (:agents workspace))]
       (cond
         (or (str/blank? text) (str/starts-with? text "/")) nil
+        (and explicit (> (count handles) 1))
+        (let [people (into #{} (keep #(when (:active %) (:handle %))) (:members workspace))]
+          (when (and (every? people (disj handles explicit))
+                     (re-find #"[^\s,:]" (str/replace text mention " ")))
+            (some #(when (= explicit (:handle %)) %) agents)))
         (= 1 (count handles))
         (when (re-find #"[^\s,:]" (str/replace text mention " "))
           (some #(when (handles (:handle %)) %) agents))

@@ -1596,6 +1596,88 @@
                   (is (nil? (:sharing (settings post ada))))
                   (is (nil? (schedule post ada)))))})))
 
+(deftest common-gaps-need-each-members-permission
+  (let [running (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" token (assoc % :command (str (random-uuid))))
+              ada (get-in (post "/observe" token {}) [:settings :personal :id])
+              invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+              kim (get-in invite [:receipt :id])
+              room (get-in (command {:op :create-room :title "Operations"}) [:receipt :id])
+              member! #(is (:receipt (command {:op % :room room :person kim})))
+              db (:organization @running)
+              home #(str (organization/home @db (parse-uuid %)))
+              reviews (atom [])
+              approve (fn [{:keys [review id]}] (swap! reviews conj review) id)
+              account (fn [actor] {:account actor :revision 1 :calendar "primary"
+                                   :connection {:person actor :address "private" :provider :example}})
+              now 1799020800000
+              service (calendar/service
+                        (assoc @running :wake! (fn [_]) :reviewers {ada approve kim approve} :reviewing (atom #{})
+                               :external-accounts
+                               {:personal-calendars #(vector (account %))
+                                :current (fn [target] {:subject (:person target) :revision 1})
+                                :transport (fn [{:keys [person]} _ _]
+                                             (fn [_ _]
+                                               (let [start (+ now (if (= person ada) 0 3600000))]
+                                                 {:observed now :from now :until (+ now 86400000)
+                                                  :events [{:from start :until (+ start 1800000) :title "Private"}]})))})
+                        {} nil (fn []) (constantly now))
+              setting #(get-in ((:settings service) %) [(home %) 0])
+              change (fn [actor data] ((:change! service) actor (constantly true)
+                                       (merge {:account actor :room (home actor)} data)))
+              allow #(change % {:target room :allow-gaps (:sharing (setting %))})
+              check (fn [actor handles]
+                      ((:gaps service) room actor {:from "2027-01-04T00:00Z" :until "2027-01-04T02:00Z"
+                                                   :with handles :minutes 30}))
+              shared #(check ada ["@kim"])]
+          (is (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"})))
+          (with-open [_ (:service service)]
+            (let [jobs (atom [])]
+              (with-redefs [calendar/schedule! (fn [_ refresh!] (swap! jobs conj refresh!) nil)]
+                (doseq [actor [ada kim]]
+                  (is (:changed (change actor {:revision 1})))))
+              (doseq [refresh! @jobs] (refresh!)))
+            (is (:error (allow kim)))
+            (member! :add-member)
+            (is (:error (change ada {:target (home ada) :allow-gaps (:sharing (setting ada))})))
+            (is (:changed (allow ada)))
+            (is (= ["group-gaps-v1" room "Operations"] ((juxt :action :room-id :room) (last @reviews))))
+            (is (= {:status :unknown} (shared)))
+            (is (:changed (change kim {:allow-gaps (:sharing (setting kim))})))
+            (is (= {:status :unknown} (shared)))
+            (is (:changed (allow kim)))
+            (let [result (shared)]
+              (is (= [["2027-01-04T00:30:00Z" "2027-01-04T01:00:00Z"]
+                      ["2027-01-04T01:30:00Z" "2027-01-04T02:00:00Z"]] (:gaps result)))
+              (is (= #{:status :observed :gaps} (set (keys result))))
+              (is (= result (check kim ["@ada"])))
+              (is (nil? ((:events service) room {:from now :until (inc now)}))))
+            (doseq [others [["@kim" "@unknown"] ["@ada"] ["@kim" "@kim"] []]]
+              (is (= {:status :unknown} (check ada others))))
+            (with-redefs [calendar/project (constantly {:unavailable? true})]
+              (is (= {:status :unknown} (shared))))
+            (let [stop {:target room :stop-gaps (get-in (setting kim) [:gap-rooms room])}]
+              (is (:changed (change kim stop)))
+              (is (= {:status :unknown} (shared)))
+              (is (string? (:gap-grant (setting kim))))
+              (is (:changed (allow kim)))
+              (is (:error (change kim stop))))
+            (is (:changed (change kim {:stop-gaps (:gap-grant (setting kim))})))
+            (is (nil? (:gap-grant (setting kim))))
+            (is (= :complete (:status (shared))))
+            (member! :remove-member)
+            (member! :add-member)
+            (is (= {:status :unknown} (shared)))
+            (is (empty? (:gap-rooms (setting kim))))
+            (is (:changed (allow kim)))
+            (is (= :complete (:status (shared))))
+            (is (:changed (change kim {:stop (:sharing (setting kim))})))
+            (is (= {:status :unknown} (shared))))))
+      {:test-host running})))
+
 (deftest personal-calendar-belongs-to-my-assistants
   (let [running (atom nil)
         opened (promise)
@@ -1610,6 +1692,7 @@
                                            :role "admin" :name "Eve" :email "other@example.invalid"})
               eve (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
               room (home post ada)
+              shared (str (random-uuid))
               scope {:op :calendar :room room}
               choices #(get-in (post "/observe" ada {}) [:settings :calendars room])
               choice #(first (choices))
@@ -1656,8 +1739,14 @@
                 (reset! listing saved)))
             (is (not (realized? opened)))
             (if (Boolean/getBoolean "simmis.test.room-mail")
-              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
-                (is (zero? exit) err)
+              (let [command #(post "/command" ada (merge {:room shared :command (str (random-uuid))} %))]
+                (is (:receipt (post "/command" ada {:op :create-room :command shared :title "Operations"})))
+                (is (:receipt (command {:op :add-member :person (get-in invite [:receipt :id])})))
+                (is (:receipt (command {:op :add-agent :basis 0 :handle "mira" :name "Mira"
+                                        :persona "secretary" :policy "contextual"})))
+                (is (:receipt (command {:op :set-room-model :basis 0 :route "rehearsal"})))
+                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
+                  (is (zero? exit) err))
                 (is (nil? (view post ada scope))))
               (do (is (:changed (post "/room-calendar" ada start)))
                   (is (some? (deref opened 5000 nil)))

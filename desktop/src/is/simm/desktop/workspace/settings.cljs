@@ -480,9 +480,9 @@
                 [[30 "30 days"] [90 "90 days"] [365 "A year"]]))
         (el/button {:type "submit" :disabled (boolean waiting)} "Create token")))))
 
-(defn confirm-password []
+(defn confirm-password [& [label]]
   (el/input {:name "confirm" :type "password" :autocomplete "current-password"
-             :required true :maxlength 200 :aria-label "Confirm your Simmis password"
+             :required true :maxlength 200 :aria-label (or label "Confirm your Simmis password")
              :placeholder "Simmis password"}))
 
 (defn confirmation [event data]

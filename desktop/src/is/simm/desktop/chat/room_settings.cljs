@@ -226,14 +226,43 @@
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
         room-mirrors))))
 
-(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional gap-grant]}
+(defn- group-availability [directory data sharing grants password? pending? dispatch!]
+  (let [rooms (remove :personal? directory)
+        titles (frequencies (map :title rooms))
+        label (fn [{:keys [id title]}] (if (> (titles title) 1) (str title " · " id) title))
+        offered (remove #(get grants (:id %)) rooms)]
+    (when (seq rooms)
+      (el/div {}
+        (mapv (fn [{:keys [id] :as room}]
+                (el/button {:key id :class "thread-action" :disabled pending?
+                            :on-click #(dispatch! [:room-calendar (assoc data :target id :stop-gaps (get grants id))])}
+                  (str "Stop sharing availability with " (label room))))
+              (filter #(get grants (:id %)) rooms))
+        (when (seq offered)
+          (el/details {:class "room-source"}
+            (el/summary {} "Share availability with a room")
+            (el/p {:class "team-note"}
+              "Current and future members can ask the room’s assistants for common gaps with you. They must include their own calendars. Gaps can reveal your schedule. Answers can stay in room history and reach linked chats. Event details stay private.")
+            (el/form {:class "settings-rename"
+                      :on-submit (fn [e]
+                                   (.preventDefault e)
+                                   (let [target (.get (js/FormData. (.-currentTarget e)) "target")]
+                                     (dispatch! [:room-calendar
+                                                 (settings/confirmation e (assoc data :target target :allow-gaps sharing))])))}
+              (el/element :select {:name "target" :aria-label "Room for availability" :required true}
+                (el/element :option {:value ""} "Choose a room…")
+                (options (mapv (juxt :id label) offered) nil))
+              (when password? (settings/confirm-password "Confirm password for room availability"))
+              (el/button {:type "submit" :disabled pending?} "Share availability"))))))))
+
+(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional gap-grant gap-rooms directory]}
                            reply dispatch!]
   (let [target {:room room :account account}
         request (assoc target :revision revision)
         pending? (boolean (:pending reply))
         choices (when (= revision (:revision reply)) (:choices reply))
         shown (set (map :source-key additional))
-        active (fn [data sharing observed grant text]
+        active (fn [data sharing observed grant grants text]
                  (el/div {:key sharing}
                    (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
                                              "Waiting for a complete calendar update."))
@@ -242,7 +271,7 @@
                        (el/p {:class "team-note"} "Your assistants can check gaps on this calendar.")
                        (el/button {:class "thread-action" :disabled pending?
                                    :on-click #(dispatch! [:room-calendar (assoc data :stop-gaps grant)])}
-                         "Stop availability checks"))
+                         "Stop checks in My assistants"))
                      (el/details {:class "room-source"}
                        (el/summary {} "Let my assistants check availability")
                        (el/p {:class "team-note"}
@@ -253,6 +282,7 @@
                                               (dispatch! [:room-calendar (settings/confirmation e (assoc data :allow-gaps sharing))]))}
                          (when password? (settings/confirm-password))
                          (el/button {:type "submit" :disabled pending?} "Allow availability checks"))))
+                   (group-availability directory data sharing grants password? pending? dispatch!)
                    (el/button {:class "thread-action" :disabled pending?
                                :on-click #(dispatch! [:room-calendar (assoc data :stop sharing)])} text)))]
     (el/div {:class "memory-links connections" :key (str account revision)}
@@ -262,17 +292,17 @@
              "Refreshes every five minutes, even after sign-out, until you stop or the host restarts."))
       (el/strong {} "Primary calendar")
       (if sharing
-        (active target sharing observed gap-grant "Stop personal calendar")
+        (active target sharing observed gap-grant gap-rooms "Stop personal calendar")
         (el/form {:class "settings-rename"
                   :on-submit (fn [e]
                                (.preventDefault e)
                                (dispatch! [:room-calendar (settings/confirmation e request)]))}
           (when password? (settings/confirm-password))
           (el/button {:type "submit" :disabled pending?} "Show my calendar")))
-      (mapv (fn [{:keys [name choice sharing observed gap-grant]}]
+      (mapv (fn [{:keys [name choice sharing observed gap-grant gap-rooms]}]
               (el/div {:key choice}
                 (el/strong {} name)
-                (active (assoc target :choice choice) sharing observed gap-grant (str "Stop showing " name)))) additional)
+                (active (assoc target :choice choice) sharing observed gap-grant gap-rooms (str "Stop showing " name)))) additional)
       (when calendar-list?
         (el/div {}
           (el/button {:class "thread-action" :disabled pending?
@@ -351,7 +381,7 @@
                    ["video" (:records-calls? info) (:offer-video? info) "Record video"]]))))
       (room-mirrors id state dispatch!)
       (mapv (fn [{:keys [account label] :as item}]
-              ((if account personal-calendar team-calendar) id item
+              ((if account personal-calendar team-calendar) id (assoc item :directory directory)
                (get-in state [:calendar-replies (or account label)]) dispatch!))
             (:calendars state))
       (external/settings state (navigation/room-info directory id) dispatch!)

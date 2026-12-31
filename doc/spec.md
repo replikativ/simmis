@@ -180,7 +180,7 @@ added there.
   calendars. Missing, expired or incomplete coverage means unknown. Every
   listed event blocks time. A gap implies neither personal availability nor
   a reservation. `reading_test/a-room-assistant-looks-for-gaps`, `temporal_test/only-complete-schedules-have-gaps`
-  Both team and personal checks accept either one interval of up to 24 hours
+  Team, personal and group checks accept either one interval of up to 24 hours
   with explicit offsets (UTC results) or working hours across up to seven
   dates in a named zone (local results with offsets). Select weekdays
   explicitly or default to Monday through Friday. End dates are exclusive.
@@ -210,6 +210,21 @@ added there.
   disconnecting, losing the grant or restarting the host ends both permissions.
   `reading_test/personal-gaps-use-the-home-owner`,
   `server_test/personal-calendar-belongs-to-my-assistants`
+  A calendar owner can separately approve group checks for one shared room
+  under R16. The choice covers current and future members, while the owner
+  remains a member. The approval binds one uninterrupted membership and one
+  displayed calendar. Leaving and rejoining requires a new decision.
+  Stopping a room grant leaves other grants and the private view intact.
+  `server_test/common-gaps-need-each-members-permission`
+  A person asking a room assistant can name one to nine other members by
+  handle. Include the requester automatically. Exclude automatic work and
+  helpers. Recheck all memberships and approvals at use. Use only calendars
+  approved for that room by these people. Everyone needs at least one.
+  Missing people, approvals or complete coverage give the same unknown
+  response. Return up to five common gaps, whether more exist and the oldest
+  observation time. No individual breakdown, titles, addresses or calendar
+  labels enter the reply. Gaps can reveal schedules and answers can remain in
+  room history. `reading_test/group-check-includes-the-requester`
   A person may download one listed occurrence or the displayed schedule
   as an iCalendar snapshot. Export only visible titles and times. Private
   details remain masked, all-day ends stay exclusive, and an occurrence
@@ -329,8 +344,9 @@ added there.
   same account and permission. Removing access here, changing identity or permission,
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
   A private mail sync (R13) or a personal or team calendar (R11) can use a matching
-  read connection by separate approval. Personal gap checks need their own
-  approval tied to that calendar view. Revocation needs no confirmation.
+  read connection by separate approval. Gap checks for My assistants and each
+  shared room need independent approvals tied to that calendar view. Revocation
+  needs no confirmation.
   Each real reply (E9) still needs its own review and separate sending permission.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
@@ -624,6 +640,9 @@ file would be exported from, so every part of the tree has a place in the text:
   remembers does not depend on that. `reading_test/an-assistant-follows-the-discussion`
 * **E2** In a shared room only a mention starts an assistant in a thread, whatever its **Answers** setting
   says. In **My assistants** plain text does too. `session_test/a-thread-asks-as-its-room-does`
+  In the desktop composer, an explicit `/ask @assistant` may name other
+  room members in the question. Ordinary mixed mentions stay room posts.
+  `session_test/direct-assistant-is-explicit`
 * **E3** In the thread of a proposal a request makes a new version, so it always needs a mention. Anything
   else there is a comment and starts nothing. `session_test/a-thread-asks-as-its-room-does`
 * **E4** A proposal is discussed in the thread of the request that it came from, if that made only this one.
