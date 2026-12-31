@@ -40,7 +40,7 @@
           observed (keep :observed views)
           events (->> sources
                       (mapcat (fn [[scope view]]
-                                (map #(assoc % field scope :id (pr-str [scope (:id %)])) (:events view))))
+                                (map #(assoc % field scope :id (pr-str [(or (:source-key view) scope) (:id %)])) (:events view))))
                       (sort-by (juxt :from :id)) (take 201) vec)]
       (if (every? :unavailable? views)
         {:unavailable? true :sources labels}
@@ -180,7 +180,7 @@
                         snapshot (try
                                    (if-let [{:keys [target revision]} (:approval state)]
                                      (let [observe ((:transport external-accounts) target revision allowed?)]
-                                       (observe (dissoc selection :connection :label :account :revision) start))
+                                       (observe (select-keys selection [:calendar :private? :titles? :room-calls?]) start))
                                      (from-file selection start))
                                    (catch Exception _ nil))]
                     (locking fence
@@ -193,15 +193,26 @@
                 (swap! states assoc-in path {:id id :approval approval :selection selection :task task})
                 (notify! path)
                 {:changed true}))
+            (additional [room actor account]
+              (for [[_ k :as path] (paths room)
+                    :when (and (vector? k) (= [actor account] (take 2 k)) (nth k 2 nil))
+                    :let [state (current path)] :when state]
+                state))
             (settings [actor]
               (locking fence
                 (not-empty
                   (group-by :room
                     (concat
-                      (for [[[room _ :as path] {:keys [account revision connection label]}] (personal actor)
+                      (for [[[room _ :as path] {:keys [account revision connection label calendar-list?]}] (personal actor)
                             :let [state (current path)]]
                         (merge {:room room :account account :revision revision :label label
                                 :password? (not (contains? (:reviewers host) actor))}
+                               (when calendar-list?
+                                 {:calendar-list? true
+                                  :additional (mapv (fn [{:keys [selection id snapshot]}]
+                                                      (assoc (select-keys selection [:choice :name])
+                                                             :sharing id :observed (:observed snapshot)))
+                                                    (additional room actor account))})
                                (select-keys connection [:address :provider])
                                (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])})))
                       (for [room (keys selections)
@@ -226,26 +237,69 @@
                                    {:action "team-calendar-v1" :room-id room :label label
                                     :room (org/title @organization (parse-uuid room))
                                     :readers (org/room-people @organization (parse-uuid room))})})))
-            (personal-change! [actor live? {:keys [room account revision stop confirm] :as data}]
+            (discover [actor live? {:keys [room account revision]}]
+              ;; Only a verified connection in this person's home can list.
+              ;; Resolve again on selection. Keep provider IDs on the server.
               (let [path [room [actor account]]
+                    approved (fn []
+                               (locking fence
+                                 (when (and revision (live?) (not @stopped))
+                                   (let [item (get (into {} (personal actor)) path)]
+                                     (when (and (:calendar-list? item) (= revision (:revision item)))
+                                       (basis path item))))))
+                    plan (approved)]
+                (when plan
+                  (let [allowed? #(= plan (approved))
+                        list! ((:transport external-accounts) (:target plan) revision allowed?)
+                        rows (list!)
+                        counts (frequencies (map :name rows))]
+                    (when (allowed?)
+                      (mapv (fn [{:keys [calendar name]}]
+                              (let [key (str (hasch/uuid [account calendar]))]
+                                {:calendar calendar :source-key key
+                                 :choice (str (hasch/uuid [revision key name]))
+                                 :name (if (> (counts name) 1) (str name " · " (subs key 0 8)) name)}))
+                            rows))))))
+            (enable! [actor live? {:keys [room account revision confirm]} option]
+              (let [primary [room [actor account]]
+                    path (if option [room [actor account (:choice option)]] primary)
                     prepare! (fn []
-                               (when-let [selection (get (into {} (personal actor)) path)]
-                                 (let [approval (basis path selection)]
+                               (when-let [base (get (into {} (personal actor)) primary)]
+                                 (let [selection (if option
+                                                   (assoc (merge base option) :label (str (:name option) " · " (:label base)))
+                                                   base)
+                                       approval (basis path selection)]
                                    (when (and (live?) (not @stopped) revision
                                               (= revision (:revision selection) (:revision approval))
-                                              (not (current path)))
+                                              (not (current path))
+                                              (or (nil? option)
+                                                  (not-any? #(= (:calendar option) (get-in % [:selection :calendar]))
+                                                            (additional room actor account))))
                                      {:selection selection :approval approval
                                       :display (assoc (select-keys (:connection selection) [:address :provider])
                                                       :action "personal-calendar-v1" :room-id room
-                                                      :calendar (:calendar selection))}))))]
+                                                      :calendar (:calendar selection) :label (:label selection))}))))]
+                (review/personal! host actor confirm prepare! #(start! path (:approval %) (:selection %)))))
+            (personal-change! [actor live? {:keys [room account choice stop discover?] :as data}]
+              (let [fields (set (keys (dissoc data :confirm)))
+                    path [room (cond-> [actor account] choice (conj choice))]]
                 (cond
-                  (and stop (= #{:room :account :stop} (set (keys data))))
+                  (and stop (= (cond-> #{:room :account :stop} choice (conj :choice)) (set (keys data))))
                   (locking fence
                     (if (and (live?) (= stop (:id (current path))))
                       (do (clear! path) (notify! path) {:changed true})
                       {:error :changed}))
-                  (= #{:room :account :revision} (set (keys (dissoc data :confirm))))
-                  (review/personal! host actor confirm prepare! #(start! path (:approval %) (:selection %)))
+                  (= #{:room :account :revision} fields)
+                  (enable! actor live? data nil)
+                  (or (and (true? discover?) (= #{:room :account :revision :discover?} (set (keys data))))
+                      (and (string? choice) (= #{:room :account :revision :choice} fields)))
+                  (if-let [options (try (discover actor live? data) (catch Exception _ nil))]
+                    (if discover?
+                      {:choices (mapv #(select-keys % [:choice :name]) options)}
+                      (if-let [option (some #(when (= choice (:choice %)) %) options)]
+                        (enable! actor live? data option)
+                        {:error :changed}))
+                    {:error :unavailable})
                   :else {:error :invalid})))
             (team-change! [actor live? {:keys [room label revision stop] :as data}]
               (let [path [room label]]
@@ -268,7 +322,9 @@
                           :when (or (string? key) (= actor (first key)))
                           :let [state (current path)] :when state]
                       [(if (string? key) key (get-in state [:selection :label]))
-                       (project (:snapshot state) interval at)])))))
+                       (cond-> (project (:snapshot state) interval at)
+                         (get-in state [:selection :source-key])
+                         (assoc :source-key (get-in state [:selection :source-key])))])))))
             (visible [path]
               (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]

@@ -223,32 +223,63 @@
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
         room-mirrors))))
 
-(defn- personal-calendar [room {:keys [account address revision password? sharing observed]} reply dispatch!]
-  (let [target {:room room :account account}]
-    (el/div {:class "memory-links" :key account}
+(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional]}
+                           reply dispatch!]
+  (let [target {:room room :account account}
+        request (assoc target :revision revision)
+        pending? (boolean (:pending reply))
+        choices (when (= revision (:revision reply)) (:choices reply))
+        shown (set (map :choice additional))
+        stop (fn [data sharing observed text]
+               (el/div {}
+                 (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
+                                           "Waiting for a complete calendar update."))
+                 (el/button {:class "thread-action" :disabled pending?
+                             :on-click #(dispatch! [:room-calendar (assoc data :stop sharing)])} text)))]
+    (el/div {:class "memory-links connections" :key (str account revision)}
       (el/h3 {} (str "Personal calendar · " address))
       (el/p {:class "team-note"}
-        (str "Show your primary calendar in My assistants and Timelines. "
-             "Only you see it. Private and confidential events show as Busy. "
+        (str "Only you see these events in My assistants and Timelines. Private and confidential events show as Busy. "
              "Refreshes every five minutes, even after sign-out, until you stop or the host restarts."))
+      (el/strong {} "Primary calendar")
       (if sharing
-        (el/div {}
-          (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
-                                    "Waiting for a complete calendar update."))
-          (el/button {:class "thread-action" :disabled (boolean (:pending reply))
-                      :on-click #(dispatch! [:room-calendar (assoc target :stop sharing)])}
-            "Stop personal calendar"))
-        (el/form {:class "settings-rename" :key revision
+        (stop target sharing observed "Stop personal calendar")
+        (el/form {:class "settings-rename"
                   :on-submit (fn [e]
                                (.preventDefault e)
-                               (dispatch! [:room-calendar (settings/confirmation e (assoc target :revision revision))]))}
+                               (dispatch! [:room-calendar (settings/confirmation e request)]))}
           (when password? (settings/confirm-password))
-          (el/button {:type "submit" :disabled (boolean (:pending reply))} "Show my calendar")))
-      (when (:pending reply)
-        (el/p {:role "status"} (cond sharing "Stopping…" password? "Confirming…" :else "Confirm on your paired terminal.")))
+          (el/button {:type "submit" :disabled pending?} "Show my calendar")))
+      (mapv (fn [{:keys [name choice sharing observed]}]
+              (el/div {:key choice}
+                (el/strong {} name)
+                (stop (assoc target :choice choice) sharing observed (str "Stop showing " name)))) additional)
+      (when calendar-list?
+        (el/div {}
+          (el/button {:class "thread-action" :disabled pending?
+                      :on-click #(dispatch! [:room-calendar (assoc request :discover? true)])}
+            (if choices "Refresh calendar list" "Find other calendars"))
+          (when choices
+            (let [available (filterv #(not (shown (:choice %))) choices)]
+              (if (seq available)
+                (el/form {:class "settings-rename"
+                          :on-submit (fn [e]
+                                       (.preventDefault e)
+                                       (let [choice (.get (js/FormData. (.-currentTarget e)) "choice")]
+                                         (dispatch! [:room-calendar (settings/confirmation e (assoc request :choice choice))])))}
+                  (el/element :select {:name "choice" :aria-label "Additional calendar" :required true}
+                    (el/element :option {:value ""} "Choose a calendar…")
+                    (options (mapv (juxt :choice :name) available) nil))
+                  (when password? (settings/confirm-password))
+                  (el/button {:type "submit" :disabled pending?} "Show selected calendar"))
+                (el/p {:role "status"} "No other readable calendars found."))))))
+      (when pending?
+        (el/p {:role "status"} (cond (:discover? reply) "Finding calendars…" password? "Updating…"
+                                     :else "Confirm on your paired terminal if prompted.")))
       (when (:error reply)
-        (el/p {:role "alert"} (if (= :login (:error reply)) "Check your Simmis password."
-                                "Could not change your calendar. Check the account in Personal settings."))))))
+        (el/p {:role "alert"} (cond (= :login (:error reply)) "Check your Simmis password."
+                                   (:discover? reply) "Could not list calendars. Check the account in Personal settings."
+                                   :else "Could not change your calendar. Check the account or refresh the calendar list."))))))
 
 (defn- team-calendar [room calendar calendar-reply dispatch!]
   (when-let [{:keys [provider address calendar label titles? room-calls? revision sharing observed needs-terminal?]} calendar]

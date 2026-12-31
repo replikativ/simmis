@@ -61,6 +61,15 @@
         (.waitFor process)
         (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
 
+(deftest calendar-read-consent
+  (let [client (connection/client {:permission :calendar-read :client-id "calendar" :client-secret "test"})
+        template ((:for-person client) (str (random-uuid)))
+        offer ((:for-address template) "me@example.invalid")]
+    (is (= ["openid" "email" "https://www.googleapis.com/auth/calendar.events.readonly"
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly"]
+           (second (:binding offer))))
+    (is (:calendar-list? offer))))
+
 (deftest team-calendar-follows-changes
   (with-provider "calendar"
     (fn [fetch advance! id _]
@@ -70,6 +79,7 @@
             now (:from (period/coordinates {:date day}))
             refresh #(google-calendar/observe fetch selection now)
             snapshot (atom (refresh))]
+        (is (= [{:calendar id :name "Team"}] (google-calendar/calendars fetch)))
         (#'server/with-server
           (fn [post port]
             (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))

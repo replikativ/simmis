@@ -100,7 +100,7 @@
                 #(do (check (valid?) :unavailable) token)))
 
 (defn calendar-reader [token valid?]
-  (fixed-reader "https://www.googleapis.com" #"/calendar/v3/calendars/[a-zA-Z0-9._%~-]+/events"
+  (fixed-reader "https://www.googleapis.com" #"/calendar/v3/(?:calendars/[a-zA-Z0-9._%~-]+/events|users/me/calendarList)"
                 #(do (check (valid?) :unavailable) token)))
 
 (defn workspace-check! [token permission]

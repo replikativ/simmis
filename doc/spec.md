@@ -165,8 +165,13 @@ added there.
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
   `room_calendar_test/busy-weeks-stay-bounded`
   In My assistants, the owner can show a connected account's primary calendar
-  privately. Confirm each account separately with the current password or the
-  paired terminal (R16). Only the owner's desktop Timelines can include it.
+  and discover additional readable calendars privately. Discovery returns names
+  and choices bound to the account revision. Check the provider list again on
+  selection and refresh. Confirm each calendar independently with the current
+  password or the paired terminal (R16). Only the owner's desktop Timelines can
+  include it. A personal choice never creates a shared team calendar.
+  `room_calendar_test/discover-readable-calendars`, `room_calendar_test/secondary-calendar-rechecks-visibility`,
+  `workspace_google_test/calendar-read-consent`
   It never enters room history, agent context, MCP or the shared calendar
   offers. Show private and confidential events as Busy. Stop, disconnect,
   loss of the grant or host restart ends the private view.

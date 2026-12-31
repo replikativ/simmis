@@ -384,11 +384,14 @@
                       location (if calendar?
                                  [:enquiries :calendar-replies (:room x) (or (:account x) (:label x))]
                                  [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))])]
-                  (swap! state assoc-in location {:pending true})
+                  (swap! state assoc-in location (cond-> {:pending true} (:discover? x) (assoc :discover? true)))
                   ((if calendar? (:calendar! transport) (:source! transport)) session x
                    (fn [reply]
                      (when (= session (:token @link))
-                       (swap! state assoc-in location (select-keys reply [:error]))
+                       (swap! state assoc-in location
+                              (if (and calendar? (:discover? x))
+                                (assoc (select-keys reply [:error :choices]) :revision (:revision x) :discover? true)
+                                (select-keys reply [:error])))
                        (when (:room reply)
                          (dispatch! [:layout :open (layout/pane :room (:room reply))]))))))
                 :conversation-source

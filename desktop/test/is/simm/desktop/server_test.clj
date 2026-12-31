@@ -1578,6 +1578,7 @@
 
 (deftest personal-calendar-belongs-to-my-assistants
   (let [opened (promise)
+        listing (atom [{:name "Design" :calendar "provider-secret-id"}])
         login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
         home #(some (fn [r] (when (:personal? r) (:id r))) (:directory (%1 "/observe" %2 {})))
         view #(get-in (%1 "/observe" %2 {:activity %3}) [:activity :data :schedule])]
@@ -1613,6 +1614,20 @@
             (is (:error (post "/room-calendar" ada (assoc start :room (home post eve)))))
             (is (:error (post "/room-calendar" eve (assoc start :confirm "second admin"))))
             (is (:error (post "/room-calendar" ada (assoc start :calendar "other"))))
+            (let [find! (assoc data :discover? true)
+                  found (post "/room-calendar" ada find!)
+                  other (assoc start :choice (get-in found [:choices 0 :choice]))]
+              (is (= ["Design"] (mapv :name (:choices found))))
+              (is (not (str/includes? (pr-str (choices)) "Design")))
+              (is (not (str/includes? (pr-str found) "provider-secret-id")))
+              (is (:error (post "/room-calendar" eve find!)))
+              (is (:error (post "/room-calendar" ada (assoc find! :revision "old"))))
+              (is (:error (post "/room-calendar" ada (assoc other :choice "provider-secret-id"))))
+              (is (= :login (:error (post "/room-calendar" ada (dissoc other :confirm)))))
+              (let [saved @listing]
+                (reset! listing [])
+                (is (:error (post "/room-calendar" ada other)))
+                (reset! listing saved)))
             (is (not (realized? opened)))
             (if (Boolean/getBoolean "simmis.test.room-mail")
               (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
@@ -1644,6 +1659,13 @@
               (let [events (:events (view post ada scope))]
                 (is (= #{"ada@example.invalid" "work@example.invalid"} (set (map :calendar-label events))))
                 (is (= 2 (count (distinct (map :id events))))))
+              (let [choice (get-in (post "/room-calendar" ada (assoc data :discover? true)) [:choices 0 :choice])
+                    extra (assoc start :choice choice)]
+                (is (:error (post "/room-calendar" ada (assoc extra :account (:account work) :revision (:revision work)))))
+                (is (:changed (post "/room-calendar" ada extra)))
+                (is (:error (post "/room-calendar" ada extra)))
+                (is (nil? (view post eve scope)))
+                (is (nil? (:schedule (post "/command" ada scope)))))
               (remove! data)
               (is (= ["work@example.invalid"] (mapv :calendar-label (:events (view post ada scope)))))
               (remove! work))
@@ -1661,16 +1683,19 @@
               (fn [address]
                 (merge base
                   {:address address
-                   :personal-calendar "primary" :binding 1 :callback-state identity
+                   :personal-calendar "primary" :calendar-list? true :binding 1 :callback-state identity
                    :begin (fn [_ state] {:url state})
                    :complete! (fn [& _] {:subject address :credential "private"})
                    :open! (fn [_ _]
                             {:subject address
-                             :transport (fn [selection now]
-                                          (deliver opened selection)
-                                          {:observed now :from (- now 864000000) :until (+ now 864000000)
-                                           :events [{:id "one" :title "Personal appointment"
-                                                     :from now :until (+ now 60000)}]})})})))]))})))
+                             :transport (fn
+                                          ([] @listing)
+                                          ([selection now]
+                                           (deliver opened selection)
+                                           {:observed now :from (- now 864000000) :until (+ now 864000000)
+                                            :events [{:id "one" :title (if (= "primary" (:calendar selection))
+                                                                          "Personal appointment" "Design review")
+                                                      :from now :until (+ now 60000)}]}))})})))]))})))
 
 (deftest private-external-permissions
   (let [answer (atom (constantly "")) calls (atom []) saved (atom nil)
