@@ -27,8 +27,14 @@
 
 (defn- post-id [command] (hasch/uuid [:is.simm.desktop.operations/post command]))
 
+(defn- settled-id [control command]
+  (let [id (post-id command)]
+    ;; Until publication, absence from the durable store proves nothing.
+    (require! (not (d/pending-post? control id)) :unavailable)
+    id))
+
 (defn message [control command]
-  (speaker/lookup-message control (post-id command)))
+  (speaker/lookup-message control (settled-id control command)))
 
 (defn- pinned-checklist [state id]
   (let [install (get-in state [:receipts (str id)])]
@@ -204,7 +210,7 @@
 (defn comment!
   "A room-visible review comment never dispatches an agent, even with @mentions."
   [{:keys [control notify! discuss!]} actor command {review :id} text]
-  (let [id (post-id command)
+  (let [id (settled-id control command)
         thread (discuss! review)
         parent (speaker/lookup-message control (parse-uuid thread))]
     (speaker/ensure-post! control
@@ -264,7 +270,33 @@
         (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
       [first-post])))
 
-(defn post! [{:keys [control notify! guide state members decide-attention]} actor {:keys [command text reply]}]
+(defn- finish-post! [ticket ^java.util.concurrent.Semaphore slots notify!]
+  ;; A disconnected waiter cannot cancel the physical write. Keep its slot
+  ;; until the outcome is known and wake observers only then.
+  (let [interrupted? (volatile! false)]
+    (try
+      (loop []
+        (when (try @ticket false
+                   (catch InterruptedException _
+                     (vreset! interrupted? true)
+                     true))
+          ;; Distinguish an interrupted wait from a stored exception.
+          (if (realized? ticket) @ticket (recur))))
+      (finally
+        (.release slots)
+        ;; Waking current members reads the organization and can block.
+        ;; Restore a cancelled wait only after that read has finished.
+        (try (notify!)
+             (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))))
+
+(defn- admit-plain! [control post ^java.util.concurrent.Semaphore slots after-admission! notify!]
+  (require! (.tryAcquire slots) :busy)
+  (let [ticket (try (d/admit-post! control post)
+                    (catch Throwable t (.release slots) (throw t)))]
+    (after-admission! #(finish-post! ticket slots notify!))))
+
+(defn post! [{:keys [control notify! guide state members decide-attention post-slots after-admission!]}
+              actor {:keys [command text reply]}]
   (let [id (post-id command)
         prior (message control command)
         sender (keyword actor)
@@ -290,12 +322,15 @@
           post (if (seq targets)
                  (d/with-recipients post (cond-> (conj targets :team) (= to :guide) (conj :guide)))
                  post)]
-      (try
-        (when-not prior (d/post! control post))
-        ;; Sending again what has been changed since does not start anything.
-        (when-not (get-in @state [:changed (str id)]) (deliver! control guide @state post))
-        {:receipt {:command command :message (str id)}}
-        (finally (notify!))))))
+      (if (and after-admission! post-slots (nil? prior) (nil? reply) (= :team to)
+               (empty? targets) (empty? mentions) (empty? audience))
+        (admit-plain! control post post-slots after-admission! notify!)
+        (try
+          (when-not prior (d/post! control post))
+          ;; Sending again what has been changed since does not start anything.
+          (when-not (get-in @state [:changed (str id)]) (deliver! control guide @state post))
+          (finally (notify!))))
+      {:receipt {:command command :message (str id)}})))
 
 (defn- timeline-row? [chat row]
   (and (:message/id row) (= chat (:db/id (:message/chat row)))

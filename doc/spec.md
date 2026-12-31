@@ -94,7 +94,18 @@ added there.
 * **R3** One reaches a Memory by owning it, or in a room that has it attached to read, to
   propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
 * **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
-  Who gets access back does not get back what was refused. A simulation that somebody watches checks every two seconds.
+  Who gets access back does not get back what was refused.
+  A plain message is admitted when the room accepts its exact content and place
+  in the log under the current grant. Its write may finish after withdrawal.
+  This grants no right to read the result, retry, reply or start a Run. Each
+  further action checks current access. Replies, mentions, addressed deliveries
+  and review comments stay on the synchronous path. The server acknowledges
+  success only after publication. A retry while the outcome is unknown keeps
+  the same command id. At most 64 plain posts per desk can await publication
+  outside admission. A full desk refuses new plain posts without queuing.
+  `server_test/withdrawal-while-a-plain-post-commits`,
+  `scenarios_test/interrupting-the-waiter-keeps-the-booked-slot`
+  A simulation that somebody watches checks every two seconds.
   Reconnecting retires the earlier connection. Pending admission and actions still waiting to enter
   the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
@@ -1597,7 +1608,7 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 
 | Rule | Theorem | Tied to the code by |
 |---|---|---|
-| R4 | `dispatch-requires-authority` | No test |
+| R4 | `dispatch-requires-authority` | `server_test/withdrawal-while-a-plain-post-commits` covers admission and later publication. |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
 | V7 | `same-prefix` | `server_test/workspace-reads-an-acknowledged-prefix` tests the read order and the gap at publication |

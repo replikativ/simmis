@@ -767,7 +767,7 @@
           (run actor mcp)))
       :else
       (respond
-        (ops/with-room-openings!
+        (ops/with-completions!
           (fn []
             (locking fence
               (when-let [{:keys [actor mcp]} (active host token)]

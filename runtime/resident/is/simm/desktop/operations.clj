@@ -1416,29 +1416,35 @@
   (when-let [room (some #(when (= id (:id %)) %) (organization/rooms @organization))]
     (open! (-> room (update :id str) (update :memory str) (update :owner str)))))
 
-(def ^:private ^:dynamic *openings* nil)
+(def ^:private ^:dynamic *completions* nil)
 
-(defn with-room-openings!
-  "Run f with its normal session and authorization fence. Once it leaves
-   that fence, let the committed room's owner take it for admission. No
-   authorization or organization writes move to that second step."
-  ([f] (with-room-openings! f {:error :unavailable}))
+(defn- collecting? []
+  ;; Futures inherit bindings but must own their own completions.
+  (identical? (:owner *completions*) (Thread/currentThread)))
+
+(defn- after-admission! [finish]
+  (if (collecting?)
+    (vswap! (:calls *completions*) conj finish)
+    (finish)))
+
+(defn with-completions!
+  "The caller owns the outer authorization fence inside f. Finish admitted
+   work after f leaves the fence, before checking the session for delivery.
+   Even a failed response must drain every admitted write."
+  ([f] (with-completions! f {:error :unavailable}))
   ([f unavailable]
-   (let [openings (volatile! [])
-         result (binding [*openings* {:calls openings :owner (Thread/currentThread)}] (f))]
-     (try
-       (doseq [open! @openings] (open!))
-       result
-       ;; The receipt is durable. Only recovery may retry admission. Return
-       ;; through the same session and directory checks as a successful reply.
-       (catch Exception _ unavailable)))))
+   (let [calls (volatile! [])
+         failed? (volatile! false)
+         result (try
+                  (binding [*completions* {:calls calls :owner (Thread/currentThread)}] (f))
+                  (finally
+                    (doseq [finish @calls]
+                      (try (finish)
+                           (catch Exception _ (vreset! failed? true))))))]
+     (if @failed? unavailable result))))
 
 (defn- finish-opening! [host id]
-  (let [finish #(try (open-room! host id) (finally ((:notify! host))))]
-    ;; A future inherits dynamic bindings, but owns a different command.
-    (if (identical? (:owner *openings*) (Thread/currentThread))
-      (vswap! (:calls *openings*) conj finish)
-      (finish))))
+  (after-admission! #(try (open-room! host id) (finally ((:notify! host))))))
 
 (defn- narrows?
   "Whether a change to an attachment only takes rights away. That never waits
@@ -1572,6 +1578,7 @@
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> (assoc target ::submission (::submission host))
+                        (= op :post) (assoc :after-admission! after-admission!)
                         (= op :workspace) (assoc ::capture-latest (::capture-latest host)
                                                  :workspace-view (partial workspace-view host actor))
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
@@ -1761,6 +1768,7 @@
     (if (contract/valid? (contract/object {:command contract/id-field} [:command]) args)
       (recover! host actor op args)
       {:error :invalid})
+    (and (= op :post) (not (collecting?))) (with-completions! #(invoke-room! host actor op args))
     :else (invoke-room! host actor op args)))
 
 (defn capture-workspace
@@ -2027,6 +2035,7 @@
           delivery (delivery/owner state)
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                 :post-slots (java.util.concurrent.Semaphore. 64)
                  :room-id room-id :native-id memory :history-pages (atom []) :latest-page (volatile! (atom nil)) :member-list (atom nil) :delivery delivery
                  :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]

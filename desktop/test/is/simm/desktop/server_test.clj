@@ -10,6 +10,7 @@
             [jsonista.core :as json]
             [konserve.metrics :as store-metrics]
             [dvergr.system.db :as system]
+            [dvergr.runtime.bus :as bus]
             [dvergr.channels.telegram :as bot]
             [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram-connection]
@@ -292,6 +293,66 @@
           (is @committed?)
           (is (= :changed (:error reply)))
           (is (nil? (get-in (read! a) [:loaded a :chat]))))))))
+
+(deftest withdrawal-while-a-plain-post-commits
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+              invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+              {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+              room (get-in (command :create-room {:title "In flight"}) [:receipt :id])
+              scope {:room room :person actor}
+              desk ((:lookup @hosted) room)
+              bus (:bus (:control desk))
+              ^java.util.concurrent.Semaphore slots (:post-slots desk)
+              available (.availablePermits slots)
+              cmd {:op :post :room room :command (str (random-uuid)) :text "Already admitted"}
+              send! #(post "/command" token %)
+              texts #(mapv :text (get-in (post "/observe" owner {:rooms [room]}) [:loaded room :chat]))
+              entered (promise) resume (promise)
+              append @#'bus/durable-statuses]
+          (is (:receipt (command :add-member scope)))
+          (with-redefs-fn
+            {#'bus/durable-statuses
+             (fn [b msgs]
+               (when (and (identical? bus b) (deliver entered true))
+                 (is (true? (deref resume 30000 false))))
+               (append b msgs))}
+            (fn []
+              (let [poster (future (send! cmd))]
+                (try
+                  (is (true? (deref entered 10000 false)))
+                  (is (= (dec available) (.availablePermits slots)))
+                  ;; Reusing a command cannot race the first write, claim
+                  ;; success for different text, or dispatch a speaker.
+                  (is (= :unavailable (:error (send! cmd))))
+                  (is (= :unavailable (:error (send! (assoc cmd :text "@guide help")))))
+                  (is (= :unavailable (:error (send! (assoc (dissoc cmd :text) :op :receipt)))))
+                  (is (empty? (texts)))
+                  (is (:receipt (command :remove-member scope)))
+                  (is (= :denied (:error (send! cmd))))
+                  (is (not (realized? poster)))
+                  (finally (deliver resume true)))
+                (is (= :changed (:error (deref poster 10000 nil)))))))
+          (is (= available (.availablePermits slots)))
+          (is (= [(:text cmd)] (texts)))
+          (is (= :denied (:error (send! cmd))))
+          (is (:receipt (command :add-member scope)))
+          (is (:receipt (send! cmd)))
+          (is (= :conflict (:error (send! (assoc cmd :text "@guide help")))))
+          (is (= [(:text cmd)] (texts)))
+          (let [next-post (assoc cmd :command (str (random-uuid)) :text "Retry after failure")]
+            (with-redefs-fn {#'bus/durable-statuses (fn [b msgs]
+                                                      (if (identical? bus b) (repeat (count msgs) :failed)
+                                                          (append b msgs)))}
+              #(is (= :unavailable (:error (send! next-post)))))
+            (is (= available (.availablePermits slots)))
+            (is (= [(:text cmd)] (texts)))
+            (is (:receipt (send! next-post)))
+            (is (= [(:text cmd) (:text next-post)] (texts))))))
+      {:test-host hosted})))
 
 (deftest observing-while-access-changes
   (with-server
