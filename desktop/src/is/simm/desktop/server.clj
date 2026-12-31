@@ -1022,8 +1022,8 @@
         (with-open [service (:service calendars)]
           ;; The runtime binds Run tools before desktop services start. Only
           ;; the team projection may be installed here, never desktop-events.
-          (let [reader (:team-events host)]
-            (reset! reader (:events calendars))
+          (let [reader (:team-gaps host)]
+            (reset! reader (:gaps calendars))
             (try (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)
                  (finally (reset! reader nil))))))
       (serve-ready! host port ready!))))

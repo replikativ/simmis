@@ -344,6 +344,9 @@
                     (team-change! actor live? data)))
        :version (fn [room] (locking fence (into [] (keep visible) (paths room))))
        :events (partial events nil)
+       :gaps (fn [room request]
+               (locking fence
+                 (period/calendar-gaps request (partial events nil room) #(fresh? % (now)))))
        :desktop-events events
        :service (reify java.io.Closeable
                   (close [_]

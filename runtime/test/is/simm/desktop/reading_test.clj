@@ -7,6 +7,7 @@
             [is.simm.desktop.asking-test :as asking]
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.period :as period]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.scripted :as scripted]))
 
@@ -136,16 +137,19 @@
       (change! sam {:ask "room"})
       (let [seen (atom []) calls (atom [])
             request {:from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z" :minutes 30}]
-        (reset! (:team-events host)
-                (fn [id {:keys [from until]}]
+        (reset! (:team-gaps host)
+                (fn [id input]
                   (swap! calls conj id)
-                  {:observed 1000 :events [{:title "Confidential" :from (+ from 3600000) :until until}]}))
+                  (period/calendar-gaps input
+                    (fn [{:keys [from until]}]
+                      {:observed 1000 :events [{:title "Confidential" :from (+ from 3600000) :until until}]})
+                    (constantly true))))
         (scripted/with-model*
           (fn [{:keys [step results]}]
             (case step
               0 (scripted/tool-call "simmis_calendar_gaps" request 0)
               1 (scripted/tool-call "simmis_calendar_gaps" (assoc request :room "elsewhere") 0)
-              2 (do (reset! (:team-events host) nil)
+              2 (do (reset! (:team-gaps host) nil)
                     (scripted/tool-call "simmis_calendar_gaps" request 0))
               (do (reset! seen results) "Done")))
           #(ask! kim "Find an hour"))

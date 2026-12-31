@@ -1012,10 +1012,9 @@
                   (let [{:keys [initiator hired? turn]} (authority/run-scope host control-id run-id)]
                     (require! (and (not run) (not hired?) (not (:maintenance turn))
                                    (can? (room-host host room) initiator :read)) :denied)
-                    (period/calendar-gaps input
-                      (fn [interval]
-                        (when-let [events (some-> host :team-events deref)]
-                          (events room interval)))))))
+                    (if-let [gaps (some-> host :team-gaps deref)]
+                      (gaps room input)
+                      {:status :unknown}))))
               :room-db
               ;; Only the SCI path above supplies a Run. It has already
               ;; checked the live assignment, initiator and execution policy.
