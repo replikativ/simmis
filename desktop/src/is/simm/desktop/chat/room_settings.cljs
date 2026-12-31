@@ -109,7 +109,7 @@
                 (when (and manage? model active (= policy "contextual"))
                   (el/div {}
                     (mapv (fn [[setting label confirmation]]
-                            (let [enabled? (boolean (get assignment setting (= :listen setting)))]
+                            (let [enabled? (get assignment setting true)]
                               (el/element :label {:key setting :class "assignment-setting"}
                                 (el/span {} label)
                                 (el/input {:type "checkbox" :checked enabled? :disabled (boolean waiting)
@@ -120,8 +120,11 @@
                                                                                    :policy policy setting (not enabled?))])))}))))
                           [[:listen "Reads the conversation"
                                     (str "Give " handle " the latest of this room's conversation with each request? It goes to the provider of its model, up to about 20,000 tokens each time. This starts a fresh conversation.")]
-                                   [:compact "Compact long runs"
-                                    "Allow additional calls to the same model to summarize long runs using the room budget? This starts a fresh conversation."]])))
+                           [:compact "Summarize long Runs"
+                            "Allow the same model to summarize earlier steps using the Run’s budget?"]])
+                    (el/element :small {} (if (:compact assignment)
+                                            "Near its context limit, the same model can summarize earlier steps using the Run’s budget."
+                                            "The Run stops if its next step no longer fits the model’s context."))))
                 (when (and manage? model active (= policy "contextual") (not (:personal? model)))
                   (el/div {}
                     (choice {:label "Who can ask" :agent handle :value (or ask "owner") :waiting waiting
@@ -223,19 +226,35 @@
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
         room-mirrors))))
 
-(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional]}
+(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional gap-grant]}
                            reply dispatch!]
   (let [target {:room room :account account}
         request (assoc target :revision revision)
         pending? (boolean (:pending reply))
         choices (when (= revision (:revision reply)) (:choices reply))
         shown (set (map :source-key additional))
-        stop (fn [data sharing observed text]
-               (el/div {}
-                 (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
-                                           "Waiting for a complete calendar update."))
-                 (el/button {:class "thread-action" :disabled pending?
-                             :on-click #(dispatch! [:room-calendar (assoc data :stop sharing)])} text)))]
+        active (fn [data sharing observed grant text]
+                 (el/div {:key sharing}
+                   (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
+                                             "Waiting for a complete calendar update."))
+                   (if grant
+                     (el/div {}
+                       (el/p {:class "team-note"} "Your assistants can check gaps on this calendar.")
+                       (el/button {:class "thread-action" :disabled pending?
+                                   :on-click #(dispatch! [:room-calendar (assoc data :stop-gaps grant)])}
+                         "Stop availability checks"))
+                     (el/details {:class "room-source"}
+                       (el/summary {} "Let my assistants check availability")
+                       (el/p {:class "team-note"}
+                         "When you ask in My assistants, the model can see gaps across calendars you allow. Event details stay private. Answers may remain in your history after you stop.")
+                       (el/form {:class "settings-rename"
+                                 :on-submit (fn [e]
+                                              (.preventDefault e)
+                                              (dispatch! [:room-calendar (settings/confirmation e (assoc data :allow-gaps sharing))]))}
+                         (when password? (settings/confirm-password))
+                         (el/button {:type "submit" :disabled pending?} "Allow availability checks"))))
+                   (el/button {:class "thread-action" :disabled pending?
+                               :on-click #(dispatch! [:room-calendar (assoc data :stop sharing)])} text)))]
     (el/div {:class "memory-links connections" :key (str account revision)}
       (el/h3 {} (str "Personal calendar · " address))
       (el/p {:class "team-note"}
@@ -243,17 +262,17 @@
              "Refreshes every five minutes, even after sign-out, until you stop or the host restarts."))
       (el/strong {} "Primary calendar")
       (if sharing
-        (stop target sharing observed "Stop personal calendar")
+        (active target sharing observed gap-grant "Stop personal calendar")
         (el/form {:class "settings-rename"
                   :on-submit (fn [e]
                                (.preventDefault e)
                                (dispatch! [:room-calendar (settings/confirmation e request)]))}
           (when password? (settings/confirm-password))
           (el/button {:type "submit" :disabled pending?} "Show my calendar")))
-      (mapv (fn [{:keys [name choice sharing observed]}]
+      (mapv (fn [{:keys [name choice sharing observed gap-grant]}]
               (el/div {:key choice}
                 (el/strong {} name)
-                (stop (assoc target :choice choice) sharing observed (str "Stop showing " name)))) additional)
+                (active (assoc target :choice choice) sharing observed gap-grant (str "Stop showing " name)))) additional)
       (when calendar-list?
         (el/div {}
           (el/button {:class "thread-action" :disabled pending?
@@ -290,7 +309,7 @@
         (str "All current and future readers see "
              (if titles? "times and event titles" "busy times")
              (when room-calls? " and links to room calls")
-             " in Timelines. Private events show only busy times. Sharing continues after sign-out until stopped or this host restarts."))
+             " in Timelines. Room assistants can find gaps in shared calendars. Private events show only busy times. Sharing continues after sign-out until stopped or this host restarts."))
       (when sharing
         (el/p {:role "status"} (if observed
                                  (str "Last updated " (.toLocaleString (js/Date. observed)))

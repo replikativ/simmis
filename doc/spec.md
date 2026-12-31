@@ -142,8 +142,14 @@ added there.
   selected GitHub repository. `git_exchange_test/github-credential-lifetime`,
   `git_exchange_test/personal-github-access`
 * **R11** The room calendar works without a connected account. Day, Monday through
-  Sunday week, month and year use the same UTC interval for recorded messages,
-  published journal pages and authorized scheduled checks. Weeks use daily pages.
+  Sunday week, month and year use one interval in the selected time zone for
+  recorded messages, timed events and authorized scheduled checks. Default to
+  UTC. Timelines can switch to the browser's named zone, including across room
+  filters and message pages. Resolve both midnights independently. Published
+  journal pages and all-day events keep their written dates in every zone.
+  Weeks use daily pages. A skipped date keeps its civil entries and has
+  no timed activity. `temporal_test/local-calendar-boundaries`,
+  `temporal_test/skipped-date-keeps-navigation`, `conversation_test/public-window-and-addressed-replay`
   `temporal_test/weeks-cross-month-and-year-boundaries`, `upkeep_test/scheduled-wiki-uses-published-neighborhood`
   Timelines opens across readable rooms (P5). The calendar combines their
   events, visible checks and a bounded page of messages. Each item keeps its
@@ -158,14 +164,32 @@ added there.
   An event never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.
-  Week by hour uses the same visible schedule and UTC boundaries. Show
-  concurrent events side by side, split events across midnight and keep
+  Week by hour uses the same visible schedule and selected zone. Split timed
+  blocks at clock changes and keep occurrence times intact for downloads.
+  Within each date the agenda orders timed events by instant, including
+  through a repeated hour. `room_calendar_test/local-dates-and-clock-changes`,
+  `room_calendar_test/agenda-keeps-chronology`
+  Show concurrent events side by side, split events across midnight and keep
   all-day dates separate. A selection opens the corresponding day.
   `room_calendar_test/weekly-event-columns`, `workspace_google_test/team-calendar-follows-changes`
   End times are exclusive. All-day dates stay fixed. Timed events can also show
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
   `room_calendar_test/busy-weeks-stay-bounded`
+  A room assistant may look for gaps of at least a requested duration in
+  its own room's shared calendars. Recheck the requesting person's read
+  access and sharing on each call. Exclude helpers, maintenance and personal
+  calendars. Missing, expired or incomplete coverage means unknown. Every
+  listed event blocks time. A gap implies neither personal availability nor
+  a reservation. `reading_test/a-room-assistant-looks-for-gaps`, `temporal_test/only-complete-schedules-have-gaps`
+  Both team and personal checks accept either one interval of up to 24 hours
+  with explicit offsets (UTC results) or working hours across up to seven
+  dates in a named zone (local results with offsets). Select weekdays
+  explicitly or default to Monday through Friday. End dates are exclusive.
+  Resolve each day's boundaries independently. Reject skipped or repeated
+  boundaries. All-day events block their listed dates in the search zone.
+  Require complete coverage across the search before returning any gaps.
+  Report the oldest observation time in UTC. `temporal_test/working-hours-follow-local-dates`
   In My assistants, the owner can show a connected account's primary calendar
   and discover additional readable calendars privately. Discovery returns names
   and choices bound to the account revision. Check the provider list again on
@@ -175,9 +199,18 @@ added there.
   include it. A personal choice never creates a shared team calendar.
   `room_calendar_test/discover-readable-calendars`, `room_calendar_test/secondary-calendar-rechecks-visibility`,
   `workspace_google_test/calendar-read-consent`
-  It never enters room history, agent context, MCP or the shared calendar
-  offers. Show private and confidential events as Busy. Stop, disconnect,
-  loss of the grant or host restart ends the private view.
+  Personal event data never enters room history, agent context, MCP or the
+  shared calendar offers. Show private and confidential events as Busy.
+  For each displayed calendar, a separate decision under R16 can allow gap
+  checks by the owner's assistants in My assistants. Only an owner request
+  there may select personal scope. Exclude helpers and automatic work. Check
+  current grants at use. Compute across only those calendars, separately from
+  team calendars. Return up to five gaps per query, an indication
+  of further gaps and the oldest observation time. Missing, partial or stale
+  coverage gives no answer. The model sees these results and they can remain
+  in history. Revoking checks leaves the private view intact. Stopping the view,
+  disconnecting, losing the grant or restarting the host ends both permissions.
+  `reading_test/personal-gaps-use-the-home-owner`,
   `server_test/personal-calendar-belongs-to-my-assistants`
   A person may download one listed occurrence or the displayed schedule
   as an iCalendar snapshot. Export only visible titles and times. Private
@@ -298,7 +331,8 @@ added there.
   same account and permission. Removing access here, changing identity or permission,
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
   A private mail sync (R13) or a personal or team calendar (R11) can use a matching
-  read connection by separate approval.
+  read connection by separate approval. Personal gap checks need their own
+  approval tied to that calendar view. Revocation needs no confirmation.
   Each real reply (E9) still needs its own review and separate sending permission.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
@@ -816,6 +850,14 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
+  If a Run started with an empty Memory and somebody saved first, the Run can
+  propose new files on that revision. Every file must have a new path that
+  conflicts with no file or folder. If any path conflicts or the tree cannot
+  be read, all the work stays private.
+  The proposal identifies the Run and the revision used for review. If acceptance
+  succeeded but its reply was lost, retrying after reopening the Memory returns
+  the same decision and revision. `acceptance_test/a-run-that-started-empty-needs-independent-additions`,
+  `helper_review_test/two-writers-in-one-memory`
   The incoming pack byte limit applies to each upload. Acceptance transfers the
   combined proposal without applying that limit again. Within one store a proposal
   can share chunks, and each new blob still counts toward the object limit.
@@ -1023,6 +1065,16 @@ the others follow. An organization is such a room together with the rooms that f
   can report its exit and the observed contents of named files separately. These
   observations grant no rights and certify no proposal. The Run can complete even
   if a command failed. `run_tools_test/a-run-checks-the-command-and-its-files-separately`
+* **A13** During a long assistant Run, Dvergr may summarize older completed steps
+  using the Run's model and budget. This is on by default for direct requests,
+  threads and one-off model requests. The owner can turn it off for an assistant
+  without starting a new conversation. The preview and the Run record the choice.
+  Summaries change neither room posts nor what the assistant may read. If the next
+  step still cannot fit, the Run stops. Wiki upkeep and reviewed programs keep
+  their own rules.
+  `run_money_test/long-direct-run-compacts-on-its-own-route-and-wallet`,
+  `runs_test/summaries-can-be-disabled-without-starting-a-new-conversation`,
+  `runs_test/focused-thread-dispatch`
 
 ## Money
 
@@ -1031,7 +1083,9 @@ the others follow. An organization is such a room together with the rooms that f
   available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
-  `asking_test/a-room-has-its-own-limit`
+  For a settled Run with helpers, the owner sees the total including helpers and the coordinator's
+  own charge separately. The total comes from the ledger even when the helper list is shortened.
+  `asking_test/a-room-has-its-own-limit`, `run_money_test/the-room-pays-for-the-coordinator-and-its-helpers`
 * **M3** Admins see how much of an allowance was used, and not in which rooms.
   `credit_test/admins-set-the-limits`
 * **M4** An entry in a book never changes. It can be reversed by a second one. Agents read a
@@ -1129,7 +1183,9 @@ is called a simulation in Simmis becomes a use of these.
   A Run can measure supplied still images and combine them with shapes on a
   bounded canvas or texture sheet. It gets the digest and dimensions of each
   input and the output. These operations cannot open files or URLs. Only the
-  existing workspace permissions let it save the bytes.
+  existing workspace permissions let it save the bytes. A Run can ask for the estimated
+  hold for a picture before sending it to a model. A quote neither reserves funds nor
+  guarantees admission. An unknown estimate never means free.
   `art_test/compose-in-the-runs-interpreter`, `art_test/jpeg-and-input-bounds`,
   `art_test/a-webp-still-goes-into-a-png`, `art_test/check-the-pixel-budget-before-decoding`
   `run_tools_test/a-run-can-replay-the-picture-recipe`

@@ -126,10 +126,17 @@ def show(tty, review):
         print("Private and confidential events show as Busy. Refresh every five minutes after sign-out too.", file=tty)
         print("Stop in room settings or restart the host.", file=tty)
         return "Type SHOW to start your personal calendar", "SHOW"
+    if review["action"] == "personal-gaps-v1":
+        for name in ("provider", "address", "calendar", "label", "room-id"):
+            field(name, review[name])
+        print("Let models in My assistants see gaps across calendars you allow, without event details.", file=tty)
+        print("Answers can remain in history. Stop in room settings or restart the host.", file=tty)
+        return "Type ALLOW to include this calendar in availability checks", "ALLOW"
     if review["action"] == "team-calendar-v1":
         for name in ("provider", "address", "calendar", "label", "room", "room-id", "readers"):
             field(name, review[name])
         print("Show busy times in Timelines for everyone listed and all future readers.", file=tty)
+        print("Room assistants can find gaps in shared calendars. Answers may remain in room history.", file=tty)
         if review.get("titles?"):
             print("Include event titles except for private and confidential events.", file=tty)
         if review.get("room-calls?"):

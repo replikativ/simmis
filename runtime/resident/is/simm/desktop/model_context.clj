@@ -25,7 +25,7 @@
   "What an agent works with in its workspace: files (its own and the room's
    Memories under /memories), a shell over the same files, and its REPL."
   #{:read-file :write-file :edit-file :glob :grep :shell :clojure-eval :suggest-automation :simmis-wiki :simmis-memory-knowledge :simmis-book
-    :simmis-chat :simmis-action :simmis-world :simmis-simulation})
+    :simmis-chat :simmis-calendar-gaps :simmis-action :simmis-world :simmis-simulation})
 
 (defn separate?
   "Whether a Run works in a workspace of its own that ends with it, not in the
@@ -65,7 +65,9 @@
   [model]
   (if (registry/supports? model :vision)
     (str "\nLook at a picture, photo or scan with clojure_eval: (vision/describe \"path/to/picture.png\" {:model \"" model
-         "\" :prompt \"what you need to know\"}). It answers in text and costs a model call. "
+         "\" :prompt \"what you need to know\" :max-tokens 1024}). It answers in text and costs a model call. "
+         "Inspect ordinary images directly at the detail you need. Use simmis.art/compose for a crop or overview when useful. "
+         "For batches, costly calls or tight budgets, you can compare (vision/estimate path opts) results in one REPL call. Look for :reservation-microdollars and :fits-wallet? when available. "
          "An attached simmis:memory/<id>/<generation>/<revision>/<path> is the file /memories/<id>/<path>, with %2F for / and %20 for a space. "
          "Never say what a picture shows without looking at it. Show a picture of a Memory in a reply or note with ![[path]].\n")
     "\nYour model cannot see pictures. Say so if a request depends on one.\n"))

@@ -16,13 +16,18 @@
 
 (defn project [snapshot interval now]
   (if (fresh? snapshot now)
-    (let [start (max (:from interval) (:from snapshot))
-          end (min (:until interval) (:until snapshot))
-          events (take 201 (filter #(and (< (:from %) end) (> (:until %) start)) (:events snapshot)))]
+    (let [{:keys [from until civil-from civil-until]} interval
+          day-start (or civil-from from) day-end (or civil-until until)
+          visible? (fn [event]
+                     (let [date? (:all-day? event)]
+                       (< (max (:from snapshot) (:from event) (if date? day-start from))
+                          (min (:until snapshot) (:until event) (if date? day-end until)))))
+          events (take 201 (filter visible? (:events snapshot)))]
       {:observed (:observed snapshot)
        :remaining-ms (- max-age-ms (- now (:observed snapshot)))
-       :partial? (or (> (count events) 200) (> start (:from interval)) (< end (:until interval)))
-       :events (if (< start end) (vec (take 200 events)) [])})
+       :partial? (or (> (count events) 200) (< (min from day-start) (:from snapshot))
+                     (> (max until day-end) (:until snapshot)))
+       :events (vec (take 200 events))})
     {:unavailable? true}))
 
 (defn combine
@@ -73,16 +78,16 @@
 (defn overview
   "The desktop supplies the current directory, never an authority from the
    browser. Read each room through the ordinary calendar operation."
-  [read-room allowed {:keys [rooms date level] :or {level "week"}}]
+  [read-room allowed {:keys [rooms date level zone] :or {level "week" zone "UTC"}}]
   (if-not (and (vector? rooms) (every? (set allowed) rooms) (= rooms (vec (distinct rooms)))
                (or (nil? date) (and (string? date) (re-matches #"[0-9]{4}-[0-9]{2}-[0-9]{2}" date)))
                (#{"day" "week" "month" "year"} level))
     {:error :invalid}
-    (let [interval (try (period/coordinates {:date date :level level})
+    (let [interval (try (period/coordinates {:date date :level level :zone zone})
                         (catch clojure.lang.ExceptionInfo _ nil))]
       (if-not interval
         {:error :invalid}
-        (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level})]) rooms)
+        (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level :zone zone})]) rooms)
               entries (fn [field]
                         (->> parts (mapcat (fn [[room part]] (map #(assoc % :room room) (field part))))
                              (sort-by (juxt :time :room :id)) (take 31) vec))
@@ -215,12 +220,13 @@
                                 :password? (not (contains? (:reviewers host) actor))}
                                (when calendar-list?
                                  {:calendar-list? true
-                                  :additional (mapv (fn [{:keys [selection id snapshot]}]
+                                  :additional (mapv (fn [{:keys [selection id snapshot gap-grant]}]
                                                       (assoc (select-keys selection [:choice :source-key :name])
-                                                             :sharing id :observed (:observed snapshot)))
+                                                             :sharing id :observed (:observed snapshot) :gap-grant gap-grant))
                                                     (additional room actor account))})
                                (select-keys connection [:address :provider])
-                               (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])})))
+                               (when state {:sharing (:id state) :gap-grant (:gap-grant state)
+                                            :observed (get-in state [:snapshot :observed])})))
                       (for [room (keys selections)
                             [_ label :as path] (team-paths room)
                             :let [{:keys [connection] :as selection} (get-in selections path)]
@@ -286,10 +292,32 @@
                                                       :action "personal-calendar-v1" :room-id room
                                                       :calendar (:calendar selection) :label (:label selection))}))))]
                 (review/personal! host actor confirm prepare! #(start! path (:approval %) (:selection %)))))
-            (personal-change! [actor live? {:keys [room account choice stop discover?] :as data}]
+            (allow-gaps! [actor live? path sharing confirm]
+              (review/personal! host actor confirm
+                (fn []
+                  (when-let [{:keys [id selection approval gap-grant]} (current path)]
+                    (when (and (live?) (:private? selection) (= id sharing) (nil? gap-grant))
+                      {:sharing id :approval approval
+                       :display (merge (select-keys (:connection selection) [:address :provider])
+                                       (select-keys selection [:calendar :label])
+                                       {:action "personal-gaps-v1" :room-id (first path)})})))
+                (fn [_]
+                  (swap! states assoc-in (conj path :gap-grant) (str (random-uuid)))
+                  (notify! path)
+                  {:changed true})))
+            (personal-change! [actor live? {:keys [room account choice stop discover? allow-gaps stop-gaps] :as data}]
               (let [fields (set (keys (dissoc data :confirm)))
                     path [room (cond-> [actor account] choice (conj choice))]]
                 (cond
+                  (and (string? allow-gaps)
+                       (= (cond-> #{:room :account :allow-gaps} choice (conj :choice)) fields))
+                  (allow-gaps! actor live? path allow-gaps (:confirm data))
+                  (and (string? stop-gaps)
+                       (= (cond-> #{:room :account :stop-gaps} choice (conj :choice)) (set (keys data))))
+                  (locking fence
+                    (if (and (live?) (= stop-gaps (:gap-grant (current path))))
+                      (do (swap! states update-in path dissoc :gap-grant) (notify! path) {:changed true})
+                      {:error :changed}))
                   (and stop (= (cond-> #{:room :account :stop} choice (conj :choice)) (set (keys data))))
                   (locking fence
                     (if (and (live?) (= stop (:id (current path))))
@@ -331,6 +359,16 @@
                        (cond-> (project (:snapshot state) interval at)
                          (get-in state [:selection :source-key])
                          (assoc :source-key (get-in state [:selection :source-key])))])))))
+            (personal-times [actor room interval]
+              ;; No team sources or desktop event metadata in this projection.
+              (when (= room (str (org/home @organization (parse-uuid actor))))
+                (let [at (now)]
+                  (combine :calendar-label
+                    (for [[_ k :as path] (paths room)
+                          :when (and (vector? k) (= actor (first k)))
+                          :let [state (current path)] :when (:gap-grant state)]
+                      [(:id state) (update (project (:snapshot state) interval at) :events
+                                           #(mapv (fn [event] (select-keys event [:from :until :all-day?])) %))])))))
             (visible [path]
               (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]
@@ -344,6 +382,13 @@
                     (team-change! actor live? data)))
        :version (fn [room] (locking fence (into [] (keep visible) (paths room))))
        :events (partial events nil)
+       :gaps (fn [room person request]
+               (locking fence
+                 (let [read (if person (partial personal-times person room) (partial events nil room))
+                       result (period/calendar-gaps request read #(fresh? % (now)))]
+                   (if (and person (> (count (:gaps result)) 5))
+                     (assoc result :gaps (vec (take 5 (:gaps result))) :more? true)
+                     result))))
        :desktop-events events
        :service (reify java.io.Closeable
                   (close [_]

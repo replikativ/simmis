@@ -8,6 +8,7 @@
             [is.simm.desktop.incident :as incident]
             [replikativ.metrics :as metrics]
             [dvergr.agent.program :as program]
+            [dvergr.agent.run :as run]
             [dvergr.room.operation :as operation]
             [dvergr.resource.statement :as statement]
             [dvergr.agent.workspace :as ws]
@@ -292,8 +293,17 @@
   "A Run can finish before the answer reaches the journal. Report the
    durable execution and its debit independently of answer publication."
   [room id result]
-  (let [facts (harness/receipt room id)]
-    (merge {:settled? false} result (statement/plain (dissoc facts :run)))))
+  (let [{:keys [run settled?] :as facts} (harness/receipt room id)
+        ;; A receipt covers the coordinator's own wallet. Read the ledger once
+        ;; at settlement for the total, including nested and discarded helpers.
+        ;; The bounded tree shown in the UI can omit some of them.
+        family (when (and settled? run (seq (run/runs room {:parent-run-id run :limit 1})))
+                 (statement/subtree room run))]
+    (merge {:settled? false} result
+           (statement/plain
+            (cond-> (dissoc facts :run)
+              (:subtree-charged family) (assoc-in [:accounting :family-charged] (:subtree-charged family))
+              (pos? (:subtree-unpaid family 0)) (assoc :usage-incomplete? true))))))
 
 (defn- result! [{:keys [state control] :as host} id result]
   (phase! host id :record)
@@ -428,17 +438,17 @@
                                        (partial maintenance/journal-links
                                         (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))))
                                      change)
-                            prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
-                        (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
+                            prior (when-not seed (get-in @state [:submitted [workspace memory]]))
+                            _ (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
+                            writes (memory-fs/written change (:revision (or seed prior) basis))]
                         (merge change
-                               {:ran (programs/ran (parse-uuid run) memory)
-                                :files (memory-fs/written change (:revision (or seed prior) basis))}
+                               {:ran (programs/ran (parse-uuid run) memory) :files writes}
                                (cond seed {:from {:oid (:tip revision-plan)}
                                            (if (:stack revision-plan) :builds-on :proposal) (:review revision-plan)}
                                      prior (let [{[{:keys [proposal oid] :as mine}] true others false} (group-by #(= actor (:actor %)) (:by prior))]
                                              (assoc (if mine {:from {:oid oid :onto basis} :proposal proposal} {:from {:revision basis}})
                                                     :others others))
-                                     :else {:from {:revision basis}}))))
+                                     :else {:from {:revision (memory-fs/first-proposal-basis change writes)}}))))
             changes (into [] (filter (comp seq :files)) changes)
             _ (check (<= (count changes) 8) :limit)
             answer (when maintenance
@@ -811,9 +821,11 @@
         (check (nil? (get-in @state [:trigger-run message])) :conflict))
       (context/prepare
        host (merge (if-let [from (:repair-from host)] (repair-plan s from request) request)
-                   (when direct
-                     (cond-> (direct-context @state a request)
-                       (:compact a) (assoc :compact true)))
+                   (when direct (direct-context @state a request))
+                   ;; Bind the same policy for direct, threaded and one-off
+                   ;; requests. Wiki upkeep and reviewed programs run separately.
+                   (when-not (or (:maintenance request) (:workflow request))
+                     (select-keys a [:compact]))
                    (select-keys a [:persona :handle])
                    (when-not open? {:closed-records? true})
                    ;; What agents keep began with this owner, see `change-hands!`.

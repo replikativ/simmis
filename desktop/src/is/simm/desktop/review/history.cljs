@@ -314,7 +314,7 @@
                  (select! {:source :calendar :room room :rooms ids
                            :cursor (when (= source :calendar)
                                      (merge (when overview? {:level "week"})
-                                            (select-keys cursor [:date :level])
+                                            (select-keys cursor [:date :zone :level])
                                             (select-keys result [:date :level])))}))
         choices (cond-> [[:calendar "Calendar"] [:messages "Messages"]]
                   (seq (:memories desk)) (conj [:timeline "Memory revisions"])

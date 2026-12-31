@@ -306,7 +306,7 @@
           (with-model
             (fn [{:keys [model task]}]
               (swap! calls conj model)
-              (if (= task "compute")
+              (if (str/ends-with? (or task "") "compute")
                 (let [n (swap! steps inc)]
                   (if (<= n 3)
                     (tool-call "clojure_eval" {:code (str "(+ 40 " n ")")} 1)
@@ -315,15 +315,55 @@
             (open
               (fn [host call]
                 (is (:receipt (call :set-agent {:agent agent :basis 1 :command session
-                                                :route "rehearsal" :policy "contextual" :compact true})))
-                (let [id (get-in (call :ask-model (assoc request :text "compute" :direct session)) [:receipt :run])]
-                  (join! host 30000)
-                  (let [row (turn/receipt host id)]
-                    (is (= :completed (:status row)))
-                    (is (= (repeat 5 "scripted/rehearsal") @calls))
-                    (is (= 12 (:charged row)))
-                    (is (:settled? row))
-                    (is (= (- budget 12) (:microdollars (turn/view host (:owner host)))))))))))))))
+                                                :route "rehearsal" :policy "contextual"})))
+                (doseq [[summaries? n cost] [[true 5 12] [false 4 5]]]
+                  (when-not summaries?
+                    (is (:receipt (call :set-agent {:agent agent :basis (:agent-version (call :workspace {}))
+                                                    :policy "contextual" :command (uuid) :compact false}))))
+                  (reset! calls [])
+                  (reset! steps 0)
+                  (let [before (:microdollars (turn/view host (:owner host)))
+                        ask (assoc request :command (uuid) :text "compute" :direct session)
+                        id (get-in (call :ask-model ask) [:receipt :run])]
+                    (join! host 30000)
+                    (let [row (turn/receipt host id)]
+                      (is (= :completed (:status row)))
+                      (is (= summaries? (get-in row [:context :compact?])))
+                      (is (= (repeat n "scripted/rehearsal") @calls))
+                      (is (= cost (:charged row)))
+                      (is (:settled? row))
+                      (is (= (- before cost) (:microdollars (turn/view host (:owner host))))))))))))))))
+
+(deftest the-room-pays-for-the-coordinator-and-its-helpers
+  (fixture
+   (fn [open request]
+     (open
+      (fn [host call]
+        (let [code "(do (require '[dvergr.agent :as a])
+                        (let [team (a/make-agent (a/roster)
+                                     {:id :reader :tools #{} :sandbox #{}
+                                      :model-policy {:provider :is.simm.desktop.scripted/scripted
+                                                     :model \"scripted/rehearsal\"}
+                                      :program {:kind :llm :max-model-steps 1}})]
+                          (:run/status @(a/result (a/hire! team :reader
+                                         {:task \"read\" :resources {\"microUSD\" 1000000M}
+                                          :settlement :discard})))))"]
+          (with-model
+            (fn [{:keys [task step]}]
+              (cond
+                (= task "read") {:content "read" :usage {:input-tokens 0 :output-tokens 7}}
+                (zero? step) (tool-call "clojure_eval" {:code code} 2)
+                :else {:content "done" :usage {:input-tokens 0 :output-tokens 3}}))
+            (let [id (get-in (call :ask-model request) [:receipt :run])]
+              (join! host)
+              (let [row (turn/receipt host id)
+                    view (turn/view host (:owner host))]
+                (is (= :completed (:status row)))
+                (is (:settled? row))
+                (is (= 5 (:charged row)))
+                (is (= 12 (get-in row [:accounting :family-charged])))
+                (is (= 12 (get-in view [:runs 0 :accounting :family-charged])))
+                (is (= (- budget 12) (:microdollars view))))))))))))
 
 (deftest concurrent-helpers-can-have-a-larger-opening-hold
   (c/with-rooms {:peers ["Member"]}

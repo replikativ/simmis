@@ -15,6 +15,8 @@ commands:
       - checkout
       - run:
           name: Install Clojure CLI 1.12.0.1488
+          max_auto_reruns: 2
+          auto_rerun_delay: 5s
           command: |
             curl -fsSLO https://download.clojure.org/install/linux-install-1.12.0.1488.sh
             chmod +x linux-install-1.12.0.1488.sh

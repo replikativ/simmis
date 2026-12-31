@@ -72,14 +72,18 @@ run with:
 
 ```sh
 deploy/add-image.sh development              # Python, Node.js, Clojure, Java and a C compiler, 1.1 GB
-deploy/add-image.sh studio                   # Blender, FFmpeg, ImageMagick and Python
+deploy/add-image.sh studio                   # Blender, Blood, Clang, FFmpeg, ImageMagick and Python
 deploy/add-image.sh science my/image:latest  # any image of Docker that has Python 3
 docker compose restart simmis
 ```
 
 The owner of each room then [chooses one](room-agents.md#choose-an-image). The first command builds
 [`deploy/images/development`](../deploy/images/development/Dockerfile). The second builds
-[Studio](../deploy/images/studio/Dockerfile) and checks a Blender export. For your own, make another directory there.
+[Studio](../deploy/images/studio/Dockerfile), checks a Blender export and compiles, tests and runs a
+[Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.23) package as the user of room programs.
+The build downloads the pinned compiler and standard library for Linux x86-64 or ARM64 and checks
+the archive's SHA-256. On x86-64 the compiler needs an x86-64-v3 CPU. The room itself can stay
+[offline](room-agents.md#choose-an-image). For your own image, make another directory there.
 
 - **What counts of an image** is its files, its variables (`ENV`), and the labels `org.opencontainers.image.title` and
   `description`, which people see. Its user, its command and its ports do not. Programs always run as `nobody`.
@@ -584,7 +588,8 @@ CHROME_BIN=/usr/bin/chromium node scripts/check-meet.cjs deploy/meet/simmis.env 
 
 On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,
 which saves only the memory that programs changed, so keeping and copying them is fast and
-takes less disk. It is experimental. To go back to the official release, build with
+takes less disk. It is experimental. Finish running programs before upgrading simVisor.
+Checkpoints can only be restored by the build that saved them. To go back to the official release, build with
 `docker compose build --build-arg GVISOR_BUILD=official` and start again.
 Programs that ran are started anew after such a change. ARM64 always has the official release.
 

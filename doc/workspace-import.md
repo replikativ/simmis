@@ -63,12 +63,23 @@ copies and rotate it externally. The same file precautions apply to Drive below.
 
 Open **Timelines** and choose all rooms, a subset or one room. Week and Month show counts and open a day. The
 host refreshes every five minutes, fetching [expanded events](https://developers.google.com/workspace/calendar/api/v3/reference/events/list)
-for 31 past days, today and 90 future days. The grid uses UTC. Timed events also
+for 31 past days, today and 90 future days. The grid starts in UTC. Choose your local zone beside **Today**. Timed events also
 show local time when it differs. An [event](https://developers.google.com/workspace/calendar/api/v3/reference/events)
 needs an offset or a named zone that identifies one instant. All-day end dates
 are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a
 snapshot older than ten minutes stops serving events. A period shows at most
 200 entries and indicates partial coverage. No events enter the room journal.
+
+Ask a room assistant “Find a 45-minute gap in the team calendars between
+9 am and noon Pacific on January 4.” Its `simmis_calendar_gaps` tool checks up
+to 24 hours with explicit offsets. For a week, try “Find 45 minutes between
+9 and noon Vancouver time next week.” Working hours use a named time zone and
+cover up to seven dates, Monday through Friday by default. Every listed event
+blocks time. All-day dates use the working hours zone, or UTC for a single
+interval. Missing or partial coverage gives no answer.
+Only the gaps and observation time reach the assistant. Replies can remain in room
+history after sharing stops. Personal calendars stay private. Check with the people
+involved before booking.
 
 Both flags default to false. Events show as **Busy** unless titles are enabled.
 Private or confidential events always show as busy. With room calls enabled,

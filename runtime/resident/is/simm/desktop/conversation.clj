@@ -815,7 +815,7 @@
         chat (:db/id (dh/entity db [:room/slug (store/room-id->slug (:id control))]))
         cursor (when after (public-message db chat (parse-uuid after)))
         t (if cursor (inst-ms (:message/created-at cursor)) from)
-        _ (require! (and (or (not after) cursor) (<= from t (dec until))) :invalid)
+        _ (require! (or (not after) (and cursor (<= from t (dec until)))) :invalid)
         start (cond-> [:message/created-at (java.util.Date. t)]
                 cursor (conj (inc (:db/id cursor))))
         names (participants people @state)

@@ -1086,7 +1086,11 @@
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]
         (with-open [service (:service calendars)]
-          (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)))
+          ;; Bind only the gap calculation for Runs, never desktop-events.
+          (let [reader (:calendar-gaps host)]
+            (reset! reader (:gaps calendars))
+            (try (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)
+                 (finally (reset! reader nil))))))
       (serve-ready! host port ready!))))
 
 (defn- setting

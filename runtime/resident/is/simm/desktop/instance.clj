@@ -81,7 +81,8 @@
      (fn [file-conn]
       (branches/with-service file-conn (map str (organization/git-memories @organization))
        (fn [branches]
-        (let [base {:batches (batches/service path)
+        (let [base {:calendar-gaps (atom nil)
+                    :batches (batches/service path)
                     :worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
                     :organization organization :fence (Object.) :file-conn file-conn :branches branches
                     :existing-memory #(file-conn % :existing)

@@ -1672,8 +1672,14 @@
       (reset! status 400)
       (is (= {:retired? true} (open!))))))
 
+(defn- calendar-gaps [running room & [person]]
+  (let [now (java.time.Instant/ofEpochSecond (quot (System/currentTimeMillis) 1000))]
+    (@(:calendar-gaps @running) room person {:from (str (.minusSeconds now 120))
+                                 :until (str (.plusSeconds now 120)) :minutes 1})))
+
 (deftest a-room-calendar-needs-its-own-decision
   (let [room (str (random-uuid))
+        running (atom nil)
         answer (atom :id)
         opened (promise)
         release (promise)
@@ -1751,6 +1757,7 @@
             (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
             (is (nil? (settings post kim)))
             (is (= ["Design"] (mapv :title (:events (schedule post kim)))))
+            (is (= :complete (:status (calendar-gaps running room))))
             (is (not (re-find #"Scheduling|planning" (pr-str (schedule post kim)))))
             (testing "the schedule expires while assembling the rest of the timeline"
               (let [elapsed (atom 0) fresh? @#'calendar/fresh? project calendar/project]
@@ -1759,6 +1766,8 @@
                                                  (let [view (apply project args)]
                                                    (reset! elapsed 600001)
                                                    view))]
+                  (is (= {:status :unknown} (calendar-gaps running room)))
+                  (reset! elapsed 0)
                   (is (= :changed (:error (post "/command" kim request)))))))
             (reset! answer :id)
             (is (:changed (change ada (assoc data :label "Support"))))
@@ -1776,6 +1785,7 @@
             (is (:error (change kim {:room room :label "Design team" :stop (:sharing (settings post ada))})))
             (is (:changed (account! (assoc (select-keys (item) [:id :revision]) :action :remove))))
             (is (nil? (schedule post kim)))
+            (is (= {:status :unknown} (calendar-gaps running room)))
             (reset! answer :id)
             (connect!)
             (is (:error (change ada data)))
@@ -1802,8 +1812,18 @@
                                (is (= ["personal-calendar-v1" home "primary" "Scheduling"]
                                       ((juxt :action :room-id :calendar :address) review)))
                                id))
-              (is (:changed (change ada private)))))))
-      {:origin "https://desk.invalid" :authority "desk.invalid"
+              (is (:changed (change ada private)))
+              (let [current #(get-in (post "/observe" ada {}) [:settings :calendars home 0])
+                    invite {:room home :account (:account offer) :allow-gaps (:sharing (current))}]
+                (reset! answer (constantly ""))
+                (is (= :declined (:error (change ada (assoc invite :confirm "correct horse")))))
+                (reset! answer (fn [{:keys [review id]}]
+                                 (is (= ["personal-gaps-v1" home "primary" "Scheduling"]
+                                        ((juxt :action :room-id :calendar :address) review)))
+                                 id))
+                (is (:changed (change ada invite)))
+                (is (string? (:gap-grant (current)))))))))
+      {:test-host running :origin "https://desk.invalid" :authority "desk.invalid"
        :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :organization-id (random-uuid) :review-setup (paired answer)
        :calendar-setup (fn [conn] {room {"Design team" {:calendar "planning" :titles? true :connection (account conn)}
@@ -1822,7 +1842,8 @@
                   (is (nil? (schedule post ada)))))})))
 
 (deftest personal-calendar-belongs-to-my-assistants
-  (let [opened (promise)
+  (let [running (atom nil)
+        opened (promise)
         listing (atom [{:name "Design" :calendar "provider-secret-id"}])
         login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
         home #(some (fn [r] (when (:personal? r) (:id r))) (:directory (%1 "/observe" %2 {})))
@@ -1895,6 +1916,27 @@
               (is (= ["Personal appointment"] (mapv :title (:events (view post ada request)))))
               (is (nil? (view post eve request))))
             (is (nil? (:schedule (post "/command" ada scope))))
+            (let [actor (get-in (post "/observe" ada {}) [:settings :personal :id])
+                  check #(calendar-gaps running room actor)
+                  target (dissoc data :revision)
+                  grant (assoc target :allow-gaps (:sharing (choice)))
+                  allow! #(post "/room-calendar" ada (assoc grant :confirm "correct horse"))]
+              (is (= {:status :unknown} (check)))
+              (is (= :login (:error (post "/room-calendar" ada grant))))
+              (is (:error (post "/room-calendar" eve (assoc grant :confirm "second admin"))))
+              (is (:changed (allow!)))
+              (let [gaps (check)
+                    stop (assoc target :stop-gaps (:gap-grant (choice)))]
+                (is (= :complete (:status gaps)))
+                (is (= #{:status :observed :gaps} (set (keys gaps))))
+                (is (not (re-find #"Personal appointment|example.invalid" (pr-str gaps))))
+                (is (= {:status :unknown} (calendar-gaps running room)))
+                (is (:changed (post "/room-calendar" ada stop)))
+                (is (= {:status :unknown} (check)))
+                (is (= "Personal appointment" (get-in (view post ada scope) [:events 0 :title])))
+                (is (:changed (allow!)))
+                (is (:error (post "/room-calendar" ada stop)))
+                (is (= :complete (:status (check))))))
             (connect! "work@example.invalid")
             (let [work (first (filter #(= "work@example.invalid" (:address %)) (choices)))
                   remove! (fn [offer]
@@ -1913,16 +1955,67 @@
                     extra (assoc start :choice choice)]
                 (is (:error (post "/room-calendar" ada (assoc extra :account (:account work) :revision (:revision work)))))
                 (is (:changed (post "/room-calendar" ada extra)))
-                (is (:error (post "/room-calendar" ada extra)))
+                (let [v (post "/observe" ada {})
+                      item (first (filter #(= (:account data) (:account %)) (get-in v [:settings :calendars room])))]
+                  (when-not (get-in item [:additional 0 :observed])
+                    (post "/observe" ada {:cursor (:cursor v)})))
+                (let [item (first (filter #(= (:account data) (:account %)) (choices)))
+                      secondary (first (:additional item))
+                      actor (get-in (post "/observe" ada {}) [:settings :personal :id])
+                      allow (assoc (select-keys extra [:room :account :choice :confirm])
+                                   :allow-gaps (:sharing secondary))
+                      now (java.time.Instant/ofEpochSecond (quot (System/currentTimeMillis) 1000))
+                      request {:from (str now) :until (str (.plusSeconds now 3600)) :minutes 1}
+                      check #(@(:calendar-gaps @running) room actor request)
+                      second? #(= "Design review" (get-in % [:events 0 :title]))
+                      project calendar/project]
+                  (is (nil? (:gap-grant secondary)))
+                  (is (:error (post "/room-calendar" ada (assoc allow :allow-gaps (:sharing item)))))
+                  (is (:changed (post "/room-calendar" ada allow)))
+                  (with-redefs [calendar/project
+                                (fn [snapshot interval t]
+                                  (if (second? snapshot) {:unavailable? true} (project snapshot interval t)))]
+                    (is (= {:status :unknown} (check))))
+                  ;; Monday's date blocks the early Tokyo window, even though
+                  ;; those hours fall on Sunday in UTC.
+                  (with-redefs [calendar/project
+                                (fn [snapshot _ t]
+                                  {:observed t
+                                   :events (if (second? snapshot)
+                                             [{:all-day? true :from 1799020800000 :until 1799107200000}]
+                                             [])})]
+                    (let [result (@(:calendar-gaps @running) room actor
+                                   {:from "2027-01-04" :until "2027-01-06" :minutes 30
+                                    :working_hours {:zone "Asia/Tokyo" :start "07:00" :end "09:00"}})]
+                      (is (= [["2027-01-05T07:00+09:00" "2027-01-05T09:00+09:00"]] (:gaps result)))))
+                  (with-redefs [calendar/project
+                                (fn [snapshot {:keys [from]} t]
+                                  {:observed t
+                                   :events (mapv (fn [i] (let [start (+ from (* 60000 i))]
+                                                           {:from start :until (+ start 60000)}))
+                                                 (if (second? snapshot) [1 5 9] [3 7 11]))})]
+                    (let [result (check)]
+                      (is (:more? result))
+                      (is (= 5 (count (:gaps result))))
+                      (is (= [(str now) (str (.plusSeconds now 60))] (first (:gaps result))))))
+                  (is (:changed (post "/room-calendar" ada (assoc (dissoc allow :allow-gaps :confirm)
+                                                                  :stop (:sharing secondary)))))
+                  (is (:error (post "/room-calendar" ada allow))))
+                ;; The fixture renames Design to Studio on the first refresh.
+                (let [fresh (get-in (post "/room-calendar" ada (assoc data :discover? true)) [:choices 0 :choice])]
+                  (is (:changed (post "/room-calendar" ada (assoc extra :choice fresh))))
+                  (is (:error (post "/room-calendar" ada (assoc extra :choice fresh)))))
                 (is (nil? (view post eve scope)))
                 (is (nil? (:schedule (post "/command" ada scope)))))
               (remove! data)
+              (is (= {:status :unknown}
+                     (calendar-gaps running room (get-in (post "/observe" ada {}) [:settings :personal :id]))))
               (is (= ["work@example.invalid"] (mapv :calendar-label (:events (view post ada scope)))))
               (remove! work))
             (is (nil? (choice)))
             (is (nil? (view post ada scope)))
             (is (:error (post "/room-calendar" ada start))))))
-      {:origin "https://desk.invalid" :authority "desk.invalid"
+      {:test-host running :origin "https://desk.invalid" :authority "desk.invalid"
        :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :organization-id (random-uuid)
        :account-setup
