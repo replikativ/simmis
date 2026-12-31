@@ -640,6 +640,9 @@ file would be exported from, so every part of the tree has a place in the text:
   remembers does not depend on that. `reading_test/an-assistant-follows-the-discussion`
 * **E2** In a shared room only a mention starts an assistant in a thread, whatever its **Answers** setting
   says. In **My assistants** plain text does too. `session_test/a-thread-asks-as-its-room-does`
+  In the desktop composer, an explicit `/ask @assistant` may name other
+  room members in the question. Ordinary mixed mentions stay room posts.
+  `session_test/direct-assistant-is-explicit`
 * **E3** In the thread of a proposal a request makes a new version, so it always needs a mention. Anything
   else there is a comment and starts nothing. `session_test/a-thread-asks-as-its-room-does`
 * **E4** A proposal is discussed in the thread of the request that it came from, if that made only this one.

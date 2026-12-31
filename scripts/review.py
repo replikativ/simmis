@@ -136,7 +136,7 @@ def show(tty, review):
         for name in ("provider", "address", "calendar", "label", "room", "room-id"):
             field(name, review[name])
         print("Allow current and future room members to ask assistants for common gaps including you.", file=tty)
-        print("No event details. Gaps may reveal your schedule and remain in room history.", file=tty)
+        print("No event details. Gaps may reveal your schedule, stay in room history and reach linked chats.", file=tty)
         print("Stop in My assistants, leave the room or restart the host to end access.", file=tty)
         return "Type SHARE to include this calendar in group availability checks", "SHARE"
     if review["action"] == "team-calendar-v1":

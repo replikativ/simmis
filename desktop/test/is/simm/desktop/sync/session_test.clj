@@ -233,6 +233,12 @@
       (is (= agent (pick text))))
     (doseq [text ["hey" "@var " "@var," "hey @var and @mira" "mail me@var please" "/help @var" "@var hi @mira" "@var @mira hi" "@various hey" "@guide hi"]]
       (is (nil? (pick text))))
+    (let [shared (assoc workspace :members [{:handle "@sam" :active true}])
+          ask #(session/direct-assistant shared {:text %} nil)]
+      (is (= agent (ask "/ask @var Find 45 minutes with @sam next week")))
+      (doseq [text ["@var find time with @sam" "/ask @sam ask @var" "/ask @var and @unknown"
+                    "/ask @var @sam" "/ask @var and @sam and @mira"]]
+        (is (nil? (ask text)))))
     (is (nil? (session/direct-assistant workspace {:text "@var hi"} "thread")))
     (is (nil? (session/direct-assistant workspace {:text "@var hi" :route "rehearsal"} nil)))
     (doseq [change [{:active false} {:policy "manual"} {:policy "mention"}]]

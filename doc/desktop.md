@@ -383,8 +383,9 @@ counts as busy, including all-day events on their listed dates. Calendars
 you left out can still have appointments. If an included calendar is stale
 or incomplete, the assistant cannot confirm a gap. This does not book a meeting.
 
-Choose **Stop availability checks** to keep a calendar visible only to you.
-Stopping the calendar itself also ends its availability checks.
+**Stop checks in My assistants** ends only private assistant checks. Any
+shared rooms you approved keep their access. Stopping the calendar itself
+ends both kinds of checks.
 
 ### Find time with other people
 
@@ -393,8 +394,10 @@ under a displayed calendar. Choose a room and confirm with your password or
 paired terminal. Each person does this for the same room and decides which
 calendars to include. You can leave personal assistant checks off.
 
-In that room, ask an assistant “Find 45 minutes with @sam next week between
-9 and noon Vancouver time.” Include up to nine other people by handle. The
+In that room, address your assistant explicitly. For example, if your
+assistant is Mira, type `/ask @mira Find 45 minutes with @sam next week
+between 9 and noon Vancouver time`. Check that the button says **Send to
+Mira**. Include up to nine other people by handle. The
 assistant checks you too and can see up to five common gaps. If anyone has
 no approved calendar or the schedule is incomplete, it cannot confirm a gap.
 It checks only the calendars each person included. This does not book a meeting.

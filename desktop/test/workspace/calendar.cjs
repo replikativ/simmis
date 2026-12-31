@@ -29,6 +29,13 @@ async function run() {
         await page.getByRole('link', {name:'My assistants', exact:true}).click();
         await button('Room settings').first().click();
       };
+      await page.getByRole('link', {name:'Operations', exact:true}).click();
+      const composer = page.getByLabel('Team message');
+      await composer.fill('@mira Find 45 minutes with @eve next week');
+      await button('Post message').waitFor();
+      await composer.fill('/ask @mira Find 45 minutes with @eve next week');
+      await button('Send to Mira').waitFor();
+      await composer.fill('');
       await settings();
       const card = page.locator('.memory-links').filter({hasText:'Personal calendar · ada@example.invalid'});
       await card.getByLabel('Confirm your Simmis password').fill('correct horse');
@@ -37,7 +44,7 @@ async function run() {
       await card.getByText('Let my assistants check availability', {exact:true}).click();
       await card.getByLabel('Confirm your Simmis password').fill('correct horse');
       await button('Allow availability checks').click();
-      await button('Stop availability checks').waitFor();
+      await button('Stop checks in My assistants').waitFor();
       await card.getByText('Share availability with a room', {exact:true}).click();
       await card.getByLabel('Room for availability').selectOption({label:'Operations'});
       await card.getByLabel('Confirm password for room availability').fill('correct horse');
@@ -46,7 +53,7 @@ async function run() {
       await stopGroup.waitFor();
       await stopGroup.click();
       await stopGroup.waitFor({state:'detached'});
-      await button('Stop availability checks').waitFor();
+      await button('Stop checks in My assistants').waitFor();
       await card.getByRole('button', {name:'Find other calendars'}).click();
       const extra = card.getByLabel('Additional calendar');
       await extra.selectOption({label:'Design'});
@@ -77,8 +84,8 @@ async function run() {
       await settings();
       await button('Stop showing Studio').click();
       await button('Stop showing Studio').waitFor({state:'detached'});
-      await button('Stop availability checks').click();
-      await button('Stop availability checks').waitFor({state:'detached'});
+      await button('Stop checks in My assistants').click();
+      await button('Stop checks in My assistants').waitFor({state:'detached'});
       await button('Stop personal calendar').click();
       await button('Show my calendar').waitFor();
       assert.deepEqual(errors, []);

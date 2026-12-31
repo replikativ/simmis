@@ -242,7 +242,7 @@
           (el/details {:class "room-source"}
             (el/summary {} "Share availability with a room")
             (el/p {:class "team-note"}
-              "Current and future members can ask the room’s assistants for common gaps with you. They must include their own calendars. Gaps can reveal your schedule and remain in room history. Event details stay private.")
+              "Current and future members can ask the room’s assistants for common gaps with you. They must include their own calendars. Gaps can reveal your schedule. Answers can stay in room history and reach linked chats. Event details stay private.")
             (el/form {:class "settings-rename"
                       :on-submit (fn [e]
                                    (.preventDefault e)
@@ -271,7 +271,7 @@
                        (el/p {:class "team-note"} "Your assistants can check gaps on this calendar.")
                        (el/button {:class "thread-action" :disabled pending?
                                    :on-click #(dispatch! [:room-calendar (assoc data :stop-gaps grant)])}
-                         "Stop availability checks"))
+                         "Stop checks in My assistants"))
                      (el/details {:class "room-source"}
                        (el/summary {} "Let my assistants check availability")
                        (el/p {:class "team-note"}

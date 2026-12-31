@@ -1665,6 +1665,9 @@
               (is (string? (:gap-grant (setting kim))))
               (is (:changed (allow kim)))
               (is (:error (change kim stop))))
+            (is (:changed (change kim {:stop-gaps (:gap-grant (setting kim))})))
+            (is (nil? (:gap-grant (setting kim))))
+            (is (= :complete (:status (shared))))
             (member! :remove-member)
             (member! :add-member)
             (is (= {:status :unknown} (shared)))
@@ -1736,9 +1739,14 @@
                 (reset! listing saved)))
             (is (not (realized? opened)))
             (if (Boolean/getBoolean "simmis.test.room-mail")
-              (let [_ (is (:receipt (post "/command" ada {:op :create-room :command shared :title "Operations"})))
-                    {:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
-                (is (zero? exit) err)
+              (let [command #(post "/command" ada (merge {:room shared :command (str (random-uuid))} %))]
+                (is (:receipt (post "/command" ada {:op :create-room :command shared :title "Operations"})))
+                (is (:receipt (command {:op :add-member :person (get-in invite [:receipt :id])})))
+                (is (:receipt (command {:op :add-agent :basis 0 :handle "mira" :name "Mira"
+                                        :persona "secretary" :policy "contextual"})))
+                (is (:receipt (command {:op :set-room-model :basis 0 :route "rehearsal"})))
+                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
+                  (is (zero? exit) err))
                 (is (nil? (view post ada scope))))
               (do (is (:changed (post "/room-calendar" ada start)))
                   (is (some? (deref opened 5000 nil)))
