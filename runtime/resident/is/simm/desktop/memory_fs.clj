@@ -17,6 +17,7 @@
             [dvergr.substrate.geschichte :as geschichte]
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
+            [geschichte.tree :as tree]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.git-exchange :as exchange]
             [is.simm.desktop.hidden :as hidden]
@@ -316,6 +317,25 @@
   [w {:keys [memory revision]} path]
   (with-current! {:workspace (private! w memory) :memory memory :revision revision}
     #(hidden/read-at % (parse-uuid revision) path)))
+
+(defn first-proposal-basis
+  "For a new proposal with no prior submission or seed. An empty Memory has
+   no common commit for a merge. If somebody saved first, use the published
+   snapshot pinned by review-input, only for independent additions."
+  [{:keys [basis before]} writes]
+  (if (not= "empty" basis)
+    basis
+    (let [head (files/head before)]
+      (when-not (= "empty" head)
+        ;; Include hidden files in the collision check.
+        (let [current (when-let [id (parse-uuid head)] (repo/tree-at before id))]
+          (run! tree/assert-path! (keys writes))
+          (when-not (and (map? current)
+                         (every? bytes? (vals writes))
+                         (not-any? #(contains? current %) (keys writes))
+                         (empty? (tree/prefix-conflicts (concat (keys current) (keys writes)))))
+            (throw (ex-info "Cannot prepare the Run on the first published revision" {:reason :stale})))))
+      head)))
 
 (defn written
   "Bytes by path since revision, nil for a removal. The published basis

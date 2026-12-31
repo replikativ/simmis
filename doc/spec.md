@@ -814,6 +814,14 @@ file would be exported from, so every part of the tree has a place in the text:
   version, one has to look at that first. The Memory may have changed elsewhere, and what was
   accepted is merged into it as it is now. `acceptance_test/acceptance-conformance`,
   `git_server_test/two-people-with-git-alone`
+  If a Run started with an empty Memory and somebody saved first, the Run can
+  propose new files on that revision. Every file must have a new path that
+  conflicts with no file or folder. If any path conflicts or the tree cannot
+  be read, all the work stays private.
+  The proposal identifies the Run and the revision used for review. If acceptance
+  succeeded but its reply was lost, retrying after reopening the Memory returns
+  the same decision and revision. `acceptance_test/a-run-that-started-empty-needs-independent-additions`,
+  `helper_review_test/two-writers-in-one-memory`
   The incoming pack byte limit applies to each upload. Acceptance transfers the
   combined proposal without applying that limit again. Within one store a proposal
   can share chunks, and each new blob still counts toward the object limit.
