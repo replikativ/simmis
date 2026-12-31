@@ -132,6 +132,13 @@ def show(tty, review):
         print("Let models in My assistants see gaps across calendars you allow, without event details.", file=tty)
         print("Answers can remain in history. Stop in room settings or restart the host.", file=tty)
         return "Type ALLOW to include this calendar in availability checks", "ALLOW"
+    if review["action"] == "group-gaps-v1":
+        for name in ("provider", "address", "calendar", "label", "room", "room-id"):
+            field(name, review[name])
+        print("Allow current and future room members to ask assistants for common gaps including you.", file=tty)
+        print("No event details. Gaps may reveal your schedule and remain in room history.", file=tty)
+        print("Stop in My assistants, leave the room or restart the host to end access.", file=tty)
+        return "Type SHARE to include this calendar in group availability checks", "SHARE"
     if review["action"] == "team-calendar-v1":
         for name in ("provider", "address", "calendar", "label", "room", "room-id", "readers"):
             field(name, review[name])

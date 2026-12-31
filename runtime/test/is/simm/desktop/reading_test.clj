@@ -190,3 +190,23 @@
         (is (str/includes? (str @seen) ":complete"))
         (is (str/includes? (str @seen) "2027-01-04T09:00-05:00"))
         (is (str/includes? (str @seen) "2027-01-05T12:00-05:00"))))))
+
+(deftest group-check-includes-the-requester
+  (with-team
+    (fn [{:keys [host room sam kim change! ask!]}]
+      (change! sam {:ask "room"})
+      (let [calls (atom [])
+            request {:from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z" :minutes 30}]
+        (reset! (:calendar-gaps host)
+                (fn [id person input]
+                  (swap! calls conj [id person (:with input)])
+                  {:status :unknown}))
+        (scripted/with-model*
+          (fn [{:keys [step]}]
+            (case step
+              0 (scripted/tool-call "simmis_calendar_gaps" (assoc request :scope "group" :with ["@sam"]) 0)
+              1 (scripted/tool-call "simmis_calendar_gaps" (assoc request :scope "group") 0)
+              2 (scripted/tool-call "simmis_calendar_gaps" (assoc request :with ["@sam"]) 0)
+              "Done"))
+          #(ask! kim "Find half an hour with @sam"))
+        (is (= [[room kim ["@sam"]]] @calls))))))

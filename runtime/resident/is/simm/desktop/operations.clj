@@ -1011,16 +1011,20 @@
                 (locking (:fence host)
                   (let [{:keys [initiator hired? turn]} (authority/run-scope host control-id run-id)
                         desk (room-host host room)
-                        personal? (= "personal" (:scope input))]
+                        personal? (= "personal" (:scope input))
+                        group? (= "group" (:scope input))]
+                    (require! (= group? (contains? input :with)) :invalid)
                     (require! (and (not run) (not hired?) (not (:maintenance turn))
                                    (can? desk initiator :read)) :denied)
-                    (when personal?
+                    (when (or personal? group?)
                       (require! (and (not (some turn [:activation :repair-parent :workflow]))
-                                     (= initiator (:owner desk) (:actor turn))
+                                     (= initiator (:actor turn))) :denied))
+                    (when personal?
+                      (require! (and (= initiator (:owner desk))
                                      (= room (str (organization/home @(:organization host) (access/id initiator)))))
                                 :denied))
                     (if-let [gaps (some-> host :calendar-gaps deref)]
-                      (gaps room (when personal? initiator) (dissoc input :scope))
+                      (gaps room (when (or personal? group?) initiator) (dissoc input :scope))
                       {:status :unknown}))))
               :room-db
               ;; Only the SCI path above supplies a Run. It has already

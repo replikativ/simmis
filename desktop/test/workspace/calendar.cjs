@@ -38,6 +38,15 @@ async function run() {
       await card.getByLabel('Confirm your Simmis password').fill('correct horse');
       await button('Allow availability checks').click();
       await button('Stop availability checks').waitFor();
+      await card.getByText('Share availability with a room', {exact:true}).click();
+      await card.getByLabel('Room for availability').selectOption({label:'Operations'});
+      await card.getByLabel('Confirm password for room availability').fill('correct horse');
+      await button('Share availability').click();
+      const stopGroup = button('Stop sharing availability with Operations');
+      await stopGroup.waitFor();
+      await stopGroup.click();
+      await stopGroup.waitFor({state:'detached'});
+      await button('Stop availability checks').waitFor();
       await card.getByRole('button', {name:'Find other calendars'}).click();
       const extra = card.getByLabel('Additional calendar');
       await extra.selectOption({label:'Design'});
