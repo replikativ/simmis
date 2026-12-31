@@ -137,6 +137,18 @@
       (run! :owner :attach :room room :memory shared :level :read)
       (is (not (can? :member :propose [:memory shared]))))))
 
+(deftest membership-agrees-with-the-room-at-each-value
+  (let [before @*conn*
+        _ (run! :owner :remove-member :room room :person (ids :member))
+        removed @*conn*
+        _ (run! :owner :add-member :room room :person (ids :member))]
+    (doseq [db [before removed @*conn*]
+            :let [parties (set (map :party/id (:room/parties (d/entity db [:room/id room]))))]
+            id (conj (vals ids) nil)]
+      (let [expected (boolean (and (org/active? db id) (parties id)))]
+        (is (= expected (org/can? db id :read [:room room])))
+        (is (= expected (org/can? db id :read [:memory native])))))))
+
 (deftest access-ends-with-membership
   (let [epoch #(org/access-revision @*conn* (ids :member))
         before (epoch)]

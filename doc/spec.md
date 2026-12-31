@@ -86,7 +86,9 @@ added there.
 
 * **R1** One function, `organization/can?`, says how people, rooms and Memories are related, and who
   may do what because of it. It denies what it does not know. Everything else that checks can only take
-  away from its answer. `organization_test/every-principal-action-and-resource`
+  away from its answer. A membership lookup must match both the room and the person at the same
+  database value. `organization_test/every-principal-action-and-resource`
+  `organization_test/membership-agrees-with-the-room-at-each-value`
 * **R2** Admins manage people. This gives them no way into a room or Memory.
   `organization_test/admins-cannot-reach-private-content`
 * **R3** One reaches a Memory by owning it, or in a room that has it attached to read, to
@@ -1277,8 +1279,9 @@ What makes a simulation something that others can build on:
   `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
 
 * **V7** A desktop refresh takes its wake cursor before reading. The server may share the latest
-  public page at one room database value and reuse a roster for one session at one organization
-  value. It checks those values again at admission. Rights, names on messages, Run details and
+  public page at one room database value. At one organization value, a session may reuse its
+  directory and readers of a room may share its member list. The desktop requests at most three
+  visible rooms. The server checks those values again at admission. Rights, names on messages, Run details and
   live controls are applied for the current viewer. A new post can arrive on the next refresh.
   Before sending, a changed session, access revision, room delivery owner or edit marker
   invalidates a pending answer. This is a final check before writing, not a transaction across stores.
@@ -1289,6 +1292,12 @@ What makes a simulation something that others can build on:
   subscription cannot advance the cursor. Private mail, calendar and external status keep their
   own freshness checks. Clients that do not send view heads get full pages.
   `channel_test/subscription-pages`
+* **V9** A waiting subscription takes no rendering slot. After wake, up to 128 refreshes
+  can be in progress through the end of the write, including up to eight assembling and
+  encoding replies. A full queue returns HTTP 503. The desktop reconnects with a fresh
+  view. A slow socket never holds a rendering slot or the admission lock. These bounds
+  apply to refresh work, not to idle connections or all HTTP requests.
+  `server_test/bounded-observation`
 
 ## Operating an instance
 
@@ -1325,7 +1334,9 @@ What makes a simulation something that others can build on:
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
 * **O2** Measurements are off without a token. With one, the server requires it to read them. A count of
   warnings and errors carries their kind and level. Keep messages, paths supplied by people, provider
-  output and secrets out of measurements and alerts.
+  output and secrets out of measurements and alerts. The refresh gauges count occupied slots,
+  queued readers and active renders. A counter records refusals at capacity.
+  `server_test/instance-and-machine-pressure`
   `server_test/health-and-measurements`, `server_test/warnings-are-counted-by-kind`. **Gap:** the test covers access but there is
   no general check on the labels of libraries.
 * **O5** The server groups Konserve measurements across stores before counting. It samples active

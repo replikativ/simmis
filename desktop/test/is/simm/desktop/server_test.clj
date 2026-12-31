@@ -226,6 +226,46 @@
           (is (not (str/includes? (pr-str r) "Private after removal"))))
         (is (= 401 (:status (during #(is (= 200 (:status (post "/logout" token {}))))))))))))
 
+(deftest bounded-observation
+  (let [waiting (promise) queued (promise)
+        readers (proxy [java.util.concurrent.Semaphore] [1 true]
+                  (acquire []
+                    (when (zero? (.availablePermits this)) (deliver waiting true))
+                    (proxy-super acquire)))
+        slots (java.util.concurrent.Semaphore. 2)
+        refused (atom 0)]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              room (get-in (post "/command" token {:op :create-room :title "Live" :command (str (random-uuid))})
+                           [:receipt :id])
+              poll #(post "/observe" token {:rooms [room] :view-heads {}})]
+          (is (= 400 (:status (post "/observe" token {:rooms (vec (repeat 4 room))}))))
+          (let [reply (while-paused
+                        #'server/encode (fn [[_ result]] (:view-heads result)) poll
+                        (fn []
+                          (is (zero? (.availablePermits readers)))
+                          (deliver queued (future (poll)))
+                          (is (= true (deref waiting 10000 :timeout)))
+                          (when (realized? waiting)
+                            (is (= 503 (:status (poll)))))
+                          (is (:receipt (post "/command" token {:op :post :room room :text "Still writing"
+                                                                :command (str (random-uuid))})))))]
+            (is (= 200 (:status reply))))
+          (when (realized? queued)
+            (is (= "Still writing" (get-in (deref @queued 10000 nil) [:loaded room :chat 0 :text]))))
+          (let [encode @#'server/encode]
+            (with-redefs [server/encode (fn [exchange result]
+                                         (if (:view-heads result)
+                                           (throw (ex-info "Encoding failed" {}))
+                                           (encode exchange result)))]
+              (is (= 500 (:status (poll))))))
+          (is (= 200 (:status (poll))))
+          (is (= 1 @refused))
+          (is (= 1 (.availablePermits readers)))
+          (is (= 2 (.availablePermits slots)))))
+      {:observation-pool {:readers readers :observers slots :refused refused}})))
+
 (deftest health-and-measurements
   (with-server
     (fn [_ port]
@@ -285,6 +325,7 @@
   (let [pool (.toFile (java.nio.file.Files/createTempDirectory "pool" (make-array java.nio.file.attribute.FileAttribute 0)))
         options {:sessions (atom {}) :streams (atom {}) :machine-group pool
                  :pool-stats (constantly {:slots 4 :occupied 2 :refusals 3})
+                 :observation-stats (constantly {:active 5 :queued 3 :occupied 9 :refused 2})
                  :dispatch-stats (constantly {:queued 3 :oldest 1.25 :started 12 :delay 2.5})}
         scrape (fn [host] (second ((health/service "." host "test") "/prometheus" "Bearer test")))]
     (try
@@ -297,6 +338,8 @@
       (let [body (scrape options)]
         (doseq [line ["simmis_pool_slots 4" "simmis_pool_occupied 2" "simmis_pool_refusals_total 3"
                       "simmis_pool_memory_used_bytes 300" "simmis_pool_memory_limit_bytes 800"
+                      "simmis_observations_rendering 5" "simmis_observations_queued 3"
+                      "simmis_observations_occupied 9" "simmis_observations_refused_total 2"
                       "simmis_dispatch_queued 3" "simmis_dispatch_oldest_seconds 1.25"
                       "simmis_dispatch_started_total 12" "simmis_dispatch_wait_seconds_total 2.5"
                       "simmis_cpu_limit_cores{scope=\"pool\"} 0.5"

@@ -372,7 +372,7 @@
   [{:keys [lookup] :as host} actor data]
   (let [directory (ops/prepare-directory host actor)
         visible (set (get-in directory [:roster :rooms]))
-        pages (into {} (for [id (take 3 (distinct (requested-rooms data)))
+        pages (into {} (for [id (distinct (requested-rooms data))
                              :when (visible id)
                              :let [desk (lookup id)]
                              :when (and desk (access/can? desk actor :read))]
@@ -576,6 +576,17 @@
       (.set "Location" (str "/" prefix (if ok? "/connected" "/failed"))))
     (respond! exchange 303 "text/plain" (byte-array 0))))
 
+(defn- observation-pool []
+  (let [workers 8 capacity 128
+        readers (Semaphore. workers true)
+        observers (Semaphore. capacity)
+        refused (atom 0)]
+    {:readers readers :observers observers :refused refused
+     :stats (fn [] {:active (- workers (.availablePermits readers))
+                    :queued (.getQueueLength readers)
+                    :occupied (- capacity (.availablePermits observers))
+                    :refused @refused})}))
+
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
@@ -623,37 +634,43 @@
                              (ops/invoke! host actor (:op data) (dissoc data :op)))
                 "/mcp" (mcp/handle! mcp data)
                 {:error :invalid}))
-        respond (fn [result]
-                  ;; Serialize before the final policy check. Never hold the
-                  ;; admission monitor during a potentially blocking socket write.
-                  (let [result (if calendar?
-                                 (room-calendar/at-delivery result
-                                   (if (= uri "/observe") [:activity :data :schedule] [:schedule])
-                                   (System/currentTimeMillis))
-                                 result)
-                        [mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
-                                      ["application/octet-stream" (:download result)]
-                                      (encode exchange result))]
-                    (case (locking fence
-                            (if limited?
-                              (if-let [{:keys [path]} (client/current host token)]
-                                (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
-                                  :changed :ok)
-                                :expired)
-                              (cond (not (active host token)) :expired
-                                    (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
-                                         (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
-                                    (and @cut (not= @cut (version))) :changed
-                                    :else :ok)))
-                      :ok (respond! exchange 200 mime body)
-                      :changed (reply! exchange 200
-                                       (if (= uri "/mcp")
-                                         {:jsonrpc "2.0" :id (:id data)
-                                          :error {:code -32000 :message "Directory changed"}}
-                                         {:error :changed}))
-                      :expired (reply! exchange 401 {:error :signed-out}))))]
+        pack (fn [result]
+               ;; Serialize before the final policy check. Never hold the
+               ;; admission monitor during a potentially blocking socket write.
+               (let [result (if calendar?
+                              (room-calendar/at-delivery result
+                                (if (= uri "/observe") [:activity :data :schedule] [:schedule])
+                                (System/currentTimeMillis))
+                              result)
+                     [mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
+                                   ["application/octet-stream" (:download result)]
+                                   (encode exchange result))]
+                 [result mime body]))
+        send! (fn [[result mime body]]
+                 (case (locking fence
+                         (if limited?
+                           (if-let [{:keys [path]} (client/current host token)]
+                             (if (and @cut (not= @cut (files/state ((:file-conn host) (:memory path)))))
+                               :changed :ok)
+                             :expired)
+                           (cond (not (active host token)) :expired
+                                 (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
+                                      (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
+                                 (and @cut (not= @cut (version))) :changed
+                                 :else :ok)))
+                   :ok (respond! exchange 200 mime body)
+                   :changed (reply! exchange 200
+                                    (if (= uri "/mcp")
+                                      {:jsonrpc "2.0" :id (:id data)
+                                       :error {:code -32000 :message "Directory changed"}}
+                                      {:error :changed}))
+                   :expired (reply! exchange 401 {:error :signed-out})))
+        respond (comp send! pack)]
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
+      ;; Same limit as the layout. Apply it to external sources as well.
+      (and (= uri "/observe") (> (count (requested-rooms data)) 3))
+      (reply! exchange 400 {:error :invalid})
       (#{"/login" "/join" "/reset"} uri)
       (let [{:keys [error] :as result} (if (and (= uri "/login") (not (json? exchange)) (remember? host exchange))
                                          (browser-login! host exchange data)
@@ -715,27 +732,30 @@
       (let [{:keys [error] :as result} (change-password! host (client-address host exchange) token signed-in data)]
         (reply! exchange (if error 400 200) result))
       (= uri "/observe")
-      ;; Wait outside admission. Only observe after reacquiring current rights.
-      (let [cursor (:cursor (channel/observe! (stream-of host signed-in) (:cursor data) 20000 (constantly {})))]
-        ;; Outside too, since that can take a while.
-        (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
-                                                   (take 16 (when (map? (:rail data)) (vals (:rail data))))))
-        (connections/prepare! host signed-in data)
-        (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
-        ;; Bound the immutable values retained while waiting to enter the
-        ;; host. Neither the long poll nor a socket write holds a permit.
-        (let [^Semaphore readers (:readers host)]
-          (.acquire readers)
-          (respond
-            (try
-              (when-let [session (active host token)]
-                (let [prepared (prepare-observation (assoc host ::ops/roster (:roster session)) signed-in data)
-                      result (locking fence
-                               (when-let [{:keys [actor]} (active host token)]
-                                 (vreset! cut (version))
-                                 (snapshot prepared actor data cursor @cut)))]
-                  (channel/compact signed-in (:view-heads data) result)))
-              (finally (.release readers))))))
+      ;; Idle subscriptions do not occupy the ready queue. Bound that queue
+      ;; through the write. Only the smaller pool may assemble and encode a
+      ;; view, and it never waits for a socket or holds admission during I/O.
+      (let [cursor (:cursor (channel/observe! (stream-of host signed-in) (:cursor data) 20000 (constantly {})))
+            {:keys [^Semaphore observers ^Semaphore readers refused]} (:observation-pool host)]
+        (if-not (.tryAcquire observers)
+          (do (swap! refused inc) (reply! exchange 503 {:error :busy}))
+          (try
+            (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
+                                                     (take 16 (when (map? (:rail data)) (vals (:rail data))))))
+            (connections/prepare! host signed-in data)
+            (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
+            (.acquire readers)
+            (send!
+              (try
+                (pack (when-let [session (active host token)]
+                        (let [prepared (prepare-observation (assoc host ::ops/roster (:roster session)) signed-in data)
+                              result (locking fence
+                                       (when-let [{:keys [actor]} (active host token)]
+                                         (vreset! cut (version))
+                                         (snapshot prepared actor data cursor @cut)))]
+                          (channel/compact signed-in (:view-heads data) result))))
+                (finally (.release readers))))
+            (finally (.release observers)))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host
@@ -1022,7 +1042,7 @@
           host (cond-> host
                  (:account-mail host)
                  (assoc-in [:account-mail :origin] (or (:origin host) (str "http://127.0.0.1:" (.getPort (.getAddress server))))))
-          host (cond-> (assoc host :live live :readers (Semaphore. 8 true))
+          host (cond-> (assoc host :live live :observation-pool (or (:observation-pool host) (observation-pool)))
                  (:google host) (assoc :gmail-connector (google/service host (:google host)))
                  (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
                  (assoc :controlled-mail {:registry? true :approvals (atom {}) :now (get-in host [:google :now])}))]
@@ -1163,6 +1183,7 @@
                     speech (speech/address (System/getenv "SIMMIS_SPEECH_URL"))
                     narrate (local-narrator speech)
                     sessions (atom {})
+                    observations (observation-pool)
                     signal! (partial ops/call-presence! instance)
                     session-host (assoc instance :sessions sessions)
                     attending? (fn [{:keys [actor room session membership]}]
@@ -1206,7 +1227,9 @@
                                   :account-mail (account-mail/service (io/file path "account-mail") (account-mail/configuration (not-empty (System/getenv "SIMMIS_SMTP_FILE"))))
                                   :limiter (accounts/limiter) :dev-login dev-login
                                   :leases leases :signal! signal! :sessions sessions :streams streams
-                                  :health (health/service path {:diagnostic-stats (:stats observer)
+                                  :observation-pool observations
+                                  :health (health/service path {:observation-stats (:stats observations)
+                                                               :diagnostic-stats (:stats observer)
                                                                :machine-group (:machine-group machines)
                                                                :pool-stats (:pool-stats machines)
                                                                :dispatch-stats (:dispatch-stats instance)

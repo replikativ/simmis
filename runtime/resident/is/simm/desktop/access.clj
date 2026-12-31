@@ -58,10 +58,10 @@
 
 (defn describe
   "A room with the names it currently shows. Take a new one for each request."
-  [desk]
-  (let [members (members desk)]
-    (assoc desk :people (people desk) :members members
-           :owner (some #(when (= :owner (:role %)) (:actor %)) members))))
+  ([desk] (describe desk (members desk)))
+  ([desk members]
+   (assoc desk :people (people desk) :members members
+          :owner (some #(when (= :owner (:role %)) (:actor %)) members))))
 
 (defn shared?
   "Whether everyone in the open room may start `agent`. The owner who pays has

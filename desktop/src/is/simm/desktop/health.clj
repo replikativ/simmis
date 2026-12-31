@@ -139,7 +139,7 @@
      :quiet (reduce max 0 (for [worker active :let [at (:progress-ns worker)] :when at]
                             (/ (- now at) 1e9)))}))
 
-(defn- samples [path {:keys [sessions streams desks diagnostic-stats machine-group pool-stats dispatch-stats]}]
+(defn- samples [path {:keys [sessions streams desks diagnostic-stats machine-group pool-stats dispatch-stats observation-stats]}]
   (let [[left total] (spare path)
         pool (when pool-stats (pool-stats))
         {:keys [blocked active waiting quiet work]} (when desks (run-summary desks))]
@@ -152,6 +152,12 @@
       pool (conj (gauge :simmis_pool_slots "Maximum resident machine accounts" (:slots pool))
                  (gauge :simmis_pool_occupied "Distinct resident machine accounts" (:occupied pool))
                  (counter :simmis_pool_refusals_total "Account admissions refused by the full pool" (:refusals pool)))
+      observation-stats
+      (into (let [{:keys [active queued occupied refused]} (observation-stats)]
+              [(gauge :simmis_observations_rendering "Refreshes assembling or encoding an answer" active)
+               (gauge :simmis_observations_queued "Refreshes waiting for a reader" queued)
+               (gauge :simmis_observations_occupied "Refreshes from wake to end of write" occupied)
+               (counter :simmis_observations_refused_total "Refreshes refused by the full queue" refused)]))
       dispatch-stats
       (into (let [{:keys [queued oldest started delay]} (dispatch-stats)]
               [(gauge :simmis_dispatch_queued "Submissions awaiting worker entry" queued)

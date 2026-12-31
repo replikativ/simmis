@@ -314,7 +314,12 @@
   "The open room with its current people, or nil."
   [host id]
   (when-let [desk (and (string? id) ((:lookup host) id))]
-    (access/describe desk)))
+    (let [prepared (::prepared host)
+          members (when (and prepared (identical? (:db prepared) @(:organization desk)))
+                    (get-in prepared [:members id :active]))]
+      (if members
+        (access/describe desk members)
+        (access/describe desk)))))
 
 (defn run-of
   "For the host: how a Run that this person asked for stands. The same rights as for reading the room."
@@ -546,15 +551,16 @@
                                               (or (organization/each-room-memory db :programs) (quot (programs/default-memory) 1048576)))} :system {:template template}))))
 
 (defn- roster-at [actor db]
-  (let [view (directory/view-at db actor)
-        members (fn [{:keys [id] :as room}]
-                  (assoc room :members
-                         (mapv #(select-keys % [:actor :name :handle :role])
-                               (access/members-at db id))))]
+  (let [view (directory/view-at db actor)]
     {:memories (->> (get-in view [:catalog :memories])
                     (map (fn [[id {:keys [title]}]] {:id (access/id id) :title title}))
                     (sort-by (juxt :title :id)) vec)
-     :roster (update (directory/describe view) :directory #(mapv members %))}))
+     :roster (directory/describe view)}))
+
+(defn- room-members [db id]
+  (let [members (access/members-at db id)]
+    {:active members
+     :directory (mapv #(select-keys % [:actor :name :handle :role]) members)}))
 
 (defn prepare-directory
   "Only the pure roster can be reused in this session. Refresh settings each
@@ -563,17 +569,23 @@
   (let [db @organization
         result (if-let [slot (::roster host)]
                  (projection/at slot db (partial roster-at actor))
-                 (roster-at actor db))]
+                 (roster-at actor db))
+        ;; One copy per open room, never a copy per session per member.
+        members (when (::roster host)
+                  (into {} (for [id (get-in result [:roster :rooms])
+                                 :let [slot (:member-list ((:lookup host) id))]
+                                 :when slot]
+                             [id (projection/at slot db #(room-members % id))])))]
     (-> result
-        (assoc :actor actor :db db)
+        (assoc :actor actor :db db :members members)
         (assoc-in [:roster :settings] (settings host db actor)))))
 
 (defn- describe [{:keys [lookup organization] :as host} actor]
   (let [prepared (::prepared host)
-        {:keys [roster memories]} (if (and (= actor (:actor prepared))
-                                           (identical? @organization (:db prepared)))
-                                    prepared
-                                    (prepare-directory (dissoc host ::roster) actor))
+        {:keys [roster memories members db]}
+        (if (and (= actor (:actor prepared)) (identical? @organization (:db prepared)))
+          prepared
+          (prepare-directory (dissoc host ::roster) actor))
         rooms (filterv lookup (:rooms roster))
         open? (set rooms)
         proposals (git-server/listing host actor memories)
@@ -596,6 +608,7 @@
                                                {:transcript (boolean (and captioned? (not off))) :video (boolean filming?)})
                                ;; What somebody in the call asked for, so that a browser that can start it does
                                :call-wished (get-in s [:calls (:live-call s) :wished] #{})
+                               :members (:directory (or (get members id) (room-members db id)))
                                :run-history? owner? :manage-room? owner?
                                :programs (when owner? (programs/available desk))
                                :image (when owner? (organization/image @(:organization desk) (access/id id)))
@@ -1270,8 +1283,8 @@
 (defn- link-history
   "Follow just this page's durable keys, independently of the directory's
    recent decisions."
-  [host actor op args result]
-  (let [desk (room-host host (:room args))
+  [host actor op args result target]
+  (let [desk (if (= op :file-history) (room-host host (:room args)) target)
         owner? (and desk (can? desk actor :admin))
         rows (partial git-server/rows host actor)
         s (when owner? @(:state desk))
@@ -1542,7 +1555,7 @@
                                :discuss! #(git-server/discuss! host (git-server/in-room host actor room %))))
               reply (execute! context actor op args)]
           (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
-            (link-history host actor op args reply)
+            (link-history host actor op args reply target)
             reply))))))
 
 (defn slow?
@@ -1928,7 +1941,7 @@
           delivery (delivery/owner state)
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
-                 :room-id room-id :native-id memory :history-pages (atom []) :latest-page (atom nil) :delivery delivery
+                 :room-id room-id :native-id memory :history-pages (atom []) :latest-page (atom nil) :member-list (atom nil) :delivery delivery
                  :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
