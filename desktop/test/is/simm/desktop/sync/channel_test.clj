@@ -78,21 +78,3 @@
       (add-watch slot :count (fn [& _] (swap! writes inc)))
       (is (= :new (projection/at slot current (constantly :wrong))))
       (is (zero? @writes)))))
-
-(deftest admission-never-waits-for-preparation
-  (let [slot (atom nil) db (Object.) started (promise) resume (promise)
-        slow (future (projection/at slot db (fn [_] (deliver started true) @resume :page)))
-        reads (atom 0)
-        read! (fn [_] (swap! reads inc) :page)]
-    (try
-      (is (= true (deref started 5000 :timeout)))
-      (is (= :page (deref (future (projection/now slot db read!)) 5000 :blocked)))
-      (is (= :page (projection/now slot db read!)))
-      (is (= 1 @reads))
-      (finally (deliver resume true)))
-    (is (= :page @slow))
-    (is (= :page (projection/at slot db read!)))
-    (is (= 1 @reads))
-    (let [next-db (Object.)]
-      (is (= :new (projection/now slot next-db (constantly :new))))
-      (is (= :new (projection/at slot next-db (constantly :wrong)))))))

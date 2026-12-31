@@ -13,7 +13,6 @@
             [geschichte.lfs.http :as lfs-http]
             [dvergr.audio.stt :as stt]
             [is.simm.desktop.access :as access]
-            [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
@@ -371,19 +370,6 @@
                   closed? (:closed? delivery)]
               [id [closed? @closed? edit]])))))
 
-(defn- prepare-observation
-  "Speculative only. The directory and each room validate their own basis
-   again inside invoke!. Never wait for another reader under admission."
-  [{:keys [lookup] :as host} actor data]
-  (let [directory (ops/prepare-directory host actor)
-        visible (set (get-in directory [:roster :rooms]))
-        pages (into {} (for [id (distinct (requested-rooms data))
-                             :when (visible id)
-                             :let [desk (lookup id)]
-                             :when (and desk (access/can? desk actor :read))]
-                         [id (conversation/prepare-latest desk)]))]
-    (assoc host ::ops/prepared directory ::ops/pages pages)))
-
 (defn- snapshot [host actor data cursor {:keys [controlled room-pages external access]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
@@ -441,7 +427,7 @@
                                pane)))
         requested (set (requested-rooms data))
         loaded (into {} (for [room rooms :when (contains? requested room)]
-                          [room (ops/invoke! host actor :workspace {:room room})]))]
+                          [room (ops/capture-workspace host actor room)]))]
     (cond-> (merge roster
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded :membership-revision access)
@@ -753,12 +739,14 @@
             (send!
               (try
                 (pack (when-let [session (active host token)]
-                        (let [prepared (prepare-observation (assoc host ::ops/roster (:roster session)) signed-in data)
+                        (let [directory (ops/prepare-directory (assoc host ::ops/roster (:roster session)) signed-in)
+                              prepared (assoc host ::ops/prepared directory)
                               result (locking fence
                                        (when-let [{:keys [actor]} (active host token)]
                                          (vreset! cut (version))
                                          (snapshot prepared actor data cursor @cut)))]
-                          (channel/compact signed-in (:view-heads data) result))))
+                          (channel/compact signed-in (:view-heads data)
+                                           (when result (update result :loaded update-vals ops/render-workspace))))))
                 (finally (.release readers))))
             (finally (.release observers)))))
       (= uri "/transcribe")

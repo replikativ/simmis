@@ -201,6 +201,42 @@
             (is (nil? (:chat (read!)))))))
       {:test-host hosted})))
 
+(deftest latest-page-outside-admission
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              write! #(operations/invoke! @hosted actor %1 (assoc %2 :command (str (random-uuid))))
+              room (get-in (write! :create-room {:title "Pinned"}) [:receipt :id])
+              say #(get-in (write! :post {:room room :text %}) [:receipt :message])
+              first-id (say "before")
+              read! #(post "/observe" token {:rooms [room]})
+              texts #(mapv :text (get-in % [:loaded room :chat]))
+              desk ((:lookup @hosted) room)
+              during (fn [change!]
+                       (let [held (atom nil)]
+                         (while-paused #'conversation/chat-id
+                           (fn [_]
+                             (reset! held (or (Thread/holdsLock (:fence @hosted))
+                                              (Thread/holdsLock (:state desk))))
+                             true)
+                           read!
+                           #(do (is (false? @held))
+                                (when (false? @held) (change!))))))]
+          ;; Advance the real database after capture, before decoding any posts.
+          (let [old (during #(is (say "after")))]
+            (is (= ["before"] (texts old)))
+            (is (= ["before" "after"] (texts (post "/observe" token {:rooms [room] :cursor (:cursor old)})))))
+          (let [reply (during #(is (:receipt (write! :change-message
+                                                    {:room room :message first-id :text "edited"}))))]
+            (is (= :changed (:error reply)))
+            (is (nil? (:loaded reply)))
+            (is (nil? @@(:latest-page desk))))
+          (with-redefs [conversation/window (fn [& _] (throw (ex-info "reader failed" {})))]
+            (is (= {:error :unavailable} (get-in (read!) [:loaded room]))))
+          (is (= ["edited" "after"] (texts (read!))))))
+      {:test-host hosted})))
+
 (deftest observations-during-a-post-and-deletion
   (with-server
     (fn [post _]
@@ -211,8 +247,8 @@
             say #(get-in (command :post {:room %1 :text %2}) [:receipt :message])
             read! #(post "/observe" token {:rooms [%]})
             text #(mapv :text (get-in % [:loaded a :chat]))
-            slow #(while-paused #'conversation/prepare-latest
-                                (fn [[desk]] (= a (:room-id desk))) (fn [] (read! a)) %)
+            slow #(while-paused #'conversation/window
+                                (fn [[input]] (::conversation/latest input)) (fn [] (read! a)) %)
             encoding #(while-paused #'server/encode
                                     (fn [[_ result]] (get-in result [:loaded a :chat])) (fn [] (read! a)) %)
             first-post (say a "before")]
@@ -224,7 +260,7 @@
           (is (get-in retained [:loaded a :chat :retain]))
           (is (= (select-keys full [:directory :loaded]) (select-keys restored [:directory :loaded])))
           (is (nil? (:view-heads (read! a))))
-          (with-redefs [conversation/prepare-latest (fn [_] (throw (ex-info "inactive pane" {})))]
+          (with-redefs [conversation/capture-latest (fn [& _] (throw (ex-info "inactive pane" {})))]
             (is (= {} (:loaded (post "/observe" token {:rooms [] :view-heads (:view-heads full)}))))))
         (is (= ["before"] (text (slow (fn []
                                         (is (say b "independent"))
@@ -234,12 +270,10 @@
           (is (= ["before" "after"] (text (post "/observe" token {:rooms [a] :cursor (:cursor reply)})))))
         (is (= :changed (:error (encoding #(is (:receipt (command :change-message
                                                                   {:room a :message first-post :text "edited"})))))))
-        ;; Two readers prepared before the edit. Admission must not serve
-        ;; the old text or decode the replacement page for every reader.
-        (let [stale {:db (Object.) :page {:items []}}
-              decoded (atom 0) page @#'conversation/read-page]
-          (with-redefs-fn {#'conversation/prepare-latest (constantly stale)
-                           #'conversation/read-page (fn [& args] (swap! decoded inc) (apply page args))}
+        ;; Readers decode the replacement once outside admission. An
+        ;; edit can retire their slot even before the first decode starts.
+        (let [decoded (atom 0) page @#'conversation/read-page]
+          (with-redefs-fn {#'conversation/read-page (fn [& args] (swap! decoded inc) (apply page args))}
             (fn []
               (dotimes [_ 2] (is (= ["edited" "after"] (text (read! a)))))
               (is (= 1 @decoded)))))
@@ -295,6 +329,13 @@
           (is (= :changed (:error reply)))
           (is (vector? (:directory fresh)))
           (is (vector? (get-in fresh [:loaded room :chat]))))
+        ;; A captured page cannot be sent to a member removed and re-added
+        ;; while the page is being rendered, even if its text is unchanged.
+        (let [reply (while-paused #'conversation/window (constantly true) observe
+                                  #(do (is (:receipt (command :remove-member scope)))
+                                       (is (:receipt (command :add-member scope)))))]
+          (is (= :changed (:error reply)))
+          (is (nil? (:loaded reply))))
         (let [r (during #(is (:receipt (command :remove-member scope))))]
           (is (= 200 (:status r)))
           (is (nil? (get-in r [:loaded room])))

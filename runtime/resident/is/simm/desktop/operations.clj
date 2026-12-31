@@ -265,13 +265,16 @@
                      :own? (and (not= :program-files of) (some? (:own (organization/room-memory @organization (access/id room-id) of))))}])))))
 
 (defn- observe [{:keys [state people members source] :as host} args]
-  (let [s @state]
-    (cond-> (assoc (merge (if (:conversations args)
-                             (conversation/conversations host
-                               (assoc args :access-revision
-                                      (organization/access-revision @(:organization host) (access/id (:actor args)))))
-                             (conversation/window host args))
-                           (select-keys s [:checklist]))
+  (let [s @state
+        render (when (::capture-latest host) (conversation/capture-latest host args))
+        page (cond
+               render {::render render}
+               (:conversations args)
+               (conversation/conversations host
+                 (assoc args :access-revision
+                        (organization/access-revision @(:organization host) (access/id (:actor args)))))
+               :else (conversation/window host args))]
+    (cond-> (assoc (merge page (select-keys s [:checklist]))
                    :guide-version (:guide-version s) :guide-enabled (:guide-enabled s)
                    :journal-position (:position s) :speaker speaker/label
                    :people people
@@ -907,6 +910,10 @@
    exact Memory path they name."
   (into contract/file-ops #{:document :rooms :briefing :issues :search :preview-markdown}))
 
+(defn- operation-error [e]
+  (let [{:keys [reason problem]} (ex-data e)]
+    (cond-> {:error (or reason :unavailable)} problem (assoc :problem problem))))
+
 (defn- execute! [host actor op args]
   (let [state (:state host)]
     (try
@@ -1014,9 +1021,7 @@
                     (if (and (#{:wiki-note :propose-file} op) (:receipt result))
                       {:receipt (merge {:command (:command cmd)} (select-keys (get-in result [:receipt :submission]) [:proposal :memory]))}
                       result)))))))
-      (catch Exception e
-        (let [{:keys [reason problem]} (ex-data e)]
-          (cond-> {:error (or reason :unavailable)} problem (assoc :problem problem)))))))
+      (catch Exception e (operation-error e)))))
 
 (defn- cited-file [host actor room uri]
   ;; What goes to a provider comes from the room's own native Memory.
@@ -1567,7 +1572,7 @@
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> (assoc target ::submission (::submission host))
-                        (= op :workspace) (assoc ::conversation/prepared (get (::pages host) room)
+                        (= op :workspace) (assoc ::capture-latest (::capture-latest host)
                                                  :workspace-view (partial workspace-view host actor))
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
                                               :room-events (:room-events host))
@@ -1757,6 +1762,20 @@
       (recover! host actor op args)
       {:error :invalid})
     :else (invoke-room! host actor op args)))
+
+(defn capture-workspace
+  "Only for the desktop's latest page under admission. The host must call
+   render-workspace outside admission and check the cut before delivery."
+  [host actor room]
+  (invoke! (assoc host ::capture-latest true) actor :workspace {:room room}))
+
+(defn render-workspace
+  "Finish a captured workspace before compaction and the final delivery check."
+  [view]
+  (if-let [render (::render view)]
+    (try (merge (dissoc view ::render) (render))
+         (catch Exception e (operation-error e)))
+    view))
 
 (defn- draft-revision
   "The revision that `actor` sees of the draft or proposal that `cmd` names, or the `:error`."

@@ -1346,12 +1346,16 @@ What makes a simulation something that others can build on:
   public contact fields across viewers at that value. Account details, usage and live settings
   remain per viewer. A cache hit does not write the slot. Readers can share an in-progress
   calculation at the same value, outside admission. A new value never waits for an older
-  calculation. If a post overtakes preparation, admission reuses a finished page at the
-  current value or computes it without waiting for another reader. Readers can use an open
+  calculation. For the latest chat, admission captures the room and organization values,
+  journal, viewer and current cache slot. After leaving admission the reader decodes the
+  public page and renders the viewer's rows, including Run summaries. A later edit
+  retires that slot even if decoding has yet to start. Unfinished call captions depend
+  on a live speech file, so those rooms still render under admission. Explicit history
+  windows and direct operations keep their synchronous path. Readers can use an open
   Memory while another opens. Preparation reads book titles once per visible open Memory.
   A cold open or changed organization requires a read at admission. A newly created book
   can appear on the next refresh. The desktop requests at most three visible rooms.
-  The server checks the organization and room database values again at admission.
+  The server checks the prepared directory against the organization at admission.
   A workspace reads the published room journal position before taking the room database
   value. Slots are contiguous and the writer publishes each position only after commit.
   When the next slot is absent at that value, the workspace can read the two together
@@ -1368,7 +1372,7 @@ What makes a simulation something that others can build on:
   `files_test/published-stores-are-readable-during-an-open`, `server_test/book-titles-follow-room-access`,
   `conversation_test/recent-commands-follow-the-journal`, `conversation_test/shared-page-keeps-only-timeline-facts`,
   `conversation_test/an-edit-retires-even-a-late-preparation`, `conversation_test/only-public-references-are-shared`,
-  `channel_test/independent-projection-bases`, `channel_test/admission-never-waits-for-preparation`,
+  `channel_test/independent-projection-bases`, `server_test/latest-page-outside-admission`,
   `runs_test/an-answer-keeps-the-steps-behind-it`, `server_test/workspace-reads-an-acknowledged-prefix`,
   `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`
 * **V8** The desktop can keep a directory or latest chat page only when the server names the

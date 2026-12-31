@@ -29,16 +29,3 @@
        (catch Throwable t
          (compare-and-set! slot selected nil)
          (throw t))))))
-
-(defn now
-  "At admission, reuse only a finished read. Otherwise do the read here
-   and offer the result to later readers without displacing a racing update."
-  ([slot db read!] (now slot db read! nil))
-  ([slot db read! retain?]
-   (let [[_ pending :as prior] @slot]
-     (if (and (matches? prior db) (realized? pending))
-       (first @pending)
-       (let [fresh (entry db read! retain?)
-             [result keep?] @(second fresh)]
-         (compare-and-set! slot prior (when keep? fresh))
-         result)))))

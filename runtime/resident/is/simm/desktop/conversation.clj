@@ -684,16 +684,6 @@
   ;; the slot. Only the current desk owns the replacement.
   (vreset! latest-page (atom nil)))
 
-(defn prepare-latest
-  "Coalesce concurrent latest-page reads for this desk. The slot contains no
-   permissions, names or rendered rows. Only callers outside admission wait.
-   Do not keep the database alive after the read."
-  [{:keys [control latest-page conn]}]
-  (let [slot @latest-page
-        db @conn
-        room (:id control)]
-    {:db db :page (projection/at slot db #(read-page % room (chat-id % room) nil nil nil 50) retain-page?)}))
-
 (defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
@@ -709,15 +699,9 @@
         _ (when cursor-id
             (require! (and cursor (or (nil? thread) (= thread-id (:message/thread-root-id cursor)))) :invalid))
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
-        prepared (::prepared host)
         {:keys [items references discussions older newer]}
-        (if (and prepared (not thread) (not cursor-id) (= 50 limit))
-          (if (identical? db (:db prepared))
-            (:page prepared)
-            ;; A post overtook preparation. Other readers in this burst
-            ;; can already have decoded the new page. Never wait for one.
-            (projection/now @(:latest-page host) db
-                            #(read-page % (:id control) chat nil nil nil 50) retain-page?))
+        (if-let [slot (::latest host)]
+          (projection/at slot db #(read-page % (:id control) chat nil nil nil 50) retain-page?)
           (read-page db (:id control) chat thread-id cursor anchor limit))
         snapshot @state
         people (participants people snapshot)
@@ -768,6 +752,19 @@
                        (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
                        (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) items)}))
+
+(defn capture-latest
+  "Capture the admitted newest page for rendering outside the fence. The
+   caller supplies the paired journal and room DB from journal/read-basis.
+   Capture the slot itself so an edit can retire even an unstarted read.
+   A call with live captions still needs the mutable speech file."
+  [{:keys [state conn organization latest-page control screens] :as desk} viewer]
+  (when-not (and screens (some :heard? (vals (:calls @state))))
+    (let [org @organization
+          input (assoc (select-keys desk [:people :members :owner])
+                       :state state :conn conn :organization (delay org)
+                       :control (select-keys control [:id]) ::latest @latest-page)]
+      #(window input viewer))))
 
 (defn history [host request]
   (let [{:keys [chat older newer]} (window host (assoc request :limit 30))]

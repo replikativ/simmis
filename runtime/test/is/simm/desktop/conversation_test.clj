@@ -479,9 +479,11 @@
                   :work-truncated? true) item)))
   (let [large {:items [{:content (str (String. (char-array 524288)) "x")}]}
         slot (atom nil)]
-    (doseq [read! [projection/at projection/now]]
-      (is (identical? large (read! slot (Object.) (constantly large) #'conversation/retain-page?)))
-      (is (nil? @slot)))))
+    (is (identical? large (projection/at slot (Object.) (constantly large) #'conversation/retain-page?)))
+    (is (nil? @slot))))
+
+(defn- capture [desk actor]
+  (conversation/capture-latest (merge desk (journal/read-basis desk)) {:actor actor}))
 
 (deftest an-edit-retires-even-a-late-preparation
   (c/with-rooms {}
@@ -492,27 +494,18 @@
            (let [call (c/as host owner)
                  id (get-in (call :post {:command (str (random-uuid)) :text "before"}) [:receipt :message])
                  change! #(call :change-message (assoc % :command (str (random-uuid)) :message id))
-                 entered (promise) resume (promise) original projection/at
-                 cache (:latest-page host)]
+                 cache (:latest-page host)
+                 late (capture host owner)]
              (reset! cached cache)
              (is (string? id))
-             (with-redefs [projection/at (fn [slot & args]
-                                           (when (identical? slot @cache)
-                                             (deliver entered true)
-                                             (deref resume 15000 nil))
-                                           (apply original slot args))]
-               (let [late (future (conversation/prepare-latest host))]
-                 (try
-                   (is (= true (deref entered 5000 :timeout)))
-                   (is (:receipt (change! {:text "after"})))
-                   (finally (deliver resume true)))
-                 (is (= "before" (get-in (deref late 5000 nil) [:page :items 0 :content])))
-                 (is (nil? @@cache))))
-             (is (= "after" (get-in (conversation/prepare-latest host) [:page :items 0 :content])))
+             (is (:receipt (change! {:text "after"})))
+             (is (= "before" (get-in (late) [:chat 0 :text])))
+             (is (nil? @@cache))
+             (is (= "after" (get-in ((capture host owner)) [:chat 0 :text])))
              (is (some? @@cache))
              (is (:receipt (change! {:delete true})))
              (is (nil? @@cache))
-             (is (= conversation/deleted (get-in (conversation/prepare-latest host) [:page :items 0 :content]))))))
+             (is (= conversation/deleted (get-in ((capture host owner)) [:chat 0 :text]))))))
         (is (nil? @@@cached))))))
 
 (deftest only-public-references-are-shared
@@ -539,6 +532,5 @@
                                                               (lookup db chat id))}
                (fn []
                  (dotimes [_ 3]
-                   (let [prepared (conversation/prepare-latest desk)]
-                     (is (= full (page (assoc desk ::conversation/prepared prepared))))))
+                   (is (= full ((capture desk owner)))))
                  (is (= [(:id hidden)] @calls)))))))))))
