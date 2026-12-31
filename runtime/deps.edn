@@ -12,8 +12,8 @@
         org.replikativ/dvergr {:git/url "https://github.com/replikativ/dvergr.git"
                                :git/sha "04ce1d3c26311da95e8bde514682d196f8eaa579"
                                :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
-        org.replikativ/spindel {:mvn/version "0.3.243"}
-        org.replikativ/yggdrasil {:mvn/version "0.5.70"}
+        org.replikativ/spindel {:mvn/version "0.3.244"}
+        org.replikativ/yggdrasil {:mvn/version "0.5.77"}
         org.replikativ/datahike {:mvn/version "0.8.2083"
                                  :exclusions [is.simm/partial-cps]}
         org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
