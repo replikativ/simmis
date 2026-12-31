@@ -418,10 +418,10 @@
                 (some #(when (= memory [(:id %) (:generation %)]) %) (:memories desk))
                 (first (filter :native? (:memories desk))))
         request (if overview?
-                  (merge {:op :calendar-overview :rooms included} (select-keys cursor [:date :level]))
+                  (merge {:op :calendar-overview :rooms included} (select-keys cursor [:date :zone :level]))
                   (when desk
                     (case source
-                      :calendar (cond-> (merge {:op :calendar :room (:id desk)} (select-keys cursor [:date :level :after]))
+                      :calendar (cond-> (merge {:op :calendar :room (:id desk)} (select-keys cursor [:date :zone :level :after]))
                                   (:native? mount) (assoc :memory (:id mount) :generation (:generation mount)))
                       :messages (merge {:op :message-history :room (:id desk)} cursor)
                       :runs (when (:run-history? desk)

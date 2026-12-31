@@ -211,3 +211,28 @@
     (is (= week/day (-> mon :slots last :bottom)))
     (is (= ["e"] (mapv :id (:slots tue))))
     (is (= [1 1 0] (mapv #(count (:all-day %)) [mon tue wed])))))
+
+(deftest local-dates-and-clock-changes
+  (let [ms #(.toEpochMilli (java.time.Instant/parse %))
+        read-room (fn [cmd] (is (= "Asia/Tokyo" (:zone cmd))) {})
+        view (calendar/overview read-room ["a"] {:rooms ["a"] :date "2027-03-14" :level "day" :zone "Asia/Tokyo"})
+        now (:from view)
+        snapshot {:observed now :from (- now week/day) :until (+ now (* 2 week/day))
+                  :events [{:id "previous" :all-day? true :from (- (:civil-from view) week/day) :until (:civil-from view)}
+                           {:id "early" :from now :until (inc now)}
+                           {:id "today" :all-day? true :from (:civil-from view) :until (:civil-until view)}
+                           {:id "late" :from (:until view) :until (inc (:until view))}]}]
+    (is (= (ms "2027-03-13T15:00:00Z") now))
+    (is (= ["early" "today"] (mapv :id (:events (calendar/project snapshot view now)))))
+    (is (:partial? (calendar/project (assoc snapshot :until (:until view)) view now)))
+    (is (= :invalid (:error (calendar/overview read-room ["a"] {:rooms ["a"] :zone "Bad/Zone"}))))
+    (let [sunday (fn [date from until]
+                   (let [{:keys [segments civil-from]} (period/coordinates {:date date :level "week" :zone "America/New_York"})
+                         event {:id "meeting" :from (ms from) :until (ms until)}
+                         slots (:slots (last (week/days civil-from (week/wall-events segments [event]))))]
+                     (is (= [event event] (mapv :occurrence slots)))
+                     (mapv (juxt #(/ (:top %) week/hour) #(/ (:bottom %) week/hour) :columns) slots)))]
+      (is (= [[3/2 2 1] [3 7/2 1]]
+             (sunday "2027-03-14" "2027-03-14T06:30:00Z" "2027-03-14T07:30:00Z")))
+      (is (= [[1 2 2] [1 2 2]]
+             (sunday "2027-11-07" "2027-11-07T05:00:00Z" "2027-11-07T07:00:00Z"))))))

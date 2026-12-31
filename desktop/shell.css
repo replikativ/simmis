@@ -1024,6 +1024,7 @@
 .room-calendar .calendar-controls { gap:6px; margin:10px 0 18px; }
 .calendar-controls > button, .calendar-controls .date-control button { min-height:36px; min-width:36px; font-size:14px; }
 .calendar-controls > button[aria-label] { font-size:22px; }
+.calendar-controls select { min-height:36px; max-width:100%; font-size:14px; }
 .calendar-controls input { min-height:36px; font-size:14px; }
 .calendar-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; font-size:12px; margin-block:12px 22px; }
 .calendar-grid > span { color:var(--mono-text-secondary); text-align:center; padding-bottom:4px; }
@@ -1078,6 +1079,7 @@
   .calendar-day { min-height:52px; flex-direction:column; flex-wrap:nowrap; align-items:center; padding:3px; gap:2px; }
   .calendar-heading select, .calendar-controls > button, .calendar-controls .date-control button { min-height:44px; }
   .calendar-controls > button[aria-label], .calendar-controls .date-control button { min-width:40px; }
+  .calendar-controls select { min-height:44px; }
   .calendar-controls input { max-width:132px; min-height:44px; }
   .calendar-count { margin:0; line-height:14px; }
   .calendar-preview { display:none; }

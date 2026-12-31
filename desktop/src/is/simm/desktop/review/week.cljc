@@ -30,3 +30,22 @@
             {:start start :all-day (filterv :all-day? overlap) :slots slots
              :columns (reduce max 1 (map :columns slots))}))
         (range from (+ from (* 7 day)) day)))
+
+(defn wall-time [segments t]
+  (or (some (fn [[start end shift]] (when (and (<= start t) (< t end)) (+ t shift))) segments) t))
+
+(defn wall-events
+  "Place timed events on the same date axis as all-day events. Split at
+   clock changes so the skipped hour stays empty and repeated hours pack
+   side by side. Keep the actual occurrence for labels and downloads."
+  [segments events]
+  (if-not segments
+    events
+    (vec (for [event events
+               [start end shift] (if (:all-day? event) [nil] segments)
+               :when (or (nil? start) (and (< (:from event) end) (> (:until event) start)))]
+           (if start
+             (assoc event :occurrence event :id [(:id event) start]
+                    :from (+ shift (max start (:from event)))
+                    :until (+ shift (min end (:until event))))
+             event)))))

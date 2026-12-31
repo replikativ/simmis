@@ -11,9 +11,9 @@
     (.setUTCDate d (inc days))
     d))
 
-(defn field [label value picker browse! choose!]
+(defn field [label value picker browse! choose! & [current-day]]
   (let [open? (= label (:label picker))
-        today (day (js/Date.now))
+        today (or current-day (day (js/Date.now)))
         month (if open? (:month picker) (subs (or value today) 0 7))
         browse #(browse! {:label label :month %})
         move (fn [n] (browse (subs (day (shift month n 0)) 0 7)))

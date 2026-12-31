@@ -1,5 +1,5 @@
 (ns is.simm.desktop.review.calendar
-  "One UTC interval for messages, published journals, planned work and optional team events."
+  "One selected interval for messages, published journals, planned work and optional team events."
   (:require [clojure.string :as str]
             [is.simm.desktop.review.week :as week]
             [is.simm.desktop.review.icalendar :as ical]
@@ -10,6 +10,20 @@
             [org.replikativ.spindel.dom.elements :as el]))
 
 (def ^:private day 86400000)
+
+(defn- browser-zone []
+  (aget (.resolvedOptions (js/Intl.DateTimeFormat.)) "timeZone"))
+
+(defn- today [zone]
+  (let [now (js/Date.)]
+    (dates/day (if (= zone "UTC") (.getTime now)
+                   (- (.getTime now) (* 60000 (.getTimezoneOffset now)))))))
+
+(defn- grid-view [{:keys [civil-from civil-until segments schedule] :as result}]
+  (if segments
+    (cond-> (assoc result :from civil-from :until civil-until)
+      schedule (update-in [:schedule :events] #(week/wall-events segments %)))
+    result))
 
 (defn- date-label [ms]
   (.toLocaleDateString (js/Date. ms) "en-GB"
@@ -28,7 +42,9 @@
 
 (defn- day-button [ms today {:keys [date schedule]} journals checks messages move]
   (let [d (dates/day ms)
-        events (filterv #(and (< (:from %) (+ ms day)) (> (:until %) ms)) (:events schedule))
+        events (->> (:events schedule)
+                    (filter #(and (< (:from %) (+ ms day)) (> (:until %) ms)))
+                    (map #(or (:occurrence %) %)) distinct)
         known? (and schedule (not (:unavailable? schedule)))
         n (count events)
         preview (or (some #(when (not= "Busy" (:title %)) (:title %)) events) (:title (first events)))
@@ -53,13 +69,13 @@
           (mapv (fn [[kind label]]
                   (el/span {:key kind :title label} (icons/icon kind))) markers))))))
 
-(defn- date-grid [{:keys [from until journal planned rows] :as result} move]
-  (let [today (dates/day (js/Date.now))
+(defn- date-grid [{:keys [from until journal planned rows zone segments] :as result} move]
+  (let [today (today zone)
         offset (mod (+ 6 (.getUTCDay (js/Date. from))) 7)
         journals (set (map :date (:children journal)))
-        checks (set (map #(dates/day (:time %)) planned))
-        messages (set (map #(dates/day (:time %)) rows))]
-    (el/div {:class "calendar-grid" :role "group" :aria-label "Calendar in UTC"}
+        checks (set (map #(dates/day (week/wall-time segments (:time %))) planned))
+        messages (set (map #(dates/day (week/wall-time segments (:time %))) rows))]
+    (el/div {:class "calendar-grid" :role "group" :aria-label (str "Calendar in " zone)}
       (mapv #(el/span {:key %} %) ["Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"])
       (mapv #(el/span {:key %} "") (range offset))
       (mapv #(day-button % today result journals checks messages move)
@@ -91,19 +107,22 @@
       title)))
 
 (defn- agenda-day [context group dispatch!]
-  (let [start (:from (first group))]
+  (let [start ((:agenda-start context) (first group))]
     (el/div {:class "agenda-day" :key (dates/day start)}
       (el/strong {} (date-label start))
       (mapv (fn [{:keys [id title room-call? room calendar-label] :as event}]
-              (let [desk (or (get-in context [:rooms room]) (:desk context))]
+              (let [desk (or (get-in context [:rooms room]) (:desk context))
+                    utc (event-time event)
+                    local (local-time event)
+                    local? (and local (not= "UTC" (:zone context)))]
                 (el/div {:key id :class "agenda-event"}
                   (el/div {:class "agenda-details"}
                     (when room (room-link context room))
                     (when calendar-label (el/element :small {} calendar-label))
                     (el/span {:class "agenda-title"} title)
-                    (el/element :time {} (event-time event))
-                    (when-let [local (local-time event)]
-                      (el/element :small {} (str "Your time · " local))))
+                    (el/element :time {} (if local? local utc))
+                    (when local
+                      (el/element :small {} (if local? utc (str "Your time · " local)))))
                   (el/div {:class "activity-links"}
                     (when (and room-call? (:meeting? desk))
                       (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
@@ -112,13 +131,16 @@
                       (icons/tool :download (str "Download " title " (.ics)") #(ical/download! [event]))))))) group))))
 
 (defn- week-grid [context from events move]
-  (let [days (week/days from events)
+  (let [zone (:zone context)
+        days (week/days from events)
         slots (mapcat :slots days)
         first-hour (if (seq slots) (max 0 (dec (int (/ (apply min (map :top slots)) week/hour)))) 0)
         last-hour (if (seq slots) (min 24 (inc (js/Math.ceil (/ (apply max (map :bottom slots)) week/hour)))) 0)
         pixels #(str (* 48 (/ % week/hour)) "px")
         chip (fn [start {:keys [id title calendar-label room top bottom column columns] :as event}]
-               (let [label (str/join " · " (remove nil? [title (date-label start) (event-time event)
+               (let [label (str/join " · " (remove nil? [title (date-label start)
+                                                          (when-let [raw (:occurrence event)] (local-time raw))
+                                                          (event-time (or (:occurrence event) event))
                                                           (get-in context [:rooms room :title]) calendar-label]))
                      color (mod (hash (or room calendar-label)) 360)]
                  (el/button {:key id :class "week-event" :title label :aria-label label
@@ -134,12 +156,12 @@
                    (when (and top (>= (- bottom top) week/hour))
                      (el/span {} (clock (max start (:from event))))))))]
     (el/details {:class "week-schedule"}
-      (el/summary {} "Week by hour · UTC")
-      (el/div {:class "week-scroll" :tabindex 0 :role "region" :aria-label "Weekly schedule in UTC"}
+      (el/summary {} (str "Week by hour · " zone))
+      (el/div {:class "week-scroll" :tabindex 0 :role "region" :aria-label (str "Weekly schedule in " zone)}
         (el/div {:class "week-hours"
                  :style {:grid-template-columns
                          (str "52px " (str/join " " (map #(str "minmax(" (max 88 (* 40 (:columns %))) "px, 1fr)") days)))}}
-          (el/span {:class "week-label"} "UTC")
+          (el/span {:class "week-label"} (if (= zone "UTC") "UTC" "Local"))
           (mapv (fn [{:keys [start]}]
                   (el/button {:key (str "day-" start) :class "week-date"
                               :on-click #(move (dates/day start) "day")}
@@ -159,7 +181,8 @@
                       (mapv #(chip start %) slots))) days)))))))
 
 (defn- schedule [context {:keys [events partial? unavailable? observed sources]} dispatch!]
-  (let [days (partition-by #(dates/day (:from %)) events)]
+  (let [start (:agenda-start context)
+        days (partition-by #(dates/day (start %)) (sort-by start events))]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
         (el/h3 {} "Calendar events")
@@ -181,34 +204,46 @@
                    "Only part of this period is available. Unlisted times may still be busy.")
         (empty? events) (el/p {:class "team-note"} "No events in this period."))
       (when (and (:week context) (seq events))
-        (week-grid context (:week context) events (:move context)))
+        (week-grid context (:week context) (:grid-events context) (:move context)))
       (mapv #(agenda-day context % dispatch!) days))))
 
 (defn view [{:keys [desk mount result trail cursor picker directory]} dispatch! select!]
   (let [{:keys [date level previous next journal rows after]} result
         room (:id desk)
-        move (fn [d l] (select! {:cursor {:date d :level l}}))
-        context {:desk desk :move move :week (when (= "week" level) (:from result)) :rooms (into {} (map (juxt :id identity)) directory)
-                 :scope! #(select! {:room % :rooms nil :cursor {:date date :level level}})}
+        zone (or (:zone result) "UTC")
+        local (browser-zone)
+        grid (grid-view result)
+        position {:date date :level level :zone zone}
+        move (fn [d l] (select! {:cursor {:date d :level l :zone zone}}))
+        stamp #(subs (.toISOString (js/Date. (week/wall-time (:segments result) %))) 0 16)
+        context {:desk desk :move move :zone zone :week (when (= "week" level) (:from grid))
+                 :grid-events (get-in grid [:schedule :events])
+                 :agenda-start (fn [{:keys [from all-day?]}]
+                                 (if all-day? from (week/wall-time (:segments result) (max from (:from result)))))
+                 :rooms (into {} (map (juxt :id identity)) directory)
+                 :scope! #(select! {:room % :rooms nil :cursor position})}
         page (:page journal)
         open (fn [{:keys [path]} label]
                (jump dispatch! (layout/address (layout/attachment room mount)
                                                {:path path :revision (:revision journal)}) label))]
     (el/div {:class "room-calendar"}
       (el/div {:class "calendar-heading"}
-        (el/strong {:aria-live "polite"} (period-title result))
+        (el/strong {:aria-live "polite"} (period-title grid))
         (choice "Period" level [["day" "Day"] ["week" "Week"] ["month" "Month"] ["year" "Year"]] #(move date %)))
       (el/div {:class "activity-links calendar-controls"}
         (el/button {:class "thread-action" :disabled (nil? previous)
                     :aria-label "Previous period" :on-click #(move previous level)} "‹")
-        (dates/field "Calendar date (UTC)" date picker
+        (dates/field (str "Calendar date (" zone ")") date picker
                      #(select! {:cursor cursor :trail trail :picker %})
-                     #(if % (move % "day") (select! {})))
+                     #(if % (move % "day") (select! {:cursor {:zone zone}})) (today zone))
         (el/button {:class "thread-action" :disabled (nil? next)
                     :aria-label "Next period" :on-click #(move next level)} "›")
-        (el/button {:class "thread-action" :on-click #(select! {:cursor {:level level}})} "Today")
-        (el/span {} "UTC"))
-      (when (#{"month" "week"} level) (date-grid result move))
+        (el/button {:class "thread-action" :on-click #(select! {:cursor {:level level :zone zone}})} "Today")
+        (if (and local (not= local "UTC"))
+          (choice "Time zone" zone [["UTC" "UTC"] [local local]]
+                  #(select! {:cursor (assoc (select-keys cursor [:date]) :level level :zone %)}))
+          (el/span {} "UTC")))
+      (when (#{"month" "week"} level) (date-grid grid move))
       (when-let [data (:schedule result)] (schedule context data dispatch!))
       (when (:more? result)
         (el/p {:class "team-note" :role "status"} "Showing a selection of activity. Open a room for its full timeline."))
@@ -232,7 +267,7 @@
           (mapv (fn [{:keys [id time label room]}]
                   (el/div {:class "briefing-row" :key (str room id)}
                     (when room (room-link context room))
-                    (el/element :small {} (str (subs (.toISOString (js/Date. time)) 0 16) " UTC"))
+                    (el/element :small {} (str (stamp time) " " zone))
                     (el/span {} label))) (:planned result))))
       (el/h3 {} "Recorded messages")
       (when (seq trail)
@@ -240,7 +275,7 @@
                     :on-click #(select! {:cursor (peek trail) :trail (pop trail)})} "Earlier in period"))
       (if (seq rows)
         (mapv (fn [{:keys [id author time summary] origin :room}]
-                (let [stamp (.toISOString (js/Date. time))]
+                (let [stamp (stamp time)]
                   (el/div {:key (str origin id) :class "briefing-row"}
                     (when origin (room-link context origin))
                     (el/element :small {} (str (subs stamp 0 10) " · " (subs stamp 11 16) " · " author))
@@ -249,6 +284,6 @@
         (el/p {:class "team-note"} "No messages in this period."))
       (when after
         (el/button {:class "thread-action"
-                    :on-click #(select! {:cursor {:date date :level level :after after}
-                                         :trail (conj (vec trail) (or cursor {:date date :level level}))})}
+                    :on-click #(select! {:cursor (assoc position :after after)
+                                         :trail (conj (vec trail) (merge cursor position))})}
           "Later in period")))))
