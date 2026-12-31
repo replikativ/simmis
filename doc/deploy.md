@@ -588,7 +588,8 @@ CHROME_BIN=/usr/bin/chromium node scripts/check-meet.cjs deploy/meet/simmis.env 
 
 On x86-64 the container has [simVisor](https://github.com/replikativ/simvisor/blob/simvisor/SIMVISOR.md), our fork of gVisor,
 which saves only the memory that programs changed, so keeping and copying them is fast and
-takes less disk. It is experimental. To go back to the official release, build with
+takes less disk. It is experimental. Finish running programs before upgrading simVisor.
+Checkpoints can only be restored by the build that saved them. To go back to the official release, build with
 `docker compose build --build-arg GVISOR_BUILD=official` and start again.
 Programs that ran are started anew after such a change. ARM64 always has the official release.
 
