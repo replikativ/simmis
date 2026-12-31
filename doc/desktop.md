@@ -351,18 +351,19 @@ the grid counts events by UTC day. Timed events also show your local time when
 it differs from UTC. All-day dates stay the same. Private events show as
 **Busy**. The schedule is read-only.
 
-To see your primary Google calendar privately, connect calendar access in
-**Personal settings → Connections → External accounts**. Then open
-**My assistants → Room settings** and choose **Show my calendar** for that
-account. Confirm with your Simmis password or your paired terminal. Only you
-see the schedule in Timelines. Your assistants do not receive it. Repeat for
-another account as needed.
+Connect Google Calendar in **Personal settings → Connections → External
+accounts**. Approve read access to your calendar list and events. Then open
+**My assistants → Room settings** and choose which calendars to show for
+each connected account.
 
-Use **Find other calendars** under that account to list additional readable
-calendars. Choose one and confirm **Show selected calendar**. You can show
-several independently and leave the primary calendar off. Hidden calendars
-and calendars that only report free/busy time are omitted. If you connected
-before list access was available, reconnect in Personal settings.
+- Choose **Show my calendar** for the primary calendar.
+- Choose **Find other calendars**, pick one and confirm **Show selected
+  calendar**. Repeat for each additional calendar. You can leave the primary
+  calendar off. Hidden calendars and calendars that only report free/busy
+  time are omitted.
+
+Confirm each calendar with your Simmis password or your paired terminal.
+Only you see the schedule in Timelines. Your assistants do not receive it.
 
 Refresh runs every five minutes, including after sign-out. Stop each calendar
 separately in Room settings. This keeps the account connected. Restarting
