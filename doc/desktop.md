@@ -366,6 +366,26 @@ Timelines** and confirm on the paired terminal. All current and future room
 readers see the selected fields. **Stop sharing calendar** leaves your account
 connected. Restarting the host also stops this share.
 
+### Week by hour
+
+In **Week**, expand **Week by hour · UTC** under Calendar events to compare
+overlapping appointments. All-day events sit above the time slots. Select
+a date or event to open that day. Each block takes at least half an hour of
+space so a short appointment can still be selected. The agenda gives exact
+times and shows local time where it differs. The table scrolls on narrow
+screens.
+
+### Download events
+
+Use the download arrow on one event or **Download events (.ics)** for the
+displayed period and rooms. If only part of the schedule is available,
+**Download listed events (.ics)** includes just the visible occurrences.
+Import the file into another calendar app. Each occurrence keeps its full
+start and end, including days outside the selected period. Busy times stay
+masked. The file omits messages, account details, attendees and call links.
+It is a one-time copy. Later changes or loss of access cannot update or
+recall a file you saved.
+
 ## Pay for agents
 
 Model calls cost credit, at the provider's list price. Subscription models

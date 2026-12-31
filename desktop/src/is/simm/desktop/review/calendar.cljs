@@ -1,6 +1,8 @@
 (ns is.simm.desktop.review.calendar
   "One UTC interval for messages, published journals, planned work and optional team events."
   (:require [clojure.string :as str]
+            [is.simm.desktop.review.week :as week]
+            [is.simm.desktop.review.icalendar :as ical]
             [is.simm.desktop.ui.date-picker :as dates]
             [is.simm.desktop.ui.icons :as icons]
             [is.simm.desktop.ui.controls :refer [choice jump]]
@@ -102,15 +104,68 @@
                     (el/element :time {} (event-time event))
                     (when-let [local (local-time event)]
                       (el/element :small {} (str "Your time · " local))))
-                  (when (and room-call? (:meeting? desk))
-                    (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
-                      "Join room call"))))) group))))
+                  (el/div {:class "activity-links"}
+                    (when (and room-call? (:meeting? desk))
+                      (el/button {:class "thread-action" :on-click #(dispatch! [:meeting (:id desk)])}
+                        "Join room call"))
+                    (when (:uid event)
+                      (icons/tool :download (str "Download " title " (.ics)") #(ical/download! [event]))))))) group))))
+
+(defn- week-grid [context from events move]
+  (let [days (week/days from events)
+        slots (mapcat :slots days)
+        first-hour (if (seq slots) (max 0 (dec (int (/ (apply min (map :top slots)) week/hour)))) 0)
+        last-hour (if (seq slots) (min 24 (inc (js/Math.ceil (/ (apply max (map :bottom slots)) week/hour)))) 0)
+        pixels #(str (* 48 (/ % week/hour)) "px")
+        chip (fn [start {:keys [id title calendar-label room top bottom column columns] :as event}]
+               (let [label (str/join " · " (remove nil? [title (date-label start) (event-time event)
+                                                          (get-in context [:rooms room :title]) calendar-label]))
+                     color (mod (hash (or room calendar-label)) 360)]
+                 (el/button {:key id :class "week-event" :title label :aria-label label
+                             :style (cond-> {:border-inline-start-color (str "hsl(" color " 60% 48%)")
+                                             :background-color (str "hsl(" color " 65% 52% / 14%)")}
+                                      top (assoc :position "absolute"
+                                                 :top (pixels (- top (* first-hour week/hour)))
+                                                 :height (pixels (- bottom top))
+                                                 :left (str (/ (* 100 column) columns) "%")
+                                                 :width (str (/ 100 columns) "%")))
+                             :on-click #(move (dates/day start) "day")}
+                   (el/strong {} title)
+                   (when (and top (>= (- bottom top) week/hour))
+                     (el/span {} (clock (max start (:from event))))))))]
+    (el/details {:class "week-schedule"}
+      (el/summary {} "Week by hour · UTC")
+      (el/div {:class "week-scroll" :tabindex 0 :role "region" :aria-label "Weekly schedule in UTC"}
+        (el/div {:class "week-hours"
+                 :style {:grid-template-columns
+                         (str "52px " (str/join " " (map #(str "minmax(" (max 88 (* 40 (:columns %))) "px, 1fr)") days)))}}
+          (el/span {:class "week-label"} "UTC")
+          (mapv (fn [{:keys [start]}]
+                  (el/button {:key (str "day-" start) :class "week-date"
+                              :on-click #(move (dates/day start) "day")}
+                    (.toLocaleDateString (js/Date. start) "en-GB"
+                                         #js {:weekday "short" :day "numeric" :month "short" :timeZone "UTC"}))) days)
+          (when (some (comp seq :all-day) days)
+            (into [(el/span {:class "week-label"} "All day")]
+                  (map (fn [{:keys [start all-day]}]
+                         (el/div {:class "week-all-day" :key (str "all-" start)}
+                           (mapv #(chip start %) all-day))) days)))
+          (when (seq slots)
+            (el/div {:class "week-times"}
+              (mapv (fn [h] (el/span {:key h} (clock (* h week/hour)))) (range first-hour last-hour))))
+          (when (seq slots)
+            (mapv (fn [{:keys [start slots]}]
+                    (el/div {:class "week-column" :key (str "slots-" start)}
+                      (mapv #(chip start %) slots))) days)))))))
 
 (defn- schedule [context {:keys [events partial? unavailable? observed sources]} dispatch!]
   (let [days (partition-by #(dates/day (:from %)) events)]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
         (el/h3 {} "Calendar events")
+        (when (and (seq events) (every? :uid events))
+          (el/button {:class "thread-action" :on-click #(ical/download! events)}
+            (if partial? "Download listed events (.ics)" "Download events (.ics)")))
         (when observed
           (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
       (when (seq sources)
@@ -125,14 +180,16 @@
         partial? (el/p {:class "team-note" :role "status"}
                    "Only part of this period is available. Unlisted times may still be busy.")
         (empty? events) (el/p {:class "team-note"} "No events in this period."))
+      (when (and (:week context) (seq events))
+        (week-grid context (:week context) events (:move context)))
       (mapv #(agenda-day context % dispatch!) days))))
 
 (defn view [{:keys [desk mount result trail cursor picker directory]} dispatch! select!]
   (let [{:keys [date level previous next journal rows after]} result
         room (:id desk)
-        context {:desk desk :rooms (into {} (map (juxt :id identity)) directory)
-                 :scope! #(select! {:room % :rooms nil :cursor {:date date :level level}})}
         move (fn [d l] (select! {:cursor {:date d :level l}}))
+        context {:desk desk :move move :week (when (= "week" level) (:from result)) :rooms (into {} (map (juxt :id identity)) directory)
+                 :scope! #(select! {:room % :rooms nil :cursor {:date date :level level}})}
         page (:page journal)
         open (fn [{:keys [path]} label]
                (jump dispatch! (layout/address (layout/attachment room mount)

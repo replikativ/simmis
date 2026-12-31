@@ -156,6 +156,10 @@ added there.
   An event never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.
+  Week by hour uses the same visible schedule and UTC boundaries. Show
+  concurrent events side by side, split events across midnight and keep
+  all-day dates separate. A selection opens the corresponding day.
+  `room_calendar_test/weekly-event-columns`, `workspace_google_test/team-calendar-follows-changes`
   End times are exclusive. All-day dates stay fixed. Timed events can also show
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
@@ -167,6 +171,13 @@ added there.
   offers. Show private and confidential events as Busy. Stop, disconnect,
   loss of the grant or host restart ends the private view.
   `server_test/personal-calendar-belongs-to-my-assistants`
+  A person may download one listed occurrence or the displayed schedule
+  as an iCalendar snapshot. Export only visible titles and times. Private
+  details remain masked, all-day ends stay exclusive, and an occurrence
+  keeps the same opaque UID across room filters. Identify partial coverage
+  before download. Downloads are independent copies and cannot be recalled.
+  `room_calendar_test/calendar-identities-survive-filtering`,
+  `workspace_google_test/team-calendar-follows-changes`
   With a personal connection (R16), only its owner who also owns the room can
   start sharing the offered team calendar. A separate terminal decision covers
   the calendar, public label, visible fields and all current and future room readers.

@@ -30,6 +30,20 @@ async function calendar() {
   await change(events, {
     summary:'Team retreat', start:{date:'2026-04-03'}, end:{date:'2026-04-05'}
   });
+  await change(events, {
+    summary:'Budget, costs; path\\review\nATTENDEE:sample ' + '🇨🇦雪'.repeat(15),
+    start:{date:'2026-04-01'}, end:{date:'2026-04-02'}
+  });
+  await change(events, {
+    summary:'Milestone', start:{dateTime:'2026-04-21T06:30:00.100Z'},
+    end:{dateTime:'2026-04-21T06:30:00.900Z'}
+  });
+  for (const [summary, start, end] of [
+    ['Dispatch', '08:30', '09:30'], ['Loading', '09:00', '10:00'], ['Follow up', '10:00', '10:30']
+  ]) {
+    await change(events, {summary, start:{dateTime:'2026-04-03T'+start+':00Z'},
+                           end:{dateTime:'2026-04-03T'+end+':00Z'}});
+  }
   const personal = await change(events, {
     summary:'Private appointment', location:'Simmis', visibility:'private',
     start:{date:'2026-04-02'}, end:{date:'2026-04-03'}

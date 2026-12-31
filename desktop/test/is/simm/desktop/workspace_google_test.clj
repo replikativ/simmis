@@ -107,7 +107,7 @@
                 (is (false? (:room-call? (first events)))))))
           {:room-events (fn [requested interval]
                           (when (= room requested)
-                            (calendar/combine :calendar-label
+                            (calendar/named-schedule room
                               [["Team schedule" (calendar/project @snapshot interval now)]
                                ["On call" (calendar/project (assoc @snapshot :events []) interval now)]])))})))))
 

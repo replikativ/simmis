@@ -1,6 +1,7 @@
 (ns is.simm.desktop.room-calendar-test
   (:require [clojure.test :refer [deftest is]]
             [is.simm.desktop.period :as period]
+            [is.simm.desktop.review.week :as week]
             [is.simm.desktop.room-calendar :as calendar]
             [is.simm.desktop.google-calendar :as google-calendar]
             [is.simm.desktop.google-read :as google]
@@ -144,3 +145,27 @@
     (is (thrown? clojure.lang.ExceptionInfo (observe {:private? true :calendar "other"} 0)))
     (is (empty? (:events (observe {:private? true :calendar "primary"} 0))))
     (is (= ["/calendar/v3/calendars/primary/events"] @paths))))
+
+(deftest calendar-identities-survive-filtering
+  (let [schedule (fn [room title]
+                   (calendar/named-schedule room [["Schedule" {:events [{:id "original" :title title}]}]]))
+        uid #(-> % :events first :uid)
+        a (schedule "a" "Planning")
+        b (schedule "b" "Busy")]
+    (is (uuid? (parse-uuid (uid a))))
+    (is (= (uid a) (uid (schedule "a" "New title"))))
+    (is (= (uid a) (uid (calendar/combine :room [["a" a]]))))
+    (is (not= (uid a) (uid b)))))
+
+(deftest weekly-event-columns
+  (let [event (fn [id start end] {:id id :from (* start week/hour) :until (* end week/hour)})
+        [mon tue wed :as days] (week/days 0 [(event "a" -1 1) (event "b" 0 2)
+                                             (event "c" 1 3) (event "d" 3 4)
+                                             (event "e" 23.9 25)
+                                             (assoc (event "holiday" 0 48) :all-day? true)])]
+    (is (= 7 (count days)))
+    (is (= [[0 2] [1 2] [0 2] [0 1] [0 1]] (mapv (juxt :column :columns) (:slots mon))))
+    (is (= [0 0] (mapv #(-> % :slots first :top) [mon tue])))
+    (is (= week/day (-> mon :slots last :bottom)))
+    (is (= ["e"] (mapv :id (:slots tue))))
+    (is (= [1 1 0] (mapv #(count (:all-day %)) [mon tue wed])))))
