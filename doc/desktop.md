@@ -366,6 +366,15 @@ Timelines** and confirm on the paired terminal. All current and future room
 readers see the selected fields. **Stop sharing calendar** leaves your account
 connected. Restarting the host also stops this share.
 
+### Week by hour
+
+In **Week**, expand **Week by hour · UTC** under Calendar events to compare
+overlapping appointments. All-day events sit above the time slots. Select
+a date or event to open that day. Each block takes at least half an hour of
+space so a short appointment can still be selected. The agenda gives exact
+times and shows local time where it differs. The table scrolls on narrow
+screens.
+
 ### Download events
 
 Use the download arrow on one event or **Download events (.ics)** for the

@@ -156,6 +156,10 @@ added there.
   An event never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.
+  Week by hour uses the same visible schedule and UTC boundaries. Show
+  concurrent events side by side, split events across midnight and keep
+  all-day dates separate. A selection opens the corresponding day.
+  `room_calendar_test/weekly-event-columns`, `workspace_google_test/team-calendar-follows-changes`
   End times are exclusive. All-day dates stay fixed. Timed events can also show
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
