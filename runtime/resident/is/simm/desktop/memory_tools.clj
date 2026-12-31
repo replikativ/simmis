@@ -124,6 +124,13 @@
   (contract/object {:scope {:type "string" :enum ["team" "personal"]}
                     :from (assoc contract/text-field :maxLength 32)
                     :until (assoc contract/text-field :maxLength 32)
+                    :working_hours
+                    (contract/object {:zone (assoc contract/text-field :maxLength 64)
+                                      :start (assoc contract/text-field :maxLength 5)
+                                      :end (assoc contract/text-field :maxLength 5)
+                                      :days {:type "array" :minItems 1 :maxItems 7
+                                             :items {:type "integer" :minimum 1 :maximum 7}}}
+                                     [:zone :start :end])
                     :minutes {:type "integer" :minimum 1 :maximum 1440}}
                    [:from :until :minutes]))
 
@@ -133,8 +140,11 @@
                      "Only in My assistants, use scope personal to check the owner's opted-in calendars instead. "
                      "Personal results show up to five gaps. Never assume all calendars are included. "
                      "Use ISO timestamps with UTC offsets for from and until, e.g. 2027-01-04T09:00-08:00. "
-                     "Search up to 24 hours. Every listed event blocks time. All-day dates use UTC. "
-                     "Returns UTC ranges in EDN. Unknown means no reliable answer. "
+                     "Search up to 24 hours for UTC results. Alternatively, supply working_hours with an IANA zone, "
+                     "start and end (HH:mm) and optional days (1 Monday through 7 Sunday, default Monday-Friday). "
+                     "Then use YYYY-MM-DD dates for from inclusive and until exclusive, up to seven days, for local ranges "
+                     "with offsets. Every listed event blocks time. All-day dates use the search zone. "
+                     "Returns EDN. Unknown means no reliable answer. "
                      "Never infer personal availability or a reservation.")
    :effect :reads
    :parameters gap-request

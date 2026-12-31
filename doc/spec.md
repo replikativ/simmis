@@ -164,13 +164,20 @@ added there.
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
   `room_calendar_test/busy-weeks-stay-bounded`
-  A room assistant may look for gaps of at least a requested duration in up
-  to 24 hours of its own room's shared calendars. Recheck the requesting
-  person's read access and sharing on each call. Exclude helpers, maintenance
-  and personal calendars. Return only UTC ranges and observation time. Missing,
-  expired or incomplete coverage means unknown. Every listed event blocks
-  time. A gap implies neither personal availability nor a reservation.
-  `reading_test/a-room-assistant-looks-for-gaps`, `temporal_test/only-complete-schedules-have-gaps`
+  A room assistant may look for gaps of at least a requested duration in
+  its own room's shared calendars. Recheck the requesting person's read
+  access and sharing on each call. Exclude helpers, maintenance and personal
+  calendars. Missing, expired or incomplete coverage means unknown. Every
+  listed event blocks time. A gap implies neither personal availability nor
+  a reservation. `reading_test/a-room-assistant-looks-for-gaps`, `temporal_test/only-complete-schedules-have-gaps`
+  Both team and personal checks accept either one interval of up to 24 hours
+  with explicit offsets (UTC results) or working hours across up to seven
+  dates in a named zone (local results with offsets). Select weekdays
+  explicitly or default to Monday through Friday. End dates are exclusive.
+  Resolve each day's boundaries independently. Reject skipped or repeated
+  boundaries. All-day events block their listed dates in the search zone.
+  Require complete coverage across the search before returning any gaps.
+  Report the oldest observation time in UTC. `temporal_test/working-hours-follow-local-dates`
   In My assistants, the owner can show a connected account's primary calendar
   and discover additional readable calendars privately. Discovery returns names
   and choices bound to the account revision. Check the provider list again on
@@ -186,7 +193,7 @@ added there.
   checks by the owner's assistants in My assistants. Only an owner request
   there may select personal scope. Exclude helpers and automatic work. Check
   current grants at use. Compute across only those calendars, separately from
-  team calendars. Return up to five UTC gaps per 24-hour query, an indication
+  team calendars. Return up to five gaps per query, an indication
   of further gaps and the oldest observation time. Missing, partial or stale
   coverage gives no answer. The model sees these results and they can remain
   in history. Revoking checks leaves the private view intact. Stopping the view,

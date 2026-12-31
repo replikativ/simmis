@@ -172,17 +172,21 @@
             calls (atom [])]
         (do! host sam :set-room-model {:room room :basis 0 :route "rehearsal"})
         (reset! (:calendar-gaps host)
-                (fn [id person _]
+                (fn [id person input]
                   (swap! calls conj [id person])
-                  {:status :complete :gaps []}))
+                  (period/calendar-gaps input (constantly {:observed 1 :events []}) (constantly true))))
         (scripted/with-model*
           (fn [{:keys [step results]}]
             (if (zero? step)
-              (scripted/tool-call "simmis_calendar_gaps" {:scope "personal" :minutes 30
-                                                         :from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z"} 0)
+              (scripted/tool-call "simmis_calendar_gaps"
+                                  {:scope "personal" :minutes 30 :from "2027-01-04" :until "2027-01-06"
+                                   :working_hours {:zone "America/New_York" :start "09:00" :end "12:00"
+                                                   :days [1 2]}} 0)
               (do (reset! seen results) "Done")))
           (fn []
             (do! host sam :ask-model {:room room :agent agent :text "Check my availability"})
             (scripted/join! desk)))
         (is (= [[room sam]] @calls))
-        (is (str/includes? (str @seen) ":complete"))))))
+        (is (str/includes? (str @seen) ":complete"))
+        (is (str/includes? (str @seen) "2027-01-04T09:00-05:00"))
+        (is (str/includes? (str @seen) "2027-01-05T12:00-05:00"))))))

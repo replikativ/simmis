@@ -1731,6 +1731,18 @@
                                 (fn [snapshot interval t]
                                   (if (second? snapshot) {:unavailable? true} (project snapshot interval t)))]
                     (is (= {:status :unknown} (check))))
+                  ;; Monday's date blocks the early Tokyo window, even though
+                  ;; those hours fall on Sunday in UTC.
+                  (with-redefs [calendar/project
+                                (fn [snapshot _ t]
+                                  {:observed t
+                                   :events (if (second? snapshot)
+                                             [{:all-day? true :from 1799020800000 :until 1799107200000}]
+                                             [])})]
+                    (let [result (@(:calendar-gaps @running) room actor
+                                   {:from "2027-01-04" :until "2027-01-06" :minutes 30
+                                    :working_hours {:zone "Asia/Tokyo" :start "07:00" :end "09:00"}})]
+                      (is (= [["2027-01-05T07:00+09:00" "2027-01-05T09:00+09:00"]] (:gaps result)))))
                   (with-redefs [calendar/project
                                 (fn [snapshot {:keys [from]} t]
                                   {:observed t

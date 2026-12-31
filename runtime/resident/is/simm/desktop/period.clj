@@ -4,7 +4,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.room-journal :as journal])
-  (:import [java.time DayOfWeek LocalDate ZoneOffset DateTimeException Instant OffsetDateTime]))
+  (:import [java.time DayOfWeek LocalDate ZoneOffset DateTimeException Instant OffsetDateTime ZoneId LocalTime]))
 
 (defn- millis [^LocalDate d]
   (.toEpochMilli (.toInstant (.atStartOfDay d ZoneOffset/UTC))))
@@ -41,26 +41,78 @@
     (catch DateTimeException _
       (throw (ex-info "Invalid calendar timestamp" {:reason :invalid})))))
 
+(defn- local-boundary [^ZoneId zone ^LocalDate date ^LocalTime time]
+  (let [wall (.atTime date time)
+        offsets (.getValidOffsets (.getRules zone) wall)]
+    (when-not (= 1 (count offsets))
+      (throw (DateTimeException. "Skipped or repeated time")))
+    (.toEpochMilli (.toInstant wall (first offsets)))))
+
+(def ^:private named-zones (ZoneId/getAvailableZoneIds))
+
+(defn- work-windows [from until {:keys [zone start end days] :or {days [1 2 3 4 5]}}]
+  (try
+    (when-not (.contains ^java.util.Set named-zones zone)
+      (throw (DateTimeException. "Expected a named time zone")))
+    (let [first-day (LocalDate/parse from)
+          limit (LocalDate/parse until)
+          n (- (.toEpochDay limit) (.toEpochDay first-day))
+          zone (ZoneId/of zone)
+          opens (LocalTime/parse start)
+          closes (LocalTime/parse end)
+          selected (set days)]
+      (when-not (and (<= 1 n 7) (<= 1 (.getYear first-day) (.getYear limit) 9999)
+                     (re-matches #"[0-9]{2}:[0-9]{2}" start) (re-matches #"[0-9]{2}:[0-9]{2}" end)
+                     (.isBefore opens closes))
+        (throw (DateTimeException. "Invalid working hours")))
+      {:zone zone
+       :windows (vec (for [i (range n) :let [date (.plusDays first-day i)]
+                           :when (selected (.getValue (.getDayOfWeek date)))]
+                       {:from (local-boundary zone date opens)
+                        :until (local-boundary zone date closes)
+                        :date (millis date)}))})
+    (catch DateTimeException _
+      (throw (ex-info "Invalid or ambiguous working hours" {:reason :invalid})))))
+
+(defn- window-gaps [{start :from end :until date :date} events duration stamp]
+  ;; An all-day event is a date range. On a local search it blocks those
+  ;; dates, even when their UTC midnights fall in a different working day.
+  (when-not (and date (some #(and (:all-day? %) (<= (:from %) date) (< date (:until %))) events))
+    (let [gap (fn [out a b] (if (>= (- b a) duration) (conj out [(stamp a) (stamp b)]) out))]
+      (loop [cursor start pending (seq events) out []]
+        (if-let [{:keys [from until all-day?]} (first pending)]
+          (cond
+            (>= from end) (gap out cursor end)
+            (or (and date all-day?) (<= until cursor)) (recur cursor (next pending) out)
+            :else (recur (max cursor until) (next pending) (gap out cursor from)))
+          (gap out cursor end))))))
+
 (defn calendar-gaps
-  "Complement of a complete team projection. Only times leave the room reader."
-  [{:keys [from until minutes]} read-events fresh?]
-  (let [start (endpoint from) end (endpoint until)
-        stamp #(str (Instant/ofEpochMilli %))]
-    (when-not (<= 1 (- end start) 86400000)
-      (throw (ex-info "Invalid calendar interval" {:reason :invalid})))
-    (let [{:keys [observed partial? unavailable? events] :as schedule}
-          (read-events {:from start :until end})]
+  "Read once for the whole request. Check coverage and freshness across
+   every window before returning any gaps."
+  [{:keys [from until minutes working_hours]} read-events fresh?]
+  (let [{:keys [zone windows]}
+        (if working_hours
+          (work-windows from until working_hours)
+          (let [start (endpoint from) end (endpoint until)]
+            (when-not (<= 1 (- end start) 86400000)
+              (throw (ex-info "Invalid calendar interval" {:reason :invalid})))
+            {:windows [{:from start :until end}]}))
+        a (first windows) b (peek windows)]
+    (when-not a (throw (ex-info "No selected days" {:reason :invalid})))
+    (let [interval (if zone
+                     {:from (min (:date a) (:from a)) :until (max (+ (:date b) 86400000) (:until b))}
+                     a)
+          {:keys [observed partial? unavailable? events] :as schedule} (read-events interval)]
       (if (or (not observed) unavailable? partial? (nil? events))
         {:status :unknown}
-        (let [gap (fn [out a b]
-                    (if (>= (- b a) (* minutes 60000))
-                      (conj out [(stamp a) (stamp b)]) out))
-              gaps (loop [cursor start pending (seq (sort-by :from events)) out []]
-                     (if-let [{:keys [from until]} (first pending)]
-                       (recur (max cursor until) (next pending) (gap out cursor (min end from)))
-                       (gap out cursor end)))]
+        (let [ordered (sort-by :from events)
+              stamp (fn [ms]
+                      (let [t (Instant/ofEpochMilli ms)]
+                        (str (if zone (.toOffsetDateTime (.atZone t zone)) t))))
+              gaps (into [] (mapcat #(window-gaps % ordered (* minutes 60000) stamp)) windows)]
           (if (fresh? schedule)
-            {:status :complete :observed (stamp observed) :gaps gaps}
+            {:status :complete :observed (str (Instant/ofEpochMilli observed)) :gaps gaps}
             {:status :unknown}))))))
 
 (defn- entry [snapshot db revision path]
