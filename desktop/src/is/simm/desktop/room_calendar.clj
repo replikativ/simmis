@@ -363,7 +363,7 @@
                           :when (and (vector? k) (= actor (first k)))
                           :let [state (current path)] :when (:gap-grant state)]
                       [(:id state) (update (project (:snapshot state) interval at) :events
-                                           #(mapv (fn [event] (select-keys event [:from :until])) %))])))))
+                                           #(mapv (fn [event] (select-keys event [:from :until :all-day?])) %))])))))
             (visible [path]
               (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]

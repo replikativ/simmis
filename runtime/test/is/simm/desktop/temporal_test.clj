@@ -83,3 +83,37 @@
     (doseq [start ["2027-01-04T09:00" "2027-01-05T10:00Z" "2027-01-03T19:59Z"]]
       (is (thrown? clojure.lang.ExceptionInfo
                    (period/calendar-gaps (assoc request :from start) (fn [_] (is false)) (constantly true)))))))
+
+(deftest working-hours-follow-local-dates
+  (let [ms #(.toEpochMilli (java.time.Instant/parse %))
+        reads (atom [])
+        request {:from "2027-03-12" :until "2027-03-16" :minutes 30
+                 :working_hours {:zone "America/New_York" :start "09:00" :end "12:00"}}
+        search (fn [r events]
+                 (period/calendar-gaps r
+                   (fn [interval] (swap! reads conj interval) {:observed 1000 :events events})
+                   (constantly true)))
+        result (search request [{:from (ms "2027-03-15T12:30:00Z") :until (ms "2027-03-15T14:00:00Z")}
+                                {:from (ms "2027-03-12T15:00:00Z") :until (ms "2027-03-12T15:30:00Z")}])]
+    (is (= [["2027-03-12T09:00-05:00" "2027-03-12T10:00-05:00"]
+            ["2027-03-12T10:30-05:00" "2027-03-12T12:00-05:00"]
+            ["2027-03-15T10:00-04:00" "2027-03-15T12:00-04:00"]] (:gaps result)))
+    (is (= [{:from (ms "2027-03-12T00:00:00Z") :until (ms "2027-03-16T00:00:00Z")}] @reads))
+    (let [tokyo (assoc request :working_hours {:zone "Asia/Tokyo" :start "07:00" :end "09:00" :days [6 7]})]
+      (is (= [["2027-03-14T07:00+09:00" "2027-03-14T09:00+09:00"]]
+             (:gaps (search tokyo [{:all-day? true :from (ms "2027-03-13T00:00:00Z")
+                                    :until (ms "2027-03-14T00:00:00Z")}]))))
+      (is (= (ms "2027-03-12T22:00:00Z") (:from (last @reads)))))
+    (is (= {:status :unknown}
+           (period/calendar-gaps request (constantly {:observed 1 :events [] :partial? true}) (constantly true))))
+    (is (= {:status :unknown}
+           (period/calendar-gaps request (constantly {:observed 1 :events []}) (constantly false))))
+    (reset! reads [])
+    (doseq [r [(assoc request :until "2027-03-20")
+               (assoc-in request [:working_hours :zone] "Unknown/Zone")
+               (assoc-in request [:working_hours :start] "13:00")
+               (assoc request :working_hours {:zone "America/New_York" :days [7] :start "02:30" :end "04:00"})
+               (assoc request :from "2027-11-07" :until "2027-11-08"
+                      :working_hours {:zone "America/New_York" :days [7] :start "01:30" :end "04:00"})]]
+      (is (thrown? clojure.lang.ExceptionInfo (search r []))))
+    (is (empty? @reads))))

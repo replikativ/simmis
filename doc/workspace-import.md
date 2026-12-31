@@ -72,8 +72,11 @@ snapshot older than ten minutes stops serving events. A period shows at most
 
 Ask a room assistant “Find a 45-minute gap in the team calendars between
 9 am and noon Pacific on January 4.” Its `simmis_calendar_gaps` tool checks up
-to 24 hours with explicit offsets. It counts every listed event as busy, including
-all-day events on their UTC dates. Missing or partial coverage gives no answer.
+to 24 hours with explicit offsets. For a week, try “Find 45 minutes between
+9 and noon Vancouver time next week.” Working hours use a named time zone and
+cover up to seven dates, Monday through Friday by default. Every listed event
+blocks time. All-day dates use the working hours zone, or UTC for a single
+interval. Missing or partial coverage gives no answer.
 Only the gaps and observation time reach the assistant. Replies can remain in room
 history after sharing stops. Personal calendars stay private. Check with the people
 involved before booking.

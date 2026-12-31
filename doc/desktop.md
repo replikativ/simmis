@@ -371,8 +371,11 @@ Confirm **Allow availability checks** separately for each. Your assistants
 in **My assistants** can then see gaps across those calendars. The model
 receives times without event names or details. Answers can remain in your history.
 
-Each check covers up to 24 hours and returns up to five gaps. Every listed
-event counts as busy, including all-day events on their UTC dates. Calendars
+For several days, try “Find 45 minutes next week between 9 and noon Vancouver
+time.” A check covers one interval up to 24 hours or daily working hours over
+up to seven days. Working hours default to Monday through Friday. Name other
+days to include them. You get up to five gaps at a time. Every listed event
+counts as busy, including all-day events on their listed dates. Calendars
 you left out can still have appointments. If an included calendar is stale
 or incomplete, the assistant cannot confirm a gap. This does not book a meeting.
 
