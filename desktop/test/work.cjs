@@ -46,12 +46,34 @@ const loans = async page => (await table(page,'Loan',2)).map(([from,until,return
   return [tool, to, day.test(returned) ? 'back' : returned || 'out'];
 }).sort();
 
+async function reviewEvent(page) {
+  const card = page.getByRole('group', {name:'Room calendar entry'});
+  await card.getByLabel('Event title').fill('Budget review');
+  await card.getByLabel('End · UTC-08:00').fill('2027-01-04T08:00');
+  await card.getByRole('button', {name:'Add to room calendar'}).click();
+  await card.getByLabel('End · UTC-08:00').fill('2027-01-04T09:30');
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await card.getByRole('button', {name:'Add to room calendar'}).click();
+  await card.getByText('Added to the room calendar by Kim · No invitations sent').waitFor();
+  await page.setViewportSize({width:1420,height:980});
+  await button(page,'Open room calendar').click();
+  await page.getByLabel('Calendar date (UTC)', {exact:true}).fill('2027-01-04');
+  const agenda = page.locator('.calendar-agenda');
+  await agenda.getByText('Budget review', {exact:true}).waitFor();
+  assert.match(await agenda.innerText(), /17:30/);
+  await room(page).click();
+  await card.getByRole('button', {name:'Undo'}).click();
+  await card.getByText('Removed from the room calendar by Kim').waitFor();
+}
+
 async function customerService(page) {
   await room(page).click();
   for (const text of ['I wrote down Elena. Please check it.','Done without asking, as Sam allowed · Launch','Took Drill back',
                       'Billed 90.00, ordered 80.00, entries Opening capital'])
     await page.locator('.conversation-log').getByText(text,{exact:true}).waitFor();
   assert.equal(await page.locator('.conversation-log').getByText('Done by Sam · Launch',{exact:true}).count(), 2);
+  await reviewEvent(page);
   await perspective(page,'Proposals');
   await page.getByText('No open proposals').waitFor();
   await page.getByText('Recent decisions · 1').waitFor();

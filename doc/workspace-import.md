@@ -68,7 +68,10 @@ show local time when it differs. An [event](https://developers.google.com/worksp
 needs an offset or a named zone that identifies one instant. All-day end dates
 are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a
 snapshot older than ten minutes stops serving events. A period shows at most
-200 entries and indicates partial coverage. No events enter the room journal.
+200 entries and indicates partial coverage. No events from the connected calendar enter the room journal.
+Entries people add in Simmis through a [chat suggestion](desktop.md#add-an-event-from-chat)
+stay in the room journal. A team check includes both sources. A room entry
+does not write back to Google.
 
 Ask a room assistant “Find a 45-minute gap in the team calendars between
 9 am and noon Pacific on January 4.” Its `simmis_calendar_gaps` tool checks up

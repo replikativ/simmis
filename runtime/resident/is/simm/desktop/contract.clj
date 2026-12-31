@@ -60,6 +60,13 @@
    :helpers {:type "array" :maxItems 20 :items (assoc text-field :maxLength 64)}
    :due (assoc text-field :minLength 0 :maxLength 10)})
 
+(def calendar-entry
+  (object {:title (assoc text-field :maxLength 160)
+           :from (assoc text-field :maxLength 22 :description "Start, YYYY-MM-DDTHH:mm with Z or ±HH:mm offset.")
+           :until (assoc text-field :maxLength 22 :description "End, same format. At most 24 hours after start.")
+           :people (assoc text-field :maxLength 200 :description "Optional names for the room to see. No invitations.")}
+          [:title :from :until]))
+
 (def chat-fields
   {:search (assoc text-field :maxLength 128) :thread id-field :before id-field :message id-field
    :limit {:type "integer" :minimum 1 :maximum 50}})
@@ -294,8 +301,8 @@
    :settle-issue ["Say that an issue is solved, as whoever is responsible. The person who raised it then agrees or reopens it. If that is you, it is done at once. Use the issue’s version as basis." :contribute
                   {:command id-field :issue id-field :basis {:type "integer" :minimum 1} :note (assoc text-field :maxLength 1000)
                    :answer {:type "string" :enum ["solved" "agreed" "reopened"]}} [:command :issue :basis :answer]]
-   :answer-request ["Decide about an action that an agent asks for under its answer, by the id in requests. Do it, no declines it, undo takes back what was done, and always does it and allows this action in this room without asking, until its file changes. That is for the owner of the room. Needs the right to edit the Memory. Today is your date." :contribute
-                    {:command id-field :request id-field :today (assoc text-field :maxLength 10) :answer {:type "string" :enum ["do" "no" "undo" "always"]}}
+   :answer-request ["Decide about an action that an agent asks for under its answer, by the id in requests. Do it, no declines it, undo takes back what was done, and always does it and allows this action in this room without asking, until its file changes. That is for the owner of the room. Memory actions need edit rights. For a calendar entry only the requester can answer. Supply the complete event with do, or use no or undo. Today is your date." :contribute
+                    {:command id-field :request id-field :event calendar-entry :today (assoc text-field :maxLength 10) :answer {:type "string" :enum ["do" "no" "undo" "always"]}}
                     [:command :request :answer]]
    :withdraw-permission ["Ask again before an action that is allowed in this room. See allowed in the workspace." :admin
                          {:command id-field :memory text-field :action (assoc text-field :maxLength 512)} [:command :memory :action]]
