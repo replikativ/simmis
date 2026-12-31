@@ -36,7 +36,9 @@
        (when (pos? (:refused accounting 0))
          (if (= failure :room-limit) " · reservation exceeded the room’s limit" " · insufficient credit for a reservation"))
        (when (pos? (:forfeited accounting 0)) " · reservation forfeited")
-       (when (some? charged) (str " · " (usd charged) " charged"))
+       (if-some [total (:family-charged accounting)]
+         (str " · " (usd total) " including helpers · " (usd charged) " for the coordinator")
+         (when (some? charged) (str " · " (usd charged) " charged")))
        (when silent? " · chose silence")
        (when settled? " · wallet closed")
        (when-let [{:keys [input output cache-read]} (when (some number? (vals (:tokens usage))) (:tokens usage))]
@@ -270,7 +272,7 @@
                                 (when (pos? prior-sources)
                                   (str " · " prior-sources " earlier sources rechecked"))
                                 (when (seq tools) (str " · " (count tools) " tools"))
-                                (when compact? " · automatic compaction enabled"))))
+                                (if compact? " · summaries allowed" " · summaries off"))))
                 (when-let [ids (seq (get-in entry [:context :excerpt-ids]))]
                   (el/details {}
                     (el/summary {} "Room posts included in the request")

@@ -1021,6 +1021,16 @@ the others follow. An organization is such a room together with the rooms that f
   can report its exit and the observed contents of named files separately. These
   observations grant no rights and certify no proposal. The Run can complete even
   if a command failed. `run_tools_test/a-run-checks-the-command-and-its-files-separately`
+* **A13** During a long assistant Run, Dvergr may summarize older completed steps
+  using the Run's model and budget. This is on by default for direct requests,
+  threads and one-off model requests. The owner can turn it off for an assistant
+  without starting a new conversation. The preview and the Run record the choice.
+  Summaries change neither room posts nor what the assistant may read. If the next
+  step still cannot fit, the Run stops. Wiki upkeep and reviewed programs keep
+  their own rules.
+  `run_money_test/long-direct-run-compacts-on-its-own-route-and-wallet`,
+  `runs_test/summaries-can-be-disabled-without-starting-a-new-conversation`,
+  `runs_test/focused-thread-dispatch`
 
 ## Money
 
@@ -1029,7 +1039,9 @@ the others follow. An organization is such a room together with the rooms that f
   available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
-  `asking_test/a-room-has-its-own-limit`
+  For a settled Run with helpers, the owner sees the total including helpers and the coordinator's
+  own charge separately. The total comes from the ledger even when the helper list is shortened.
+  `asking_test/a-room-has-its-own-limit`, `run_money_test/the-room-pays-for-the-coordinator-and-its-helpers`
 * **M3** Admins see how much of an allowance was used, and not in which rooms.
   `credit_test/admins-set-the-limits`
 * **M4** An entry in a book never changes. It can be reversed by a second one. Agents read a

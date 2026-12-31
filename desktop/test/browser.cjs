@@ -566,12 +566,15 @@ async function listeningTest(page) {
   await route.selectOption('rehearsal');
   await page.waitForFunction(()=>document.querySelector('[aria-label="Direct reply model for @mira"]')?.value==='rehearsal');
   assert.equal(await page.getByLabel('Reads the conversation').isChecked(),true);
-  for (const label of ['Compact long runs']) {
-    page.once('dialog', d=>d.accept());
-    await page.getByLabel(label).click();
-    await page.waitForFunction(label=>Array.from(document.querySelectorAll('.assignment-setting'))
-      .some(el=>el.textContent.includes(label) && el.querySelector('input')?.checked),label);
-  }
+  const summaries=page.getByLabel('Summarize long Runs');
+  assert.equal(await summaries.isChecked(),true);
+  await summaries.click();
+  await page.getByText('The Run stops if its next step', {exact:false}).waitFor();
+  assert.equal(await summaries.isChecked(),false);
+  page.once('dialog', d=>d.accept());
+  await summaries.click();
+  await page.getByText('Near its context limit', {exact:false}).waitFor();
+  assert.equal(await summaries.isChecked(),true);
   await page.getByRole('button',{name:'Back to conversation',exact:true}).click();
   await input.fill('Local detail');
   await page.getByRole('button',{name:'Post message',exact:true}).click();

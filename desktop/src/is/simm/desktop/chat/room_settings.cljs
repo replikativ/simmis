@@ -109,7 +109,7 @@
                 (when (and manage? model active (= policy "contextual"))
                   (el/div {}
                     (mapv (fn [[setting label confirmation]]
-                            (let [enabled? (boolean (get assignment setting (= :listen setting)))]
+                            (let [enabled? (get assignment setting true)]
                               (el/element :label {:key setting :class "assignment-setting"}
                                 (el/span {} label)
                                 (el/input {:type "checkbox" :checked enabled? :disabled (boolean waiting)
@@ -120,8 +120,11 @@
                                                                                    :policy policy setting (not enabled?))])))}))))
                           [[:listen "Reads the conversation"
                                     (str "Give " handle " the latest of this room's conversation with each request? It goes to the provider of its model, up to about 20,000 tokens each time. This starts a fresh conversation.")]
-                                   [:compact "Compact long runs"
-                                    "Allow additional calls to the same model to summarize long runs using the room budget? This starts a fresh conversation."]])))
+                           [:compact "Summarize long Runs"
+                            "Allow the same model to summarize earlier steps using the Run’s budget?"]])
+                    (el/element :small {} (if (:compact assignment)
+                                            "Near its context limit, the same model can summarize earlier steps using the Run’s budget."
+                                            "The Run stops if its next step no longer fits the model’s context."))))
                 (when (and manage? model active (= policy "contextual") (not (:personal? model)))
                   (el/div {}
                     (choice {:label "Who can ask" :agent handle :value (or ask "owner") :waiting waiting

@@ -36,6 +36,7 @@
               preview (call :model-context args)
               pinned (assoc request :context-digest (get-in preview [:context :digest]))]
           (is (string? (:context-digest pinned)))
+          (is (true? (get-in preview [:context :compact?])) "one-off model request")
           (is (= preview (call :model-context args)))
           (is (empty? (ws/workspaces (:control host))))
           (is (some #{"read_file"} (get-in preview [:context :tools])))
@@ -506,6 +507,30 @@
                                               :command (uuid) :policy "contextual" :listen false})))
               (is (= :denied (:error (call :ask-model (assoc ask :command (uuid)))))))))))))
 
+(deftest summaries-can-be-disabled-without-starting-a-new-conversation
+  (fixture
+   (fn [open {:keys [agent] :as request}]
+     (let [session (uuid)
+           direct (assoc (dissoc request :command) :direct session)
+           preview (fn [call req] (:context (call :model-context req)))]
+       (open
+        (fn [_ call]
+          (is (:receipt (call :set-agent {:agent agent :basis 1 :command session
+                                          :policy "contextual" :route "rehearsal"})))
+          (let [before (preview call direct)]
+            (is (true? (:compact? before)))
+            (is (:receipt (call :set-agent {:agent agent :basis (:agent-version (call :workspace {}))
+                                            :command (uuid) :policy "contextual" :compact false})))
+            (is (false? (:compact? (preview call direct))))
+            (is (= :stale (:error (call :ask-model (assoc direct :command (uuid) :context-digest (:digest before)))))))))
+       (open
+        (fn [_ call]
+          (is (false? (:compact? (preview call direct))) "the opt-out survives reopening")
+          (is (false? (:compact? (preview call (dissoc request :command)))) "also for an explicit route")
+          (is (:receipt (call :set-agent {:agent agent :basis (:agent-version (call :workspace {}))
+                                          :command (uuid) :policy "contextual" :compact true})))
+          (is (true? (:compact? (preview call direct))))))))))
+
 (deftest focused-thread-dispatch
   (fixture
    (fn [open req]
@@ -520,6 +545,7 @@
               context (:context (preview request))]
           (is (= :denied (:error (preview (assoc request :thread reply)))))
           (is (= :denied (:error (preview (assoc request :thread (uuid))))))
+          (is (true? (:compact? context)))
           (is (= [root reply other] (:excerpt-ids context)) "the thread, and the room around it")
           (is (= 1 (get-in (call :workspace {}) [:chat 0 :discussion :replies])))
           (with-model

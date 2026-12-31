@@ -23,6 +23,10 @@ answer, that answer is held back and it writes one that covers both. A message
 stays unread if the Run was stopped, failed or ran out of steps or credit
 first. **Send now** then asks again. **Stop** is next to
 the composer. Open Activity → Runs for charges, tools and settlement.
+When the wallet closes, the total includes all helpers, even those whose
+work was discarded. The coordinator's own charge is part of that total.
+The Run receipt keeps this amount in `charged` and the combined amount
+in `accounting.family-charged` when there were helpers.
 
 ## Decide who may ask and when an agent answers
 
@@ -93,6 +97,20 @@ rest. Messages that name nobody still come with the conversation. Programs use
 An assistant keeps its answers, not the results of the tools it used for them.
 If a file that an earlier exchange quoted has been hidden or can no longer be
 read, a new question starts without those exchanges.
+
+### During a long Run
+
+As the model's context fills up, Dvergr can shorten older tool results and
+ask the same model to summarize earlier steps. Summary calls use the Run's
+budget. The latest steps stay in view. The summarizer currently sees only
+the first 500 characters of each selected message, so keep important
+findings in a Memory. The conversation in the room stays intact.
+
+**Summarize long Runs** is on by default. Turn it off for an assistant in
+Room settings to avoid summary calls. This leaves **Reads the conversation**
+and the current conversation alone. If the next step cannot fit, the Run
+stops. Programs set `compact` on `simmis_set-agent`. A Run's details show
+whether summaries were allowed, even if it never needed one.
 
 ## Follow the work
 
@@ -212,12 +230,14 @@ still be pending. Keep the command and Run IDs when building a client.
   (if id (call :model-run (assoc desk :run id)) ack))
 ```
 
-Use `simmis_model-context` with the request fields except `command` for
-a read-only preview. It checks authorization and assembles the same input
+For a read-only preview use `simmis_model-context`. Leave out `command`,
+`helper-reserve` and `context-digest`. These belong on `simmis_ask-model`
+when starting the Run. The preview checks authorization and assembles the same input
 as dispatch. It returns the assignment, model, previous Run IDs, selected
 file proof and a `context` map with estimated input, capacity, output
-reserve, tools, prior source count and digest. It does not return the prompt
-or quoted text, reserve funds, send data to a provider or create a Run.
+reserve, tools, prior source count, summary setting (`compact?`) and digest. It does
+not return the prompt or quoted text, reserve funds, send data to a provider
+or create a Run.
 Supply the optional `context-digest` on `simmis_ask-model` to refuse a
 changed selection before admission. The digest never grants authority.
 Dispatch checks the journaled plan again before calling the model. Inspect
