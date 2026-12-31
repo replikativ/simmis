@@ -172,6 +172,8 @@
                 (if (and (not @stopped) (or (nil? approval) (= approval (basis path (:selection state)))))
                   state
                   (do (clear! path) nil))))
+            (relabel [selection title]
+              (assoc selection :name title :label (str title " · " (get-in selection [:connection :address]))))
             (refresh! [path id]
               (let [allowed? #(locking fence (= id (:id (current path))))]
                 (when-let [state (locking fence (when (allowed?) (current path)))]
@@ -185,7 +187,11 @@
                                    (catch Exception _ nil))]
                     (locking fence
                       (when (allowed?)
-                        (swap! states assoc-in (conj path :snapshot) snapshot)
+                        (swap! states update-in path
+                               (fn [state]
+                                 (cond-> (assoc state :snapshot snapshot)
+                                   (and (:source-key selection) (:calendar-name snapshot))
+                                   (update :selection relabel (:calendar-name snapshot)))))
                         (notify! path)))))))
             (start! [path approval selection]
               (let [id (str (random-uuid))
@@ -210,7 +216,7 @@
                                (when calendar-list?
                                  {:calendar-list? true
                                   :additional (mapv (fn [{:keys [selection id snapshot]}]
-                                                      (assoc (select-keys selection [:choice :name])
+                                                      (assoc (select-keys selection [:choice :source-key :name])
                                                              :sharing id :observed (:observed snapshot)))
                                                     (additional room actor account))})
                                (select-keys connection [:address :provider])
@@ -241,9 +247,10 @@
               ;; Only a verified connection in this person's home can list.
               ;; Resolve again on selection. Keep provider IDs on the server.
               (let [path [room [actor account]]
+                    deadline (+ (now) 120000)
                     approved (fn []
                                (locking fence
-                                 (when (and revision (live?) (not @stopped))
+                                 (when (and revision (< (now) deadline) (live?) (not @stopped))
                                    (let [item (get (into {} (personal actor)) path)]
                                      (when (and (:calendar-list? item) (= revision (:revision item)))
                                        (basis path item))))))
@@ -251,14 +258,13 @@
                 (when plan
                   (let [allowed? #(= plan (approved))
                         list! ((:transport external-accounts) (:target plan) revision allowed?)
-                        rows (list!)
-                        counts (frequencies (map :name rows))]
+                        rows (list!)]
                     (when (allowed?)
                       (mapv (fn [{:keys [calendar name]}]
                               (let [key (str (hasch/uuid [account calendar]))]
                                 {:calendar calendar :source-key key
                                  :choice (str (hasch/uuid [revision key name]))
-                                 :name (if (> (counts name) 1) (str name " · " (subs key 0 8)) name)}))
+                                 :name name}))
                             rows))))))
             (enable! [actor live? {:keys [room account revision confirm]} option]
               (let [primary [room [actor account]]
@@ -266,7 +272,7 @@
                     prepare! (fn []
                                (when-let [base (get (into {} (personal actor)) primary)]
                                  (let [selection (if option
-                                                   (assoc (merge base option) :label (str (:name option) " · " (:label base)))
+                                                   (relabel (merge base option) (:name option))
                                                    base)
                                        approval (basis path selection)]
                                    (when (and (live?) (not @stopped) revision
@@ -295,7 +301,7 @@
                       (and (string? choice) (= #{:room :account :revision :choice} fields)))
                   (if-let [options (try (discover actor live? data) (catch Exception _ nil))]
                     (if discover?
-                      {:choices (mapv #(select-keys % [:choice :name]) options)}
+                      {:choices (mapv #(select-keys % [:choice :source-key :name]) options)}
                       (if-let [option (some #(when (= choice (:choice %)) %) options)]
                         (enable! actor live? data option)
                         {:error :changed}))

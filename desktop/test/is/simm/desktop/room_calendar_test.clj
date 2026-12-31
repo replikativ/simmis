@@ -179,7 +179,7 @@
                   (google-calendar/transport "fixture" (constantly true)))
         read! #(observe {:private? true :calendar "staff@example.org"} 0)]
     (is (= [{:calendar "staff@example.org" :name "Staff"}] (observe)))
-    (is (empty? (:events (read!))))
+    (is (= {:calendar-name "Staff" :events []} (select-keys (read!) [:calendar-name :events])))
     (reset! visible? false)
     (is (thrown? clojure.lang.ExceptionInfo (read!)))
     (is (= 1 @event-reads))))
@@ -193,7 +193,11 @@
     (is (uuid? (parse-uuid (uid a))))
     (is (= (uid a) (uid (schedule "a" "New title"))))
     (is (= (uid a) (uid (calendar/combine :room [["a" a]]))))
-    (is (not= (uid a) (uid b)))))
+    (is (not= (uid a) (uid b)))
+    (let [personal (fn [key label]
+                     (uid (calendar/named-schedule "home" [[label {:source-key key :events [{:id "one"}]}]])))]
+      (is (= (personal "a" "Design") (personal "a" "Studio")))
+      (is (not= (personal "a" "Design") (personal "b" "Design"))))))
 
 (deftest weekly-event-columns
   (let [event (fn [id start end] {:id id :from (* start week/hour) :until (* end week/hour)})

@@ -1625,6 +1625,11 @@
               (is (:error (post "/room-calendar" ada (assoc other :choice "provider-secret-id"))))
               (is (= :login (:error (post "/room-calendar" ada (dissoc other :confirm)))))
               (let [saved @listing]
+                (swap! listing assoc-in [0 :name] "Renamed")
+                (let [fresh (first (:choices (post "/room-calendar" ada find!)))]
+                  (is (= (:source-key fresh) (get-in found [:choices 0 :source-key])))
+                  (is (not= (:choice fresh) (:choice other))))
+                (is (:error (post "/room-calendar" ada other)))
                 (reset! listing [])
                 (is (:error (post "/room-calendar" ada other)))
                 (reset! listing saved)))
@@ -1692,7 +1697,10 @@
                                           ([] @listing)
                                           ([selection now]
                                            (deliver opened selection)
+                                           (when (= "provider-secret-id" (:calendar selection))
+                                             (swap! listing assoc-in [0 :name] "Studio"))
                                            {:observed now :from (- now 864000000) :until (+ now 864000000)
+                                            :calendar-name (get-in @listing [0 :name])
                                             :events [{:id "one" :title (if (= "primary" (:calendar selection))
                                                                           "Personal appointment" "Design review")
                                                       :from now :until (+ now 60000)}]}))})})))]))})))

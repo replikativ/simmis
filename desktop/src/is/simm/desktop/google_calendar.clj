@@ -66,20 +66,26 @@
                         :when (seq title)]
                     {:calendar id :name (if (> (count title) 160)
                                           (str (subs title 0 (if (Character/isHighSurrogate (nth title 159)) 159 160)) "…")
-                                          title)}))]
+                                          title)}))
+        counts (frequencies (map :name choices))]
     (google/check (= (count choices) (count (set (map :calendar choices)))) :incomplete)
-    choices))
+    (mapv (fn [{:keys [calendar name] :as choice}]
+            (cond-> choice
+              (> (counts name) 1) (update :name str " · " (subs (str (hasch/uuid calendar)) 0 8))))
+          choices)))
 
 (defn transport [token valid?]
   (let [fetch (google/calendar-reader token valid?)]
     (fn
       ([] (calendars fetch))
       ([{:keys [calendar private?] :as selection} now]
-       (google/check (if private?
-                       (or (= "primary" calendar)
-                           (some #(= calendar (:calendar %)) (calendars fetch)))
-                       (team-calendar? calendar)) :invalid)
-       (observe fetch selection now)))))
+       (if (and private? (not= "primary" calendar))
+         (let [title (some #(when (= calendar (:calendar %)) (:name %)) (calendars fetch))]
+           (google/check title :invalid)
+           (assoc (observe fetch selection now) :calendar-name title))
+         (do
+           (google/check (or private? (team-calendar? calendar)) :invalid)
+           (observe fetch selection now)))))))
 
 (defn from-file [{:keys [token-file] :as selection} now]
   (observe (google/reader token-file) selection now))

@@ -167,8 +167,9 @@ added there.
   In My assistants, the owner can show a connected account's primary calendar
   and discover additional readable calendars privately. Discovery returns names
   and choices bound to the account revision. Check the provider list again on
-  selection and refresh. Confirm each calendar independently with the current
-  password or the paired terminal (R16). Only the owner's desktop Timelines can
+  selection and refresh. A rename updates the displayed name on refresh and
+  preserves the selected source and its event identities. Confirm each calendar
+  independently with the current password or the paired terminal (R16). Only the owner's desktop Timelines can
   include it. A personal choice never creates a shared team calendar.
   `room_calendar_test/discover-readable-calendars`, `room_calendar_test/secondary-calendar-rechecks-visibility`,
   `workspace_google_test/calendar-read-consent`

@@ -229,7 +229,7 @@
         request (assoc target :revision revision)
         pending? (boolean (:pending reply))
         choices (when (= revision (:revision reply)) (:choices reply))
-        shown (set (map :choice additional))
+        shown (set (map :source-key additional))
         stop (fn [data sharing observed text]
                (el/div {}
                  (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
@@ -260,7 +260,7 @@
                       :on-click #(dispatch! [:room-calendar (assoc request :discover? true)])}
             (if choices "Refresh calendar list" "Find other calendars"))
           (when choices
-            (let [available (filterv #(not (shown (:choice %))) choices)]
+            (let [available (filterv #(not (shown (:source-key %))) choices)]
               (if (seq available)
                 (el/form {:class "settings-rename"
                           :on-submit (fn [e]

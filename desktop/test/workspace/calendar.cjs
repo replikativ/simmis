@@ -43,7 +43,9 @@ async function run() {
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
       await page.setViewportSize({width:1280, height:900});
       await card.getByRole('button', {name:'Show selected calendar'}).click();
-      await button('Stop showing Design').waitFor();
+      await button('Stop showing Studio').waitFor();
+      await card.getByRole('button', {name:'Find other calendars'}).click();
+      await card.getByText('No other readable calendars found.').waitFor();
       await page.getByRole('link', {name:'Timelines', exact:true}).click();
       const agenda = page.locator('.calendar-agenda');
       await agenda.locator('.agenda-day').getByText('Personal appointment', {exact:true}).waitFor();
@@ -51,7 +53,7 @@ async function run() {
       await agenda.locator('.week-schedule summary').click();
       await agenda.getByRole('button', {name:/^Personal appointment · .* · My assistants · ada@example\.invalid$/}).waitFor();
       const designEvent = agenda.locator('.agenda-event').filter({hasText:'Design review'});
-      await designEvent.getByText('Design · ada@example.invalid', {exact:true}).waitFor();
+      await designEvent.getByText('Studio · ada@example.invalid', {exact:true}).waitFor();
       const both = await download('Download events (.ics)');
       assert.match(both, /SUMMARY:Personal appointment/);
       assert.match(both, /SUMMARY:Design review/);
@@ -60,8 +62,8 @@ async function run() {
       assert.equal(await page.getByLabel('History room').inputValue(), room);
       await agenda.locator('.agenda-day').getByText('Personal appointment', {exact:true}).waitFor();
       await settings();
-      await button('Stop showing Design').click();
-      await button('Stop showing Design').waitFor({state:'detached'});
+      await button('Stop showing Studio').click();
+      await button('Stop showing Studio').waitFor({state:'detached'});
       await button('Stop personal calendar').click();
       await button('Show my calendar').waitFor();
       assert.deepEqual(errors, []);
