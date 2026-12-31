@@ -1021,6 +1021,16 @@ the others follow. An organization is such a room together with the rooms that f
   can report its exit and the observed contents of named files separately. These
   observations grant no rights and certify no proposal. The Run can complete even
   if a command failed. `run_tools_test/a-run-checks-the-command-and-its-files-separately`
+* **A13** During a long assistant Run, Dvergr may summarize older completed steps
+  using the Run's model and budget. This is on by default for direct requests,
+  threads and one-off model requests. The owner can turn it off for an assistant
+  without starting a new conversation. The preview and the Run record the choice.
+  Summaries change neither room posts nor what the assistant may read. If the next
+  step still cannot fit, the Run stops. Wiki upkeep and reviewed programs keep
+  their own rules.
+  `run_money_test/long-direct-run-compacts-on-its-own-route-and-wallet`,
+  `runs_test/summaries-can-be-disabled-without-starting-a-new-conversation`,
+  `runs_test/focused-thread-dispatch`
 
 ## Money
 

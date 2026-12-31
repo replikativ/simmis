@@ -810,9 +810,11 @@
         (check (nil? (get-in @state [:trigger-run message])) :conflict))
       (context/prepare
        host (merge (if-let [from (:repair-from host)] (repair-plan s from request) request)
-                   (when direct
-                     (cond-> (direct-context @state a request)
-                       (:compact a) (assoc :compact true)))
+                   (when direct (direct-context @state a request))
+                   ;; Bind the same policy for direct, threaded and one-off
+                   ;; requests. Wiki upkeep and reviewed programs run separately.
+                   (when-not (or (:maintenance request) (:workflow request))
+                     (select-keys a [:compact]))
                    (select-keys a [:persona :handle])
                    (when-not open? {:closed-records? true})
                    ;; What agents keep began with this owner, see `change-hands!`.

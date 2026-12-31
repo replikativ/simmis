@@ -73,7 +73,7 @@
                      (if prior
                        (cond-> (assoc prior :active (boolean (some #{policy} policies)))
                          (some? listen) (assoc :listen listen :session command)
-                         (some? compact) (assoc :compact compact :session command)
+                         (some? compact) (assoc :compact compact)
                          ask (assoc :ask ask :ask-by actor)
                          answers (assoc :answers answers)
                          (some? instructions) (assoc :instructions instructions :session command)
@@ -98,16 +98,19 @@
         :simmis.assignment/policy (:policy a)}])))
 
 (defn effective
-  "Resolve only contextual assignments. An inherited conversation belongs
-   to both the room authorization and this specific assignment revision."
+  "Resolve Run settings and, for contextual assignments, the reply model.
+   An inherited conversation belongs to both the room authorization and
+   this specific assignment revision."
   [{:keys [room-route model-session]} {:keys [route policy id session] :as a}]
-  (cond
-    (not= policy "contextual") (dissoc a :route)
-    (= route "off") (assoc a :override route :route nil)
-    route (assoc a :override route)
-    room-route (assoc a :route room-route
-                        :session (str (hasch/uuid [::direct model-session id session])))
-    :else a))
+  (when a
+    (let [a (assoc a :compact (not (false? (:compact a))))]
+      (cond
+        (not= policy "contextual") (dissoc a :route)
+        (= route "off") (assoc a :override route :route nil)
+        route (assoc a :override route)
+        room-route (assoc a :route room-route
+                            :session (str (hasch/uuid [::direct model-session id session])))
+        :else a))))
 
 (defn visible [s]
   (->> (:roster s) vals (remove :removed) (sort-by :handle)

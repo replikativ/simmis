@@ -270,7 +270,7 @@
                                 (when (pos? prior-sources)
                                   (str " · " prior-sources " earlier sources rechecked"))
                                 (when (seq tools) (str " · " (count tools) " tools"))
-                                (when compact? " · automatic compaction enabled"))))
+                                (if compact? " · summaries allowed" " · summaries off"))))
                 (when-let [ids (seq (get-in entry [:context :excerpt-ids]))]
                   (el/details {}
                     (el/summary {} "Room posts included in the request")
