@@ -16,7 +16,7 @@
 (def tool-keys
   "Registry names as keywords, for a delegation policy's :tools. Dvergr munges
    a keyword's name to the registry name and drops any namespace."
-  #{:simmis-memory-files :simmis-memory-knowledge :simmis-wiki :simmis-book :simmis-chat})
+  #{:simmis-memory-files :simmis-memory-knowledge :simmis-wiki :simmis-book :simmis-chat :simmis-calendar-gaps})
 
 (defonce ^:private resolvers (atom {}))
 
@@ -120,6 +120,24 @@
    :authorize authorize
    :execute (execute :book-report)})
 
+(def gap-request
+  (contract/object {:from (assoc contract/text-field :maxLength 32)
+                    :until (assoc contract/text-field :maxLength 32)
+                    :minutes {:type "integer" :minimum 1 :maximum 1440}}
+                   [:from :until :minutes]))
+
+(def calendar-tool
+  {:name "simmis_calendar_gaps"
+   :description (str "Find gaps of at least minutes in this room's shared calendars. "
+                     "Use ISO timestamps with UTC offsets for from and until, e.g. 2027-01-04T09:00-08:00. "
+                     "Search up to 24 hours. Every listed event blocks time. All-day dates use UTC. "
+                     "Returns UTC ranges in EDN. Unknown means no reliable answer. "
+                     "Never infer personal availability or a reservation.")
+   :effect :reads
+   :parameters gap-request
+   :authorize authorize
+   :execute (execute :calendar-gaps)})
+
 (def chat-tool
   {:name "simmis_chat"
    :description (str "Read the conversation of this room, oldest first. Without arguments: the latest messages. search finds messages by words, "
@@ -132,6 +150,7 @@
 
 (defn register! []
   (tools/register! chat-tool)
+  (tools/register! calendar-tool)
   (tools/register! book-tool)
   (tools/register! wiki-tool)
   (tools/register! files-tool)

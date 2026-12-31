@@ -1429,6 +1429,9 @@
 
 (deftest a-room-calendar-needs-its-own-decision
   (let [room (str (random-uuid))
+        running (atom nil)
+        team #(let [now (System/currentTimeMillis)]
+                (@(:team-events @running) room {:from (- now 60000) :until (+ now 60000)}))
         answer (atom :id)
         opened (promise)
         release (promise)
@@ -1506,6 +1509,7 @@
             (is (:receipt (command {:op :add-member :room room :person (get-in invite [:receipt :id])})))
             (is (nil? (settings post kim)))
             (is (= ["Design"] (mapv :title (:events (schedule post kim)))))
+            (is (= ["Design"] (mapv :title (:events (team)))))
             (is (not (re-find #"Scheduling|planning" (pr-str (schedule post kim)))))
             (testing "the schedule expires while assembling the rest of the timeline"
               (let [elapsed (atom 0) fresh? @#'calendar/fresh? project calendar/project]
@@ -1531,6 +1535,7 @@
             (is (:error (change kim {:room room :label "Design team" :stop (:sharing (settings post ada))})))
             (is (:changed (account! (assoc (select-keys (item) [:id :revision]) :action :remove))))
             (is (nil? (schedule post kim)))
+            (is (nil? (team)))
             (reset! answer :id)
             (connect!)
             (is (:error (change ada data)))
@@ -1558,7 +1563,7 @@
                                       ((juxt :action :room-id :calendar :address) review)))
                                id))
               (is (:changed (change ada private)))))))
-      {:origin "https://desk.invalid" :authority "desk.invalid"
+      {:test-host running :origin "https://desk.invalid" :authority "desk.invalid"
        :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :organization-id (random-uuid) :review-setup (paired answer)
        :calendar-setup (fn [conn] {room {"Design team" {:calendar "planning" :titles? true :connection (account conn)}
@@ -1577,7 +1582,8 @@
                   (is (nil? (schedule post ada)))))})))
 
 (deftest personal-calendar-belongs-to-my-assistants
-  (let [opened (promise)
+  (let [running (atom nil)
+        opened (promise)
         listing (atom [{:name "Design" :calendar "provider-secret-id"}])
         login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
         home #(some (fn [r] (when (:personal? r) (:id r))) (:directory (%1 "/observe" %2 {})))
@@ -1650,6 +1656,7 @@
               (is (= ["Personal appointment"] (mapv :title (:events (view post ada request)))))
               (is (nil? (view post eve request))))
             (is (nil? (:schedule (post "/command" ada scope))))
+            (is (nil? (@(:team-events @running) room {:from 0 :until Long/MAX_VALUE})))
             (connect! "work@example.invalid")
             (let [work (first (filter #(= "work@example.invalid" (:address %)) (choices)))
                   remove! (fn [offer]
@@ -1677,7 +1684,7 @@
             (is (nil? (choice)))
             (is (nil? (view post ada scope)))
             (is (:error (post "/room-calendar" ada start))))))
-      {:origin "https://desk.invalid" :authority "desk.invalid"
+      {:test-host running :origin "https://desk.invalid" :authority "desk.invalid"
        :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
        :organization-id (random-uuid)
        :account-setup

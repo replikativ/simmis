@@ -25,7 +25,7 @@
   "What an agent works with in its workspace: files (its own and the room's
    Memories under /memories), a shell over the same files, and its REPL."
   #{:read-file :write-file :edit-file :glob :grep :shell :clojure-eval :suggest-automation :simmis-wiki :simmis-memory-knowledge :simmis-book
-    :simmis-chat :simmis-action :simmis-world :simmis-simulation})
+    :simmis-chat :simmis-calendar-gaps :simmis-action :simmis-world :simmis-simulation})
 
 (defn separate?
   "Whether a Run works in a workspace of its own that ends with it, not in the

@@ -1020,7 +1020,12 @@
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]
         (with-open [service (:service calendars)]
-          (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)))
+          ;; The runtime binds Run tools before desktop services start. Only
+          ;; the team projection may be installed here, never desktop-events.
+          (let [reader (:team-events host)]
+            (reset! reader (:events calendars))
+            (try (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)
+                 (finally (reset! reader nil))))))
       (serve-ready! host port ready!))))
 
 (defn- setting

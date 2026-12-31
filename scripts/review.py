@@ -130,6 +130,7 @@ def show(tty, review):
         for name in ("provider", "address", "calendar", "label", "room", "room-id", "readers"):
             field(name, review[name])
         print("Show busy times in Timelines for everyone listed and all future readers.", file=tty)
+        print("Room assistants can find gaps in shared calendars. Answers may remain in room history.", file=tty)
         if review.get("titles?"):
             print("Include event titles except for private and confidential events.", file=tty)
         if review.get("room-calls?"):

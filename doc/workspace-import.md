@@ -70,6 +70,14 @@ are exclusive. Up to 20 pages of 250 events are read. A failed refresh or a
 snapshot older than ten minutes stops serving events. A period shows at most
 200 entries and indicates partial coverage. No events enter the room journal.
 
+Ask a room assistant “Find a 45-minute gap in the team calendars between
+9 am and noon Pacific on January 4.” Its `simmis_calendar_gaps` tool checks up
+to 24 hours with explicit offsets. It counts every listed event as busy, including
+all-day events on their UTC dates. Missing or partial coverage gives no answer.
+Only the gaps and observation time reach the assistant. Replies can remain in room
+history after sharing stops. Personal calendars stay private. Check with the people
+involved before booking.
+
 Both flags default to false. Events show as **Busy** unless titles are enabled.
 Private or confidential events always show as busy. With room calls enabled,
 set the event location to exactly `Simmis` to display **Join room call** on a

@@ -293,7 +293,7 @@
         (str "All current and future readers see "
              (if titles? "times and event titles" "busy times")
              (when room-calls? " and links to room calls")
-             " in Timelines. Private events show only busy times. Sharing continues after sign-out until stopped or this host restarts."))
+             " in Timelines. Room assistants can find gaps in shared calendars. Private events show only busy times. Sharing continues after sign-out until stopped or this host restarts."))
       (when sharing
         (el/p {:role "status"} (if observed
                                  (str "Last updated " (.toLocaleString (js/Date. observed)))
