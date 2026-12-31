@@ -111,6 +111,8 @@
     (reset! reads [])
     (doseq [r [(assoc request :until "2027-03-20")
                (assoc-in request [:working_hours :zone] "Unknown/Zone")
+               (assoc-in request [:working_hours :zone] "-05:00")
+               (assoc-in request [:working_hours :zone] "GMT-05:00")
                (assoc-in request [:working_hours :start] "13:00")
                (assoc request :working_hours {:zone "America/New_York" :days [7] :start "02:30" :end "04:00"})
                (assoc request :from "2027-11-07" :until "2027-11-08"

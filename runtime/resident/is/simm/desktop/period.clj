@@ -48,8 +48,12 @@
       (throw (DateTimeException. "Skipped or repeated time")))
     (.toEpochMilli (.toInstant wall (first offsets)))))
 
+(def ^:private named-zones (ZoneId/getAvailableZoneIds))
+
 (defn- work-windows [from until {:keys [zone start end days] :or {days [1 2 3 4 5]}}]
   (try
+    (when-not (.contains ^java.util.Set named-zones zone)
+      (throw (DateTimeException. "Expected a named time zone")))
     (let [first-day (LocalDate/parse from)
           limit (LocalDate/parse until)
           n (- (.toEpochDay limit) (.toEpochDay first-day))
