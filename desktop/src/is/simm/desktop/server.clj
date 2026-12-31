@@ -364,8 +364,12 @@
                 :when (and (string? id) (access/id id))
                 :let [{:keys [state delivery] :as desk} (lookup id)]
                 :when (and delivery (access/can? desk actor :read))]
-            (locking state
-              [id [(:closed? delivery) @(:closed? delivery) (:last-message-change @state)]])))))
+            ;; Edits and access changes are serialized by the host fence.
+            ;; A worker can independently retire this owner. Sample its
+            ;; monotone closed flag last, without waiting on its journal.
+            (let [edit (:last-message-change @state)
+                  closed? (:closed? delivery)]
+              [id [closed? @closed? edit]])))))
 
 (defn- prepare-observation
   "Speculative only. The directory and each room validate their own basis

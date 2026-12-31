@@ -5,6 +5,11 @@
 
 (a/load-init!)
 
+;; A contiguous journal ending at durable contains the successor of
+;; published exactly when durable > published.
+(a/defn no-successor [published :- Nat, durable :- Nat] Bool
+  (Nat.ble durable published))
+
 (a/structure Interest []
   (epoch Nat) (allowed Bool) (shown Bool) (origin Nat) (basis Nat))
 

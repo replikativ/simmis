@@ -907,8 +907,8 @@
    exact Memory path they name."
   (into contract/file-ops #{:document :rooms :briefing :issues :search :preview-markdown}))
 
-(defn- execute! [{:keys [state fence] :as host} actor op args]
-  (locking (or state fence)
+(defn- execute! [host actor op args]
+  (let [state (:state host)]
     (try
       (let [[_ action props required] (get (catalog) op)]
         (require! (and action (can? host actor (if (host-ops op) :signed-in
@@ -982,10 +982,7 @@
               :message-history (conversation/history host cmd)
               :wiki-history (coverage/page @(:state host) (:node cmd))
               :run-history (turn/history host cmd)
-              :workspace (if (:compact cmd)
-                           (do (require! (and (:anchor cmd) (not (or (:thread cmd) (:conversations cmd)))) :invalid)
-                               (select-keys (conversation/window host (assoc cmd :actor actor :limit 1)) [:chat]))
-                           (observe host (assoc cmd :actor actor :admin? (can? host actor :admin))))
+              :workspace ((:workspace-view host) host cmd)
               (:receipt :recover)
               (let [prior (get-in @state [:receipts (:command cmd)])
                     post (when-not prior (conversation/message (:control host) (:command cmd)))
@@ -1349,6 +1346,25 @@
       (= op :file-history) (update result :history #(mapv enrich %))
       :else (update result :rows #(mapv enrich %)))))
 
+(defn- workspace-view [host actor desk cmd]
+  ;; A worker may still be publishing or settling a Run. Wait only if
+  ;; the journal commit overtook the fold. Even then, take just the pair
+  ;; under the monitor and release it before projecting or linking Runs.
+  (let [basis (or (journal/read-basis desk)
+                  (locking (:state desk)
+                    (require! (can? desk actor :read) :denied)
+                    (journal/read-basis desk)))
+        _ (require! basis :unavailable)
+        input (merge desk basis)
+        result (if (:compact cmd)
+                 (do (require! (and (:anchor cmd) (not (or (:thread cmd) (:conversations cmd)))) :invalid)
+                     (select-keys (conversation/window input (assoc cmd :actor actor :limit 1)) [:chat]))
+                 (let [reply (observe input (assoc cmd :actor actor :admin? (can? desk actor :admin)))]
+                   (link-history host actor :workspace cmd reply input)))]
+    ;; Also covers direct and MCP callers without a desktop send check.
+    (delivery/ensure-open! (:delivery desk))
+    result))
+
 (defn- wiki-destination [host actor room]
   (let [{:keys [catalog scope]} (directory-view host actor)
         id (native catalog room)]
@@ -1534,7 +1550,8 @@
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> (assoc target ::submission (::submission host))
-                        (= op :workspace) (assoc ::conversation/prepared (get (::pages host) room))
+                        (= op :workspace) (assoc ::conversation/prepared (get (::pages host) room)
+                                                 :workspace-view (partial workspace-view host actor))
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
                                               :room-events (:room-events host))
                         (#{:set-room-model :set-monitor :wiki-note :ask-model :model-context} op) (assoc :wiki-grant wiki-grant :wiki-room room)
@@ -1583,8 +1600,11 @@
                         (#{:post :ask-model :model-context} op)
                         (assoc :proposal #(git-server/in-room host actor room %)
                                :discuss! #(git-server/discuss! host (git-server/in-room host actor room %))))
-              reply (execute! context actor op args)]
-          (if (#{:workspace :wiki-history :message-history :run-history :file-history :model-run} op)
+              reply (if (= op :workspace)
+                      (execute! context actor op args)
+                      (locking (or (:state target) (:fence host))
+                        (execute! context actor op args)))]
+          (if (#{:wiki-history :message-history :run-history :file-history :model-run} op)
             (link-history host actor op args reply target)
             reply))))))
 

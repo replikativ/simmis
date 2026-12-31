@@ -24,6 +24,15 @@
 (defn- slot-id [workflow position]
   (hasch/uuid [:is.simm.intake.process/slot workflow position]))
 
+(defn read-basis
+  "Pin the published fold first, then the database. A fold is installed
+   only after its slot commits. If the next slot already exists, the
+   database has overtaken this fold. Leave reconciliation to its writer."
+  [{:keys [state conn workflow]}]
+  (let [s @state db @conn]
+    (when-not (dh/entity db [:desk/slot (slot-id workflow (inc (:position s)))])
+      {:state (delay s) :conn (delay db)})))
+
 (defn- first-event [db workflow]
   (some-> (dh/entity db [:desk/slot (slot-id workflow 1)]) :desk/event edn/read-string))
 

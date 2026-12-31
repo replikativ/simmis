@@ -6,10 +6,18 @@
             [simmis.proof]))
 
 (deftest kernel
-  (doseq [theorem '[observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once acceptance-requires-review]]
+  (doseq [theorem '[same-prefix observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once acceptance-requires-review]]
     (is (some? (.lookup ^ansatz.kernel.Env @a/ansatz-env
                         (ansatz.kernel.Name/fromString (str theorem))))
         (str theorem))))
+
+(deftest publication-order
+  ;; Include commits already waiting for acknowledgement and commits
+  ;; between the two reads, including several complete publications.
+  (doseq [p (range 5) first-db (range p (+ p 2)) db (range first-db (+ first-db 5))]
+    (is (= (= p db) (m/no-successor p db))))
+  ;; Reversing the reads can pass the guard with a newer fold.
+  (is (m/no-successor 2 1)))
 
 ;; JVM constructors use positional tags in declaration order.
 (defn- replace-view [allowed] [0 allowed])

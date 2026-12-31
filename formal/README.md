@@ -18,6 +18,7 @@ a sibling spindel-distributed checkout and runs a JVM
 |---|---|
 | Visibility | `observation-trace` preserves the invariant over arbitrary finite lists. If a value is visible, the observer is allowed and the accepted packet has the current epoch. Each replacement clears visibility and advances that epoch. |
 | Ordering | `observed-progress` prevents the accepted basis moving backwards within an epoch. A delta also requires an exact predecessor. A new epoch can start from an earlier cut. |
+| Room publication (V7) | `same-prefix` proves that a published position and a later room snapshot agree if its next slot is absent. Assumes contiguous slots, commit before publication and a monotone connection within one owner. The HTTP test `workspace-reads-an-acknowledged-prefix` exercises these assumptions and the wait on a gap. |
 | Authorization | `dispatch-requires-authority` says a dispatch increment requires live mode, the effective right and a matching generation. |
 | Fork isolation | `fork-isolated` says no finite sequence of policy changes, nested forks and dispatch attempts after a fork can increment its inherited count of live business admissions. |
 | [Workflow admission](../doc/workflows.md) | For one occurrence initially at zero or one admission, `slot-at-most-once` bounds every finite trace by one. `claimed-stays-claimed` preserves a recorded admission across policy changes, retries and forks. |

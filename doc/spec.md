@@ -1296,6 +1296,13 @@ What makes a simulation something that others can build on:
   A cold open or changed organization requires a read at admission. A newly created book
   can appear on the next refresh. The desktop requests at most three visible rooms.
   The server checks the organization and room database values again at admission.
+  A workspace reads the published room journal position before taking the room database
+  value. Slots are contiguous and the writer publishes each position only after commit.
+  When the next slot is absent at that value, the workspace can read the two together
+  without taking the room monitor. A commit ahead of publication requires waiting for
+  the writer and checking the owner again. A lost acknowledgement closes that owner.
+  This orders the journal with the room value only. A post can precede its Run's
+  publication receipt, and live controls and balances can advance independently.
   Rights, names on messages, Run details and live controls are applied for the current
   viewer. Run summaries read traces at the page's room value and check each referenced
   Memory at most once for this viewer at one organization value. Those decisions expire
@@ -1306,7 +1313,7 @@ What makes a simulation something that others can build on:
   `conversation_test/recent-commands-follow-the-journal`, `conversation_test/shared-page-keeps-only-timeline-facts`,
   `conversation_test/an-edit-retires-even-a-late-preparation`, `conversation_test/only-public-references-are-shared`,
   `channel_test/independent-projection-bases`, `channel_test/admission-never-waits-for-preparation`,
-  `runs_test/an-answer-keeps-the-steps-behind-it`,
+  `runs_test/an-answer-keeps-the-steps-behind-it`, `server_test/workspace-reads-an-acknowledged-prefix`,
   `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`
 * **V8** The desktop can keep a directory or latest chat page only when the server names the
   same prior content for that viewer and access revision. A page may advance by one post.
@@ -1533,6 +1540,7 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 | R4 | `dispatch-requires-authority` | No test |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
+| V7 | `same-prefix` | `server_test/workspace-reads-an-acknowledged-prefix` tests the read order and the gap at publication |
 | D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |
 
 The next model is the decision rule (D5 to D7). It extends the function of D4, `is.simm.decision/missing`, and is

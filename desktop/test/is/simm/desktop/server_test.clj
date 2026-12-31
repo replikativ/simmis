@@ -146,6 +146,61 @@
             (finally (deliver resume true)))
           (deref reply 30000 :blocked))))))
 
+(deftest workspace-reads-an-acknowledged-prefix
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              room (get-in (post "/command" token {:op :create-room :title "Reading"
+                                                   :command (str (random-uuid))}) [:receipt :id])
+              {:keys [state] :as desk} ((:lookup @hosted) room)
+              read! #(get-in (post "/observe" token {:rooms [room]}) [:loaded room])
+              change! (fn [enabled]
+                        (locking state
+                          (journal/record! desk @#'operations/fold
+                                           {:op :set-guide :actor actor :enabled enabled :command (str (random-uuid))})))
+              before (journal/read-basis desk)
+              gap (promise) reader (promise) pin journal/read-basis]
+          ;; Includes both version checks and the workspace projection.
+          (locking state
+            (is (true? (:guide-enabled (deref (future (read!)) 15000 :blocked)))))
+          ;; Like a worker, hold only the room monitor. Stop after commit
+          ;; and before reset! so the reader sees the successor slot.
+          (with-redefs [journal/read-basis
+                        (fn [target]
+                          (let [basis (pin target)]
+                            (when (= room (:room-id target)) (deliver gap (nil? basis)))
+                            basis))]
+            (while-paused #'journal/append! (fn [[target]] (= room (:room-id target)))
+              #(change! false)
+              #(do (deliver reader (future (read!)))
+                   (is (true? (deref gap 15000 :missed)))
+                   (is (not (realized? @reader))))))
+          (let [view (deref @reader 15000 :blocked)]
+            (is (false? (:guide-enabled view)))
+            (is (= (inc (:position @(:state before))) (:journal-position view)))
+            (is (true? (:guide-enabled @(:state before))))
+            (is (some? (journal/read-basis (merge desk before)))))
+          ;; Cross a complete publication between samples. Reading the DB
+          ;; first would accept the newer fold against the older DB.
+          (let [first? (atom true)
+                sample (fn [k] @(k (if (compare-and-set! first? true false) before desk)))]
+            (is (nil? (journal/read-basis (assoc desk :state (delay (sample :state))
+                                                       :conn (delay (sample :conn)))))))
+          ;; A direct caller has no HTTP version check. Lose the writer's
+          ;; acknowledgement between projection and return.
+          (let [append! journal/append!
+                reply (while-paused #'operations/observe (constantly true)
+                        #(operations/invoke! @hosted actor :workspace {:room room})
+                        #(with-redefs [journal/append! (fn [target row]
+                                                         (append! target row)
+                                                         (throw (ex-info "lost reply" {})))]
+                           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lost reply" (change! true)))))]
+            (is (= {:error :unavailable} reply))
+            (is (nil? (journal/read-basis desk)))
+            (is (nil? (:chat (read!)))))))
+      {:test-host hosted})))
+
 (deftest observations-during-a-post-and-deletion
   (with-server
     (fn [post _]

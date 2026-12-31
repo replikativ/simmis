@@ -2,6 +2,17 @@
   (:require [ansatz.core :as a]
             [simmis.model]))
 
+(a/theorem same-prefix [published :- Nat, at-read :- Nat, durable :- Nat]
+  (=> (<= published at-read)
+      (<= at-read durable)
+      (= (no-successor published durable) true)
+      (= published durable))
+  (intro acknowledged monotone absent)
+  (simp only [no-successor] at absent)
+  (have upper (<= durable published))
+  (exact (Nat.le_of_ble_eq_true absent))
+  (omega))
+
 (a/theorem accept-valid [s :- Interest, stamp :- Nat, version :- Nat]
   (=> (valid-view s) (valid-view (accept s stamp version)))
   (intro ok)
