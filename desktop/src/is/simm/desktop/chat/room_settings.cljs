@@ -226,19 +226,35 @@
                             (str/join " / " (conj folders name)))) (range) (:files reply)))))))
         room-mirrors))))
 
-(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional]}
+(defn- personal-calendar [room {:keys [account address revision password? sharing observed calendar-list? additional gap-grant]}
                            reply dispatch!]
   (let [target {:room room :account account}
         request (assoc target :revision revision)
         pending? (boolean (:pending reply))
         choices (when (= revision (:revision reply)) (:choices reply))
         shown (set (map :source-key additional))
-        stop (fn [data sharing observed text]
-               (el/div {}
-                 (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
-                                           "Waiting for a complete calendar update."))
-                 (el/button {:class "thread-action" :disabled pending?
-                             :on-click #(dispatch! [:room-calendar (assoc data :stop sharing)])} text)))]
+        active (fn [data sharing observed grant text]
+                 (el/div {:key sharing}
+                   (el/p {:role "status"} (if observed (str "Last updated " (.toLocaleString (js/Date. observed)))
+                                             "Waiting for a complete calendar update."))
+                   (if grant
+                     (el/div {}
+                       (el/p {:class "team-note"} "Your assistants can check gaps on this calendar.")
+                       (el/button {:class "thread-action" :disabled pending?
+                                   :on-click #(dispatch! [:room-calendar (assoc data :stop-gaps grant)])}
+                         "Stop availability checks"))
+                     (el/details {:class "room-source"}
+                       (el/summary {} "Let my assistants check availability")
+                       (el/p {:class "team-note"}
+                         "When you ask in My assistants, the model can see gaps across calendars you allow. Event details stay private. Answers may remain in your history after you stop.")
+                       (el/form {:class "settings-rename"
+                                 :on-submit (fn [e]
+                                              (.preventDefault e)
+                                              (dispatch! [:room-calendar (settings/confirmation e (assoc data :allow-gaps sharing))]))}
+                         (when password? (settings/confirm-password))
+                         (el/button {:type "submit" :disabled pending?} "Allow availability checks"))))
+                   (el/button {:class "thread-action" :disabled pending?
+                               :on-click #(dispatch! [:room-calendar (assoc data :stop sharing)])} text)))]
     (el/div {:class "memory-links connections" :key (str account revision)}
       (el/h3 {} (str "Personal calendar · " address))
       (el/p {:class "team-note"}
@@ -246,17 +262,17 @@
              "Refreshes every five minutes, even after sign-out, until you stop or the host restarts."))
       (el/strong {} "Primary calendar")
       (if sharing
-        (stop target sharing observed "Stop personal calendar")
+        (active target sharing observed gap-grant "Stop personal calendar")
         (el/form {:class "settings-rename"
                   :on-submit (fn [e]
                                (.preventDefault e)
                                (dispatch! [:room-calendar (settings/confirmation e request)]))}
           (when password? (settings/confirm-password))
           (el/button {:type "submit" :disabled pending?} "Show my calendar")))
-      (mapv (fn [{:keys [name choice sharing observed]}]
+      (mapv (fn [{:keys [name choice sharing observed gap-grant]}]
               (el/div {:key choice}
                 (el/strong {} name)
-                (stop (assoc target :choice choice) sharing observed (str "Stop showing " name)))) additional)
+                (active (assoc target :choice choice) sharing observed gap-grant (str "Stop showing " name)))) additional)
       (when calendar-list?
         (el/div {}
           (el/button {:class "thread-action" :disabled pending?

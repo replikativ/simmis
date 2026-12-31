@@ -1020,9 +1020,8 @@
       (let [calendars (room-calendar/service host room-calendars google-calendar/from-file wake!
                                              #(System/currentTimeMillis))]
         (with-open [service (:service calendars)]
-          ;; The runtime binds Run tools before desktop services start. Only
-          ;; the team projection may be installed here, never desktop-events.
-          (let [reader (:team-gaps host)]
+          ;; Bind only the gap calculation for Runs, never desktop-events.
+          (let [reader (:calendar-gaps host)]
             (reset! reader (:gaps calendars))
             (try (serve-ready! (assoc host :calendars calendars :room-events (:events calendars)) port ready!)
                  (finally (reset! reader nil))))))

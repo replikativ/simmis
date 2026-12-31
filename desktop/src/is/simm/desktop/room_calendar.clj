@@ -215,12 +215,13 @@
                                 :password? (not (contains? (:reviewers host) actor))}
                                (when calendar-list?
                                  {:calendar-list? true
-                                  :additional (mapv (fn [{:keys [selection id snapshot]}]
+                                  :additional (mapv (fn [{:keys [selection id snapshot gap-grant]}]
                                                       (assoc (select-keys selection [:choice :source-key :name])
-                                                             :sharing id :observed (:observed snapshot)))
+                                                             :sharing id :observed (:observed snapshot) :gap-grant gap-grant))
                                                     (additional room actor account))})
                                (select-keys connection [:address :provider])
-                               (when state {:sharing (:id state) :observed (get-in state [:snapshot :observed])})))
+                               (when state {:sharing (:id state) :gap-grant (:gap-grant state)
+                                            :observed (get-in state [:snapshot :observed])})))
                       (for [room (keys selections)
                             [_ label :as path] (team-paths room)
                             :let [{:keys [connection] :as selection} (get-in selections path)]
@@ -286,10 +287,32 @@
                                                       :action "personal-calendar-v1" :room-id room
                                                       :calendar (:calendar selection) :label (:label selection))}))))]
                 (review/personal! host actor confirm prepare! #(start! path (:approval %) (:selection %)))))
-            (personal-change! [actor live? {:keys [room account choice stop discover?] :as data}]
+            (allow-gaps! [actor live? path sharing confirm]
+              (review/personal! host actor confirm
+                (fn []
+                  (when-let [{:keys [id selection approval gap-grant]} (current path)]
+                    (when (and (live?) (:private? selection) (= id sharing) (nil? gap-grant))
+                      {:sharing id :approval approval
+                       :display (merge (select-keys (:connection selection) [:address :provider])
+                                       (select-keys selection [:calendar :label])
+                                       {:action "personal-gaps-v1" :room-id (first path)})})))
+                (fn [_]
+                  (swap! states assoc-in (conj path :gap-grant) (str (random-uuid)))
+                  (notify! path)
+                  {:changed true})))
+            (personal-change! [actor live? {:keys [room account choice stop discover? allow-gaps stop-gaps] :as data}]
               (let [fields (set (keys (dissoc data :confirm)))
                     path [room (cond-> [actor account] choice (conj choice))]]
                 (cond
+                  (and (string? allow-gaps)
+                       (= (cond-> #{:room :account :allow-gaps} choice (conj :choice)) fields))
+                  (allow-gaps! actor live? path allow-gaps (:confirm data))
+                  (and (string? stop-gaps)
+                       (= (cond-> #{:room :account :stop-gaps} choice (conj :choice)) (set (keys data))))
+                  (locking fence
+                    (if (and (live?) (= stop-gaps (:gap-grant (current path))))
+                      (do (swap! states update-in path dissoc :gap-grant) (notify! path) {:changed true})
+                      {:error :changed}))
                   (and stop (= (cond-> #{:room :account :stop} choice (conj :choice)) (set (keys data))))
                   (locking fence
                     (if (and (live?) (= stop (:id (current path))))
@@ -331,6 +354,16 @@
                        (cond-> (project (:snapshot state) interval at)
                          (get-in state [:selection :source-key])
                          (assoc :source-key (get-in state [:selection :source-key])))])))))
+            (personal-times [actor room interval]
+              ;; No team sources or desktop event metadata in this projection.
+              (when (= room (str (org/home @organization (parse-uuid actor))))
+                (let [at (now)]
+                  (combine :calendar-label
+                    (for [[_ k :as path] (paths room)
+                          :when (and (vector? k) (= actor (first k)))
+                          :let [state (current path)] :when (:gap-grant state)]
+                      [(:id state) (update (project (:snapshot state) interval at) :events
+                                           #(mapv (fn [event] (select-keys event [:from :until])) %))])))))
             (visible [path]
               (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]
@@ -344,9 +377,13 @@
                     (team-change! actor live? data)))
        :version (fn [room] (locking fence (into [] (keep visible) (paths room))))
        :events (partial events nil)
-       :gaps (fn [room request]
+       :gaps (fn [room person request]
                (locking fence
-                 (period/calendar-gaps request (partial events nil room) #(fresh? % (now)))))
+                 (let [read (if person (partial personal-times person room) (partial events nil room))
+                       result (period/calendar-gaps request read #(fresh? % (now)))]
+                   (if (and person (> (count (:gaps result)) 5))
+                     (assoc result :gaps (vec (take 5 (:gaps result))) :more? true)
+                     result))))
        :desktop-events events
        :service (reify java.io.Closeable
                   (close [_]
