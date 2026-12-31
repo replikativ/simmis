@@ -7,6 +7,7 @@
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as dh]
             [dvergr.discourse :as d]
+            [dvergr.media.vision :as vision]
             [dvergr.room.capacity :as capacity]
             [dvergr.sandbox.ns.io :as sandbox-io]
             [dvergr.substrate.config :as config]
@@ -874,6 +875,7 @@
 (deftest a-run-can-replay-the-picture-recipe
   (let [guide (slurp (io/resource "is/simm/desktop/worlds.md"))
         recipe (second (re-find #"(?s)## Compose pictures from bytes.*?```clojure\n(.*?)```" guide))
+        quoted (atom nil)
         seen (atom nil)]
     (is (some? recipe))
     (fixture
@@ -895,12 +897,17 @@
                                            inputs (into {} (map (fn [[k p]] [k (fs/read-all-bytes p)]) paths))
                                            replay (apply art/compose (conj recipe inputs))]
                                        [(count (:sources result))
+                                        (:fits-wallet? (vision/estimate \"Review.png\" {:model \"scripted/rehearsal\" :max-tokens 128}))
                                         (= result (dissoc replay :png))
                                         (= (:sha256 result) (:sha256 (art/inspect (fs/read-all-bytes \"Review.png\"))))])"} 2)
                 (do (reset! seen results) "Reviewed.")))
-            (call :ask-model req)
-            (join! host)
-            (is (= "=> [2 true true]" (last @seen)) (pr-str @seen)))))))))
+            (with-redefs [vision/estimate (fn [bytes mime opts]
+                                            (reset! quoted [(pos? (alength ^bytes bytes)) mime opts])
+                                            {:reservation-microdollars 100 :fits-wallet? false})]
+              (call :ask-model req)
+              (join! host))
+            (is (= [true "image/png" {:model "scripted/rehearsal" :max-tokens 128}] @quoted))
+            (is (= "=> [2 false true true]" (last @seen)) (pr-str @seen)))))))))
 
 (deftest a-run-selects-shared-sources-and-helpers-use-their-own-forks
   (let [folder (str "/memories/" c/memory)

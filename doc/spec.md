@@ -1139,7 +1139,9 @@ is called a simulation in Simmis becomes a use of these.
   A Run can measure supplied still images and combine them with shapes on a
   bounded canvas or texture sheet. It gets the digest and dimensions of each
   input and the output. These operations cannot open files or URLs. Only the
-  existing workspace permissions let it save the bytes.
+  existing workspace permissions let it save the bytes. A Run can ask for the estimated
+  hold for a picture before sending it to a model. A quote neither reserves funds nor
+  guarantees admission. An unknown estimate never means free.
   `art_test/compose-in-the-runs-interpreter`, `art_test/jpeg-and-input-bounds`,
   `art_test/a-webp-still-goes-into-a-png`, `art_test/check-the-pixel-budget-before-decoding`
   `run_tools_test/a-run-can-replay-the-picture-recipe`
