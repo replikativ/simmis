@@ -25,6 +25,7 @@
             [is.simm.desktop.access :as access]
             [is.simm.desktop.actions :as actions]
             [is.simm.desktop.requests :as requests]
+            [is.simm.desktop.receipts :as receipts]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.run-family :as family]
             [is.simm.desktop.models :as models]
@@ -74,10 +75,9 @@
 (defn- room-model [s {:keys [route command]}]
   (assoc s :model-session command :room-route (when-not (= "off" route) route)))
 
-(defn- fold [state {:keys [op command enabled text position] :as row}]
-  (let [s (cond-> (assoc state :position position) command (assoc-in [:receipts command] row))]
+(defn- fold-room [state {:keys [op command enabled text position] :as row}]
+  (let [s (receipts/record (assoc state :position position) row)]
     (case op
-      (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published :model-evaluated) (turn/fold state row)
       (:raise-issue :change-issue :settle-issue) (issues/project s row)
       (:answer-request :request-changed :withdraw-permission) (requests/project s row)
       :claim-discussion (assoc-in s [:source-discussions (:binding row)] (:root row))
@@ -123,6 +123,11 @@
       :set-guide (assoc s :guide-enabled enabled :guide-version position)
       :wiki-note (assoc-in s [:wiki-notes (:message row)] (get-in row [:submission :proposal]))
       s)))
+
+(defn- fold [state {:keys [op] :as row}]
+  (case op
+    (:ask-model :steer-model :guidance-taken :stop-model :model-result :model-published :model-evaluated) (turn/fold state row)
+    (fold-room state row)))
 
 (def initial {:agent-version 0 :roster {} :guide-enabled true :guide-version 0 :position 0})
 
@@ -215,7 +220,10 @@
                     (:wiki-note :propose-file) (assoc request :submission (::submission host))
                     request)]
           (try {:receipt (journal/record! host fold row)}
-               (finally (notify!))))))))
+               (finally
+                 ;; A commit can succeed even if its acknowledgement is lost.
+                 (when (= :change-message op) (conversation/invalidate-latest! host))
+                 (notify!))))))))
 
 (defn- automations [{:keys [guide control] :as host}]
   (let [{:keys [plans outstanding]} (scheduler/activity control)]
@@ -271,8 +279,7 @@
                    :agent-version (:agent-version s) :manage-agents? (:admin? args)
                    :agents (into [{:name speaker/label :handle "@guide" :policy :addressed
                              :active (:guide-enabled s) :operations []}] (map (partial assignment-view host s (:admin? args)) (agents/visible s)))
-                   :recent (->> (vals (:receipts s)) (remove #(#{:monitor-tick :observation-result} (:op %))) (sort-by :position)
-                                (take-last 12) (mapv #(select-keys % [:op :position :actor :enabled :decision]))))
+                   :recent (receipts/recent s))
       (:admin? args) (assoc :automations (automations host) :allowed (requests/permissions host))
       true (merge (when-let [view (turn/view host (:actor args))] {:models view})
                   (when-let [use (memory-use host)] {:memory-use use}))
@@ -1964,7 +1971,7 @@
           delivery (delivery/owner state)
           desk (access/describe
                 {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
-                 :room-id room-id :native-id memory :history-pages (atom []) :latest-page (atom nil) :member-list (atom nil) :delivery delivery
+                 :room-id room-id :native-id memory :history-pages (atom []) :latest-page (volatile! (atom nil)) :member-list (atom nil) :delivery delivery
                  :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn
                  :notebook (atom {}) :evaluation (atom {})})]
       (try
@@ -1994,4 +2001,6 @@
                   (try
                     (when-let [worker (:worker @(:evaluation desk))] @worker)
                     (finally (try (turn/close! host) (finally (speaker/close! guide))))))))))
-        (finally (delivery/close! delivery #(journal/release! desk)))))))
+        (finally
+          (conversation/invalidate-latest! desk)
+          (delivery/close! delivery #(journal/release! desk)))))))

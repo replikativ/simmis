@@ -546,6 +546,7 @@
   (c/with-rooms {:peers ["Kim"]}
     (fn [{owner :owner [kim] :peers open :open}]
       (let [agent (uuid) run (atom nil)
+            recent (atom nil)
             row (fn [call] (some #(when (get-in % [:model-run :steps]) %) (:chat (call :workspace {}))))]
         (open
          (fn [host]
@@ -562,6 +563,8 @@
                              "three"))
                (reset! run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Add"}) [:receipt :run]))
                (join! host))
+             (reset! recent (:recent (call :workspace {})))
+             (is (some #(= :ask-model (:op %)) @recent))
              (let [{:keys [text model-run]} (row call) [thought sum broken] (:steps model-run)]
                (is (= "three" text) "the steps moved from the question to its answer")
                (is (= [[:thought nil "First I add."] [:call :ok "(+ 1 2)"] [:call :failed "(throw (ex-info \"broken\" {}))"]]
@@ -586,6 +589,7 @@
                  (is (= "(+ 1 2)" (:line (second (get-in (row call) [:model-run :steps])))) "the owner still reads it"))))))
         (open
          (fn [host]
+           (is (= @recent (:recent ((c/as host owner) :workspace {}))))
            (is (= 3 (count (get-in (row (c/as host owner)) [:model-run :steps]))) "after a restart")))))))
 
 (deftest a-failed-run-says-why

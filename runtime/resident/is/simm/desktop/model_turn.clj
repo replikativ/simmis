@@ -26,6 +26,7 @@
             [is.simm.desktop.rollup :as rollup]
             [is.simm.desktop.rehearsal :as rehearsal]
             [is.simm.desktop.requests :as requests]
+            [is.simm.desktop.receipts :as receipts]
             [is.simm.desktop.research :as research]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.models :as catalog]
@@ -98,11 +99,11 @@
   (when (some #{route} (:routes models))
     (context/resolve-model {:route route :model (get (:aliases models) route route)})))
 
-(defn fold [s {:keys [op run command result position] :as row}]
+(defn fold [s {:keys [op run result position] :as row}]
   (let [s (assoc s :position position)]
     (case op
       :ask-model (-> (reduce #(assoc-in %1 [:wiki-runs (:id %2)] run) s (get-in row [:maintenance :posts]))
-                     (assoc-in [:receipts command] row)
+                     (receipts/record row)
                      (assoc-in [:turns run] (assoc row :status :running))
                      (cond-> (not (:wiki-cursor row)) (assoc-in [:trigger-run (:trigger row)] run))
                      (update :run-order conj run)
@@ -111,11 +112,11 @@
                        (update-in [:activities (:activation row) :plan]
                                   #(maintenance/schedule (assoc % :cursor (:wiki-cursor row) :last-run run)
                                                          (:started row)))))
-      :steer-model (-> s (assoc-in [:receipts command] row)
+      :steer-model (-> s (receipts/record row)
                        (update-in [:turns run :guidance] (fnil conj []) (select-keys row [:command :text])))
       :guidance-taken (update-in s [:turns run :guidance]
                                  (partial mapv #(if (:step %) % (assoc % :step (:step row)))))
-      :stop-model (-> s (assoc-in [:receipts command] row)
+      :stop-model (-> s (receipts/record row)
                       (assoc-in [:turns run :status] :stopping))
       :model-evaluated
       (cond-> (assoc-in s [:turns run :measurement] result)

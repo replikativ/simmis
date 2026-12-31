@@ -6,6 +6,8 @@
             [dvergr.discourse :as d]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.projection :as projection]
+            [is.simm.desktop.receipts :as receipts]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.rooms.journal :as journal]
             [is.simm.desktop.conversation :as conversation]
@@ -433,3 +435,99 @@
              (is (= [root root] (mapv first results)))
              (is (= #{owner (first peers)} (set (map :text replies))))
              (is (= 1 (count (filter #(= :claim-discussion (:op %)) (journal/events host))))))))))))
+
+(deftest recent-commands-follow-the-journal
+  (let [rows (concat (for [i (range 25)] {:command i :op :set-guide :enabled (even? i)})
+                     [{:command 32 :op :claim-discussion :binding :b :root "id"}
+                      {:command 33 :op :ask-model :run "r" :trigger "t"}
+                      {:command 34 :op :steer-model :run "r"}
+                      {:op :guidance-taken :run "r" :step 2}
+                      {:command 32 :op :discuss-conversation}
+                      {:command 35 :op :stop-model :run "r"}
+                      {:command 36 :op :change-message :message "t" :text "edited"}
+                      {:command 37 :op :monitor-tick}
+                      {:command 38 :op :observation-result}
+                      {:command 36 :op :monitor-tick}])]
+    (doseq [s (reductions #'ops/fold ops/initial (map-indexed #(assoc %2 :position (inc %1)) rows))]
+      (is (= (->> (vals (:receipts s))
+                  (remove #(#{:monitor-tick :observation-result} (:op %)))
+                  (sort-by :position) (take-last 12)
+                  (mapv #(select-keys % [:op :position :actor :enabled :decision])))
+             (receipts/recent s))))))
+
+(deftest shared-page-keeps-only-timeline-facts
+  (let [a {:activity/id "a" :activity/kind :tool :activity/verb :start :activity/outcome "secret"}
+        msg {:id 1 :from :a :to :team :content "hello" :reasoning "secret"
+             :metadata {:object {:kind :card :id 2 :private "secret"}
+                        :dvergr/recipients #{:team} :activities (repeat 33 a)}
+             :tool-uses [{:input "secret"}]}
+        item (#'conversation/page-item msg)]
+    (is (= (assoc (select-keys msg [:id :from :to :content])
+                  :metadata {:object {:kind :card :id 2} :dvergr/recipients #{:team}}
+                  :work (vec (repeat 32 {:id "a" :kind :tool :verb :start}))
+                  :work-truncated? true) item)))
+  (let [large {:items [{:content (str (String. (char-array 524288)) "x")}]}
+        slot (atom nil)]
+    (doseq [read! [projection/at projection/now]]
+      (is (identical? large (read! slot (Object.) (constantly large) #'conversation/retain-page?)))
+      (is (nil? @slot)))))
+
+(deftest an-edit-retires-even-a-late-preparation
+  (c/with-rooms {}
+    (fn [{owner :owner open :open}]
+      (let [cached (atom nil)]
+        (open
+         (fn [host]
+           (let [call (c/as host owner)
+                 id (get-in (call :post {:command (str (random-uuid)) :text "before"}) [:receipt :message])
+                 change! #(call :change-message (assoc % :command (str (random-uuid)) :message id))
+                 entered (promise) resume (promise) original projection/at
+                 cache (:latest-page host)]
+             (reset! cached cache)
+             (is (string? id))
+             (with-redefs [projection/at (fn [slot & args]
+                                           (when (identical? slot @cache)
+                                             (deliver entered true)
+                                             (deref resume 15000 nil))
+                                           (apply original slot args))]
+               (let [late (future (conversation/prepare-latest host))]
+                 (try
+                   (is (= true (deref entered 5000 :timeout)))
+                   (is (:receipt (change! {:text "after"})))
+                   (finally (deliver resume true)))
+                 (is (= "before" (get-in (deref late 5000 nil) [:page :items 0 :content])))
+                 (is (nil? @@cache))))
+             (is (= "after" (get-in (conversation/prepare-latest host) [:page :items 0 :content])))
+             (is (some? @@cache))
+             (is (:receipt (change! {:delete true})))
+             (is (nil? @@cache))
+             (is (= conversation/deleted (get-in (conversation/prepare-latest host) [:page :items 0 :content]))))))
+        (is (nil? @@@cached))))))
+
+(deftest only-public-references-are-shared
+  (c/with-rooms {}
+    (fn [{owner :owner open :open}]
+      (open
+       (fn [{:keys [control] :as desk}]
+         (let [sender (keyword owner)
+               hidden (d/message :manager :_runs "private")
+               root (d/message sender :team "visible")
+               reply (d/reply sender :team "second" root)
+               imported (assoc (d/reply sender :team "third" hidden) :thread-root-id (:id hidden))
+               page #(conversation/window % {:actor owner})
+               lookup @#'conversation/public-message
+               calls (atom [])]
+           (doseq [msg [hidden root reply imported]] (d/post! control msg))
+           (let [full (page desk)
+                 [_ second-row third-row] (:chat full)]
+             (is (= (str (:id root)) (:reply second-row)))
+             (is (nil? (:parent second-row)))
+             (is (every? nil? (map third-row [:parent :reply :thread])))
+             (with-redefs-fn {#'conversation/public-message (fn [db chat id]
+                                                              (swap! calls conj id)
+                                                              (lookup db chat id))}
+               (fn []
+                 (dotimes [_ 3]
+                   (let [prepared (conversation/prepare-latest desk)]
+                     (is (= full (page (assoc desk ::conversation/prepared prepared))))))
+                 (is (= [(:id hidden)] @calls)))))))))))

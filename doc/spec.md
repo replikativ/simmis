@@ -1279,7 +1279,13 @@ What makes a simulation something that others can build on:
   `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
 
 * **V7** A desktop refresh takes its wake cursor before reading. The server may share the latest
-  public page at one room database value. At one organization value, a session may reuse its
+  public page at one room database value. It retains only timeline fields, public activity
+  labels and visible reply and thread references. It drops raw tool data and reasoning.
+  A page over 524,288 UTF-16 units of message text is served without retention. An edit,
+  deletion or desk close retires the slot even when preparation is late or the commit
+  acknowledgement is lost. Recent activity follows the last twelve eligible command IDs
+  in journal order, counting a replaced receipt only once, both live and after replay.
+  At one organization value, a session may reuse its
   directory and readers of a room may share its member list. The server can share names and
   public contact fields across viewers at that value. Account details, usage and live settings
   remain per viewer. A cache hit does not write the slot. Readers can share an in-progress
@@ -1297,6 +1303,8 @@ What makes a simulation something that others can build on:
   Before sending, a changed session, access revision, room delivery owner or edit marker
   invalidates a pending answer. This is a final check before writing, not a transaction across stores.
   `files_test/published-stores-are-readable-during-an-open`, `server_test/book-titles-follow-room-access`,
+  `conversation_test/recent-commands-follow-the-journal`, `conversation_test/shared-page-keeps-only-timeline-facts`,
+  `conversation_test/an-edit-retires-even-a-late-preparation`, `conversation_test/only-public-references-are-shared`,
   `channel_test/independent-projection-bases`, `channel_test/admission-never-waits-for-preparation`,
   `runs_test/an-answer-keeps-the-steps-behind-it`,
   `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`

@@ -338,14 +338,39 @@
             (:activity/tool-name a) (assoc :tool (snippet (:activity/tool-name a)))))
         (take 32 (activity/message-activities message))))
 
-(defn- project [control people state visible loaded {:keys [id from content ts thread-root-id in-reply-to] :as msg}]
-  ;; Imported envelopes may refer to another audience. Only publish links and
-  ;; previews for targets that would themselves pass this window's policy.
+(defn- page-item [{:keys [metadata] :as message}]
+  ;; Drop raw reasoning, tool data and arbitrary metadata before sharing.
+  ;; Retain recipient facts for the per-viewer ownership and rights checks.
+  (let [work (public-work message)]
+    (cond-> (assoc (select-keys message [:id :from :to :content :ts :thread-root-id :in-reply-to])
+                   :metadata (cond-> (select-keys metadata [:run-id :audience :mentions :dvergr/recipients])
+                               (:object metadata) (assoc :object (select-keys (:object metadata) [:kind :id]))))
+      (seq work) (assoc :work work)
+      (seq (drop 32 (activity/message-activities message))) (assoc :work-truncated? true))))
+
+(defn- references [db chat thread-id items]
+  ;; An imported envelope can point outside the public timeline. On-page
+  ;; targets already passed selection. Look up each other target once.
+  (let [loaded (into {} (map (juxt :id identity)) items)
+        targets (into #{} (comp (mapcat (juxt :in-reply-to :thread-root-id))
+                                (remove nil?)) items)]
+    (into {}
+          (for [id targets
+                :let [item (loaded id)
+                      row (when-not item (public-message db chat id))]
+                :when (or item row)]
+            [id (if item
+                  {:object (get-in item [:metadata :object])}
+                  (cond-> {:object {:kind (:message/object-kind row) :id (:message/object-id row)}}
+                    (not= thread-id id)
+                    (assoc :preview {:from (:message/from row) :text (snippet (:message/content row))})))]))))
+
+(defn- project [control people state visible {:keys [id from content ts thread-root-id in-reply-to] :as msg}]
   (let [parent (visible in-reply-to)
         thread (or thread-root-id id)
         activity (when parent (speaker/activity control msg))
-        checklist (when (and activity (= ::checklist (:message/object-kind parent)))
-                    (pinned-checklist state (:message/object-id parent)))
+        checklist (when (and activity (= ::checklist (get-in parent [:object :kind])))
+                    (pinned-checklist state (get-in parent [:object :id])))
         run-id (some-> (or (get-in msg [:metadata :run-id]) (get-in msg [:metadata :object :id])) str)
         turn (get-in state [:turns (or (get-in state [:trigger-run (str id)]) run-id)])
         invitations (when (and (= :team (:to msg)) (not turn))
@@ -354,7 +379,7 @@
                                          (when (= "contextual" (get-in state [:roster (:assignment a) :policy]))
                                            (:assignment a)))))
                             (get-in msg [:metadata :audience])))
-        work (public-work msg)]
+        work (:work msg)]
     (cond-> (assoc (author people from) :id (str id) :text content :time ts
              :thread (when (or (= id thread) (visible thread)) (str thread))
              :reply (when parent (str in-reply-to)))
@@ -375,11 +400,11 @@
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
                              (sort (get-in msg [:metadata :audience]))))
       (seq (get-in msg [:metadata :mentions])) (assoc :mentions (vec (sort (get-in msg [:metadata :mentions]))))
-      (and parent (not (loaded in-reply-to)))
-      (assoc :parent (assoc (author people (:message/from parent))
-                            :text (snippet (:message/content parent))))
+      (:preview parent)
+      (assoc :parent (assoc (author people (get-in parent [:preview :from]))
+                            :text (get-in parent [:preview :text])))
       (seq work) (assoc :work work)
-      (seq (drop 32 (activity/message-activities msg))) (assoc :work-truncated? true)
+      (:work-truncated? msg) (assoc :work-truncated? true)
       activity (assoc :guide-activity (cond-> activity checklist (assoc :checklist checklist))))))
 
 (defn- participants [people snapshot]
@@ -632,10 +657,11 @@
                    (cond anchor (inc (:db/id cursor)) cursor (:db/id cursor) :else Long/MAX_VALUE)
                    :older (inc limit))
         selected (vec (reverse (take limit rows)))
-        items (messages/messages-at db room-id selected)
+        items (mapv page-item (messages/messages-at db room-id selected))
         ;; The last partial page can overlap its predecessor.
         ahead (when (and cursor (seq rows)) (page db chat thread-id (ffirst rows) :newer (inc limit)))]
     {:items items
+     :references (references db chat thread-id items)
      :older (when (> (count rows) limit) (str (:id (first items))))
      :newer (when (seq ahead) (str (second (last (take limit ahead)))))
      :discussions (when-not thread-id
@@ -648,46 +674,54 @@
 (defn- chat-id [db room-id]
   (:db/id (dh/entity db [:room/slug (store/room-id->slug room-id)])))
 
+(defn- retain-page? [{:keys [items]}]
+  ;; A page has at most 50 posts and 32 activity labels per post. Bound
+  ;; variable message text separately, including large imported posts.
+  (<= (reduce + 0 (map #(count (:content %)) items)) 524288))
+
+(defn invalidate-latest! [{:keys [latest-page]}]
+  ;; Detach even a reader paused between capturing its DB and claiming
+  ;; the slot. Only the current desk owns the replacement.
+  (vreset! latest-page (atom nil)))
+
 (defn prepare-latest
   "Coalesce concurrent latest-page reads for this desk. The slot contains no
    permissions, names or rendered rows. Only callers outside admission wait.
    Do not keep the database alive after the read."
   [{:keys [control latest-page conn]}]
-  (let [db @conn
+  (let [slot @latest-page
+        db @conn
         room (:id control)]
-    {:db db :page (projection/at latest-page db
-                                 #(read-page % room (chat-id % room) nil nil nil 50))}))
+    {:db db :page (projection/at slot db #(read-page % room (chat-id % room) nil nil nil 50) retain-page?)}))
 
 (defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
         chat (chat-id db (:id control))
-        visible (memoize (partial public-message db chat))
         thread-id (some-> thread parse-uuid)
-        root (visible thread-id)
+        root (when thread-id (public-message db chat thread-id))
         _ (when thread
             (require! (and root (= thread-id (or (:message/thread-root-id root) thread-id))) :denied))
         _ (require! (not (and anchor before)) :invalid)
         cursor-id (or anchor before)
-        cursor (some-> cursor-id parse-uuid visible)
+        cursor (some->> cursor-id parse-uuid (public-message db chat))
         _ (when cursor-id
             (require! (and cursor (or (nil? thread) (= thread-id (:message/thread-root-id cursor)))) :invalid))
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
         prepared (::prepared host)
-        {:keys [items discussions older newer]}
+        {:keys [items references discussions older newer]}
         (if (and prepared (not thread) (not cursor-id) (= 50 limit))
           (if (identical? db (:db prepared))
             (:page prepared)
             ;; A post overtook preparation. Other readers in this burst
             ;; can already have decoded the new page. Never wait for one.
-            (projection/now (:latest-page host) db
-                            #(read-page % (:id control) chat nil nil nil 50)))
+            (projection/now @(:latest-page host) db
+                            #(read-page % (:id control) chat nil nil nil 50) retain-page?))
           (read-page db (:id control) chat thread-id cursor anchor limit))
         snapshot @state
         people (participants people snapshot)
-        summarize (delay (steps/summaries db @(:organization host) actor))
-        loaded (cond-> (into #{} (map :id) items) root (conj thread-id))]
+        summarize (delay (steps/summaries db @(:organization host) actor))]
     {:root (when root (cond-> (assoc (author people (:message/from root))
                                      :id thread :text (:message/content root))
                         (= ::discussion (:message/object-kind root)) (assoc :source-discussion? true)))
@@ -695,7 +729,7 @@
      :anchor anchor :chat-limit limit :thread thread
      :chat (mapv (fn [{:keys [id] :as msg}]
                    (let [summary (get discussions id)
-                         row (project control people snapshot visible loaded msg)
+                         row (project control people snapshot references msg)
                          turn (get-in snapshot [:turns (get-in row [:model-run :run])])
                          changed (get-in snapshot [:changed (str id)])
                          may (rights snapshot actor admin? msg)]
