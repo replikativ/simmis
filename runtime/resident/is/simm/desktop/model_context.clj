@@ -65,7 +65,9 @@
   [model]
   (if (registry/supports? model :vision)
     (str "\nLook at a picture, photo or scan with clojure_eval: (vision/describe \"path/to/picture.png\" {:model \"" model
-         "\" :prompt \"what you need to know\"}). It answers in text and costs a model call. "
+         "\" :prompt \"what you need to know\" :max-tokens 1024}). It answers in text and costs a model call. "
+         "Before spending, (vision/estimate path opts) with the same options quotes the hold in :reservation-microdollars without reserving it. "
+         "Check :fits-wallet? when present. A missing estimate means unknown. Use simmis.art/compose for an overview or crop before requesting fine detail. "
          "An attached simmis:memory/<id>/<generation>/<revision>/<path> is the file /memories/<id>/<path>, with %2F for / and %20 for a space. "
          "Never say what a picture shows without looking at it. Show a picture of a Memory in a reply or note with ![[path]].\n")
     "\nYour model cannot see pictures. Say so if a request depends on one.\n"))

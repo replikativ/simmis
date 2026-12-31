@@ -9,7 +9,7 @@
         com.vladsch.flexmark/flexmark-ext-wikilink {:mvn/version "0.64.8"}
         com.vladsch.flexmark/flexmark-ext-footnotes {:mvn/version "0.64.8"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.8"}
-        org.replikativ/dvergr {:mvn/version "0.3.469"
+        org.replikativ/dvergr {:mvn/version "0.3.470"
                                :exclusions [org.replikativ/geschichte org.replikativ/datahike]}
         org.replikativ/spindel {:mvn/version "0.3.244"}
         org.replikativ/yggdrasil {:mvn/version "0.5.77"}
