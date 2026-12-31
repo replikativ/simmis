@@ -2,8 +2,9 @@
   "Actions that agents ask for. An agent of a room never runs one itself. What
    it asks for appears under its answer, in the words of the action and with its
    button, and happens when somebody who may edit the Memory presses it. The
-   owner of the room can allow an action there without being asked. The journal of
-   the room keeps who asked, who answered and what is allowed."
+   owner of the room can allow a Memory action there without being asked.
+   Calendar suggestions always need the person who asked. The room journal
+   keeps who asked, who answered and what is allowed."
   (:require [clojure.string :as str]
             [clojure.walk :as walk]
             [hasch.core :as hasch]

@@ -143,3 +143,10 @@
     (is (= (:from skipped) (:until skipped)))
     (is (= 86400000 (- (:civil-until skipped) (:civil-from skipped))))
     (is (= "2011-12-31" (:next skipped)))))
+
+(deftest room-entry-export-range
+  (let [entry #(period/appointment {:title "Call" :from %1 :until %2})]
+    (is (thrown? clojure.lang.ExceptionInfo (entry "0001-01-01T00:30+01:00" "0001-01-01T01:30+01:00")))
+    (is (thrown? clojure.lang.ExceptionInfo (entry "9999-12-31T15:30-08:00" "9999-12-31T16:30-08:00")))
+    (is (= "Call" (:title (entry "0001-01-01T01:00+01:00" "0001-01-01T02:00+01:00"))))
+    (is (= "Call" (:title (entry "9999-12-31T15:30-08:00" "9999-12-31T15:59-08:00"))))))

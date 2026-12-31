@@ -163,12 +163,14 @@ added there.
   reserves nothing. Only the person who asked, while still able to contribute,
   can edit and add the entry, decline it or undo the addition. No standing
   permission applies. Show the title, both times with explicit offsets and
-  any suggested participants to the room. Limit the elapsed time to 24 hours.
+  any suggested participants to the room. Limit the elapsed time to 24 hours
+  and keep both local and UTC endpoints within years 1 through 9999.
   Replay decisions from the room journal. Include accepted entries in Timelines,
   the room's team gap checks and calendar downloads. Personal and group checks
   retain their separate scopes. A room entry never changes a connected calendar.
   `reading_test/a-scheduling-suggestion-needs-its-requester`,
-  `room_calendar_test/room-entries-preserve-coverage`
+  `room_calendar_test/room-entries-preserve-coverage`,
+  `work_test/a-room-entry-survives-restart`, `temporal_test/room-entry-export-range`
   An event never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.

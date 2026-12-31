@@ -75,8 +75,11 @@
             (not-every? #(re-matches #"\d{4}-\d\d-\d\dT\d\d:\d\d(?:Z|[+-]\d\d:\d\d)" %) [from until]))
     (throw (ex-info "Invalid calendar entry" {:reason :invalid})))
   (let [a (endpoint from) b (endpoint until)]
-    (when-not (<= 1 (- b a) 86400000)
-      (throw (ex-info "Invalid calendar duration" {:reason :invalid})))
+    ;; Both the agenda and the iCalendar download require four-digit UTC years.
+    (when-not (and (<= 1 (- b a) 86400000)
+                   (<= (millis (LocalDate/of 1 1 1)) a)
+                   (< b (millis (LocalDate/of 10000 1 1))))
+      (throw (ex-info "Invalid calendar interval" {:reason :invalid})))
     (cond-> {:title title :from a :until b}
       people (assoc :people people))))
 

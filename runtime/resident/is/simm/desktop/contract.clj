@@ -64,7 +64,7 @@
   (object {:title (assoc text-field :maxLength 160)
            :from (assoc text-field :maxLength 22 :description "Start, YYYY-MM-DDTHH:mm with Z or ±HH:mm offset.")
            :until (assoc text-field :maxLength 22 :description "End, same format. At most 24 hours after start.")
-           :people (assoc text-field :maxLength 200 :description "Optional names for the room to see. No invitations." )}
+           :people (assoc text-field :maxLength 200 :description "Optional names for the room to see. No invitations.")}
           [:title :from :until]))
 
 (def chat-fields
