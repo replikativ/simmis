@@ -236,3 +236,12 @@
              (sunday "2027-03-14" "2027-03-14T06:30:00Z" "2027-03-14T07:30:00Z")))
       (is (= [[1 2 2] [1 2 2]]
              (sunday "2027-11-07" "2027-11-07T05:00:00Z" "2027-11-07T07:00:00Z"))))))
+
+(deftest agenda-keeps-chronology
+  (let [ms #(.toEpochMilli (java.time.Instant/parse %))
+        {:keys [segments civil-from]} (period/coordinates {:date "2027-11-07" :zone "America/New_York"})
+        later {:from (ms "2027-11-07T06:10:00Z")}
+        earlier {:from (ms "2027-11-07T05:50:00Z")}
+        holiday {:from civil-from :all-day? true}]
+    (is (= [[civil-from [holiday earlier later]]]
+           (week/agenda segments [later earlier holiday])))))

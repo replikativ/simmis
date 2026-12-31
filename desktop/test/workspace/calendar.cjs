@@ -115,6 +115,7 @@ async function run() {
       await agenda.locator('.week-schedule summary').click();
       const localHours = agenda.getByRole('region', {name:'Weekly schedule in America/Vancouver'});
       await localHours.waitFor();
+      await agenda.locator('.agenda-day').getByText('Thu, 2 Apr 2026 06:30 – 07:30 UTC', {exact:true}).waitFor();
       const parts = localHours.getByRole('button', {name:/^Planning ·/});
       assert.equal(await parts.count(), 2);
       await parts.first().click();

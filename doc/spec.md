@@ -145,7 +145,9 @@ added there.
   UTC. Timelines can switch to the browser's named zone, including across room
   filters and message pages. Resolve both midnights independently. Published
   journal pages and all-day events keep their written dates in every zone.
-  Weeks use daily pages. `temporal_test/local-calendar-boundaries`
+  Weeks use daily pages. A skipped date keeps its civil entries and has
+  no timed activity. `temporal_test/local-calendar-boundaries`,
+  `temporal_test/skipped-date-keeps-navigation`, `conversation_test/public-window-and-addressed-replay`
   `temporal_test/weeks-cross-month-and-year-boundaries`, `upkeep_test/scheduled-wiki-uses-published-neighborhood`
   Timelines opens across readable rooms (P5). The calendar combines their
   events, visible checks and a bounded page of messages. Each item keeps its
@@ -162,8 +164,10 @@ added there.
   Show overlapping events once per agenda and count them on each covered day.
   Week by hour uses the same visible schedule and selected zone. Split timed
   blocks at clock changes and keep occurrence times intact for downloads.
-  `room_calendar_test/local-dates-and-clock-changes` Show
-  concurrent events side by side, split events across midnight and keep
+  Within each date the agenda orders timed events by instant, including
+  through a repeated hour. `room_calendar_test/local-dates-and-clock-changes`,
+  `room_calendar_test/agenda-keeps-chronology`
+  Show concurrent events side by side, split events across midnight and keep
   all-day dates separate. A selection opens the corresponding day.
   `room_calendar_test/weekly-event-columns`, `workspace_google_test/team-calendar-follows-changes`
   End times are exclusive. All-day dates stay fixed. Timed events can also show

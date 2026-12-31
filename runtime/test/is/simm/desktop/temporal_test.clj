@@ -135,3 +135,11 @@
         (is (= until (:from (local next level)) (second (last segments))))))
     (doseq [zone ["-05:00" "unknown" ""]]
       (is (thrown? clojure.lang.ExceptionInfo (period/coordinates {:zone zone}))))))
+
+(deftest skipped-date-keeps-navigation
+  (let [day #(period/coordinates {:date % :zone "Pacific/Apia"})
+        skipped (day (:next (day "2011-12-29")))]
+    (is (= "2011-12-30" (:date skipped)))
+    (is (= (:from skipped) (:until skipped)))
+    (is (= 86400000 (- (:civil-until skipped) (:civil-from skipped))))
+    (is (= "2011-12-31" (:next skipped)))))

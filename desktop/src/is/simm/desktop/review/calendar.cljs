@@ -81,11 +81,12 @@
       (mapv #(day-button % today result journals checks messages move)
             (range from until day)))))
 
-(defn- event-time [{:keys [from until all-day?]}]
+(defn- event-time [heading {:keys [from until all-day?]}]
   (if all-day?
     (str "All day" (when (not= (dates/day from) (dates/day (dec until)))
                      (str " · through " (date-label (dec until)))))
-    (str (clock from) " – "
+    (str (when (not= (dates/day heading) (dates/day from)) (str (date-label from) " "))
+         (clock from) " – "
          (when (not= (dates/day from) (dates/day until)) (str (date-label until) " "))
          (clock until) " UTC")))
 
@@ -106,15 +107,15 @@
       (el/span {:style {:background-color (str "hsl(" (mod (hash room) 360) " 60% 48%)")}})
       title)))
 
-(defn- agenda-day [context group dispatch!]
-  (let [start ((:agenda-start context) (first group))]
+(defn- agenda-day [context [start group] dispatch!]
+  (let [local-zone? (not= "UTC" (:zone context))]
     (el/div {:class "agenda-day" :key (dates/day start)}
       (el/strong {} (date-label start))
       (mapv (fn [{:keys [id title room-call? room calendar-label] :as event}]
               (let [desk (or (get-in context [:rooms room]) (:desk context))
-                    utc (event-time event)
+                    utc (event-time start event)
                     local (local-time event)
-                    local? (and local (not= "UTC" (:zone context)))]
+                    local? (and local local-zone?)]
                 (el/div {:key id :class "agenda-event"}
                   (el/div {:class "agenda-details"}
                     (when room (room-link context room))
@@ -140,7 +141,7 @@
         chip (fn [start {:keys [id title calendar-label room top bottom column columns] :as event}]
                (let [label (str/join " · " (remove nil? [title (date-label start)
                                                           (when-let [raw (:occurrence event)] (local-time raw))
-                                                          (event-time (or (:occurrence event) event))
+                                                          (event-time start (or (:occurrence event) event))
                                                           (get-in context [:rooms room :title]) calendar-label]))
                      color (mod (hash (or room calendar-label)) 360)]
                  (el/button {:key id :class "week-event" :title label :aria-label label
@@ -181,8 +182,7 @@
                       (mapv #(chip start %) slots))) days)))))))
 
 (defn- schedule [context {:keys [events partial? unavailable? observed sources]} dispatch!]
-  (let [start (:agenda-start context)
-        days (partition-by #(dates/day (start %)) (sort-by start events))]
+  (let [days (week/agenda (:segments context) events)]
     (el/section {:class "calendar-agenda"}
       (el/div {:class "calendar-heading"}
         (el/h3 {} "Calendar events")
@@ -218,8 +218,7 @@
         stamp #(subs (.toISOString (js/Date. (week/wall-time (:segments result) %))) 0 16)
         context {:desk desk :move move :zone zone :week (when (= "week" level) (:from grid))
                  :grid-events (get-in grid [:schedule :events])
-                 :agenda-start (fn [{:keys [from all-day?]}]
-                                 (if all-day? from (week/wall-time (:segments result) (max from (:from result)))))
+                 :segments (:segments result)
                  :rooms (into {} (map (juxt :id identity)) directory)
                  :scope! #(select! {:room % :rooms nil :cursor position})}
         page (:page journal)

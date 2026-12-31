@@ -48,8 +48,8 @@
           from (midnight start) until (midnight limit)]
       (when-not (<= 1 (.getYear selected) 9999)
         (throw (DateTimeException. "Unsupported year")))
-      (when-not (< from until)
-        (throw (DateTimeException. "Skipped date")))
+      ;; A whole civil date can be skipped. It still has a journal and
+      ;; all-day dates, but its two midnights bound an empty time interval.
       (cond-> {:date (str selected) :level level :zone zone :from from :until until
                :previous (when (pos? (.getYear (move -1))) (str (move -1)))
                :next (when (< (.getYear end) 10000) (str end))}

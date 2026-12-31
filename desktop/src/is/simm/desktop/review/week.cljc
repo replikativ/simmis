@@ -49,3 +49,15 @@
                     :from (+ shift (max start (:from event)))
                     :until (+ shift (min end (:until event))))
              event)))))
+
+(defn agenda [segments events]
+  ;; Sort by the visible date, then by instant. Wall times alone would
+  ;; reverse two meetings on opposite sides of the autumn clock change.
+  (let [date (fn [{:keys [all-day? from]}]
+               (let [t (if (or all-day? (empty? segments)) from
+                           (wall-time segments (max (ffirst segments) from)))]
+                 (- t (mod t day))))]
+    (->> events
+         (sort-by (juxt date #(if (:all-day? %) 0 1) :from))
+         (partition-by date)
+         (map (fn [group] [(date (first group)) group])))))
