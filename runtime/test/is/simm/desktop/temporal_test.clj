@@ -65,3 +65,21 @@
     (is (empty? (render (str "1 | " (apply str (repeat 241 "x"))))))
     (is (empty? (render "1 | ")))
     (is (nil? (rollup/render "d" nil "1 | Manual.")))))
+
+(deftest only-complete-schedules-have-gaps
+  (let [request {:from "2027-01-04T09:00-08:00" :until "2027-01-04T12:00-08:00" :minutes 30}
+        projection {:observed 1000 :events []}
+        gaps #(period/calendar-gaps request (constantly %) (constantly true))
+        minutes #(+ (.toEpochMilli (java.time.Instant/parse "2027-01-04T17:00:00Z")) (* 60000 %))
+        event (fn [a b] {:from (minutes a) :until (minutes b)})]
+    (is (= [["2027-01-04T17:00:00Z" "2027-01-04T20:00:00Z"]] (:gaps (gaps projection))))
+    (is (= [["2027-01-04T17:15:00Z" "2027-01-04T17:45:00Z"]
+            ["2027-01-04T18:30:00Z" "2027-01-04T19:30:00Z"]]
+           (:gaps (gaps (assoc projection :events [(event 45 75) (event 60 90) (event -30 15)
+                                                    (event 57 60) (event 150 151) (event 151 210)])))))
+    (is (= [] (:gaps (gaps (assoc projection :events [(event -100 500)])))))
+    (doseq [schedule [nil {} (assoc projection :partial? true) (assoc projection :unavailable? true)]]
+      (is (= {:status :unknown} (gaps schedule))))
+    (doseq [start ["2027-01-04T09:00" "2027-01-05T10:00Z" "2027-01-03T19:59Z"]]
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (period/calendar-gaps (assoc request :from start) (fn [_] (is false)) (constantly true)))))))

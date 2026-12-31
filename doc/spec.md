@@ -164,6 +164,13 @@ added there.
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
   `room_calendar_test/busy-weeks-stay-bounded`
+  A room assistant may look for gaps of at least a requested duration in up
+  to 24 hours of its own room's shared calendars. Recheck the requesting
+  person's read access and sharing on each call. Exclude helpers, maintenance
+  and personal calendars. Return only UTC ranges and observation time. Missing,
+  expired or incomplete coverage means unknown. Every listed event blocks
+  time. A gap implies neither personal availability nor a reservation.
+  `reading_test/a-room-assistant-looks-for-gaps`, `temporal_test/only-complete-schedules-have-gaps`
   In My assistants, the owner can show a connected account's primary calendar
   and discover additional readable calendars privately. Discovery returns names
   and choices bound to the account revision. Check the provider list again on

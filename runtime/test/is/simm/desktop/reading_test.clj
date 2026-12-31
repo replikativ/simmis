@@ -7,6 +7,7 @@
             [is.simm.desktop.asking-test :as asking]
             [is.simm.desktop.company :as c :refer [do!]]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.period :as period]
             [is.simm.desktop.operations :as ops]
             [is.simm.desktop.scripted :as scripted]))
 
@@ -129,3 +130,32 @@
     (is (= 2 (count (fitting 2400 (repeat 5 (row 1000))))))
     (is (= 1 (count (fitting 10 [(row 1000)]))) "at least the last one")
     (is (= 2 (count (fitting 13000 (repeat 5 (row 100000))))) "a long one counts with what is shown of it")))
+
+(deftest a-room-assistant-looks-for-gaps
+  (with-team
+    (fn [{:keys [host room sam kim change! ask!]}]
+      (change! sam {:ask "room"})
+      (let [seen (atom []) calls (atom [])
+            request {:from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z" :minutes 30}]
+        (reset! (:team-gaps host)
+                (fn [id input]
+                  (swap! calls conj id)
+                  (period/calendar-gaps input
+                    (fn [{:keys [from until]}]
+                      {:observed 1000 :events [{:title "Confidential" :from (+ from 3600000) :until until}]})
+                    (constantly true))))
+        (scripted/with-model*
+          (fn [{:keys [step results]}]
+            (case step
+              0 (scripted/tool-call "simmis_calendar_gaps" request 0)
+              1 (scripted/tool-call "simmis_calendar_gaps" (assoc request :room "elsewhere") 0)
+              2 (do (reset! (:team-gaps host) nil)
+                    (scripted/tool-call "simmis_calendar_gaps" request 0))
+              (do (reset! seen results) "Done")))
+          #(ask! kim "Find an hour"))
+        (let [[found refused stopped] @seen]
+          (is (= [room] @calls))
+          (is (str/includes? found "2027-01-04T18:00:00Z"))
+          (is (not (str/includes? found "Confidential")))
+          (is (str/includes? refused "refused"))
+          (is (str/includes? stopped ":unknown")))))))

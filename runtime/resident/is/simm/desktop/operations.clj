@@ -1005,6 +1005,16 @@
               :chat (let [desk (room-host host room)]
                       (require! (contract/valid? (contract/object contract/chat-fields []) input) :invalid)
                       (conversation/look (access/describe desk) input))
+              :calendar-gaps
+              (do
+                (require! (contract/valid? memory-tools/gap-request input) :invalid)
+                (locking (:fence host)
+                  (let [{:keys [initiator hired? turn]} (authority/run-scope host control-id run-id)]
+                    (require! (and (not run) (not hired?) (not (:maintenance turn))
+                                   (can? (room-host host room) initiator :read)) :denied)
+                    (if-let [gaps (some-> host :team-gaps deref)]
+                      (gaps room input)
+                      {:status :unknown}))))
               :room-db
               ;; Only the SCI path above supplies a Run. It has already
               ;; checked the live assignment, initiator and execution policy.

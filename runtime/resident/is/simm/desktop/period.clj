@@ -4,7 +4,7 @@
   (:require [clojure.string :as str]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.room-journal :as journal])
-  (:import [java.time DayOfWeek LocalDate ZoneOffset DateTimeException]))
+  (:import [java.time DayOfWeek LocalDate ZoneOffset DateTimeException Instant OffsetDateTime]))
 
 (defn- millis [^LocalDate d]
   (.toEpochMilli (.toInstant (.atStartOfDay d ZoneOffset/UTC))))
@@ -31,6 +31,37 @@
        :next (when (< (.getYear end) 10000) (str end))})
     (catch DateTimeException _
       (throw (ex-info "Invalid calendar date" {:reason :invalid})))))
+
+(defn- endpoint [s]
+  (try
+    (let [t (OffsetDateTime/parse s)]
+      (when-not (and (<= 1 (.getYear t) 9999) (zero? (.getNano t)))
+        (throw (DateTimeException. "Expected a timestamp to whole seconds")))
+      (.toEpochMilli (.toInstant t)))
+    (catch DateTimeException _
+      (throw (ex-info "Invalid calendar timestamp" {:reason :invalid})))))
+
+(defn calendar-gaps
+  "Complement of a complete team projection. Only times leave the room reader."
+  [{:keys [from until minutes]} read-events fresh?]
+  (let [start (endpoint from) end (endpoint until)
+        stamp #(str (Instant/ofEpochMilli %))]
+    (when-not (<= 1 (- end start) 86400000)
+      (throw (ex-info "Invalid calendar interval" {:reason :invalid})))
+    (let [{:keys [observed partial? unavailable? events] :as schedule}
+          (read-events {:from start :until end})]
+      (if (or (not observed) unavailable? partial? (nil? events))
+        {:status :unknown}
+        (let [gap (fn [out a b]
+                    (if (>= (- b a) (* minutes 60000))
+                      (conj out [(stamp a) (stamp b)]) out))
+              gaps (loop [cursor start pending (seq (sort-by :from events)) out []]
+                     (if-let [{:keys [from until]} (first pending)]
+                       (recur (max cursor until) (next pending) (gap out cursor (min end from)))
+                       (gap out cursor end)))]
+          (if (fresh? schedule)
+            {:status :complete :observed (stamp observed) :gaps gaps}
+            {:status :unknown}))))))
 
 (defn- entry [snapshot db revision path]
   (when-let [{:keys [size]} (files/revision-entry db path)]
