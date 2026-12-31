@@ -401,6 +401,23 @@ Keep the script next to the project. Put only the files a [scene](worlds.md) use
 `NAME.assets/` directory and declare each with `// @asset`. Test small exports first. Two Blender
 threads still share the room's memory with every other program.
 
+Studio also includes Blood 0.0.23, its standard library and Clang. In the shell, start in
+the Memory directory. Create a package once, then repeat the checks after edits.
+
+```bash
+machine blood new workshop
+cd workshop
+machine blood check
+machine blood test
+machine blood run --dev
+```
+
+Edit `main.blood` to generate assets. Use `machine blood guide` for the installed language
+and `machine blood guide std` for library signatures. Keep the source and `package.blood` in
+the Memory. With the agent REPL, pass the package directory as `:dir` and
+`["blood" "run" "--dev"]` as `:argv` to [check the generated files](#check-one-command).
+Bring any additional libraries as project inputs. The Bloodshot film studio is a separate project.
+
 ### Check one command
 
 In the agent REPL, inspect the selected image and the programs this room allows.
