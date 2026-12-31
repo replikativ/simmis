@@ -437,17 +437,17 @@
                                        (partial maintenance/journal-links
                                         (assoc maintenance :summaries (rollup/render run (:siblings maintenance) (:run/value result)))))
                                      change)
-                            prior (when-not seed (get-in @state [:submitted [workspace memory]]))]
-                        (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
+                            prior (when-not seed (get-in @state [:submitted [workspace memory]]))
+                            _ (check (discovery/may-propose? (:memory-authority turn) memory) :denied)
+                            writes (memory-fs/written change (:revision (or seed prior) basis))]
                         (merge change
-                               {:ran (programs/ran (parse-uuid run) memory)
-                                :files (memory-fs/written change (:revision (or seed prior) basis))}
+                               {:ran (programs/ran (parse-uuid run) memory) :files writes}
                                (cond seed {:from {:oid (:tip revision-plan)}
                                            (if (:stack revision-plan) :builds-on :proposal) (:review revision-plan)}
                                      prior (let [{[{:keys [proposal oid] :as mine}] true others false} (group-by #(= actor (:actor %)) (:by prior))]
                                              (assoc (if mine {:from {:oid oid :onto basis} :proposal proposal} {:from {:revision basis}})
                                                     :others others))
-                                     :else {:from {:revision basis}}))))
+                                     :else {:from {:revision (memory-fs/first-proposal-basis change writes)}}))))
             changes (into [] (filter (comp seq :files)) changes)
             _ (check (<= (count changes) 8) :limit)
             answer (when maintenance

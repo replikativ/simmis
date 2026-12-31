@@ -3,11 +3,13 @@
   (:require [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
+            [geschichte.repo :as repo]
             [is.simm.desktop.branches :as branches]
             [is.simm.desktop.collections :as coll]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.knowledge :as kg]
+            [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.schema.managed :as managed]
             [simmis.model :as model]))
 
@@ -119,3 +121,43 @@
         (is (= ["Olga"] (names)))
         ;; A name of hexadecimal digits would sometimes match the ids in the schema.
         (is (= ["Staff/Olga.md"] (mapv :path (:files (files/search live ["olga"] nil)))))))))
+
+(deftest a-run-that-started-empty-needs-independent-additions
+  (with-memory
+    (fn [live service _]
+      (save! live "Lane.md" "human")
+      (save! live "Stops/West.md" "human")
+      (let [head (files/head live)
+            addition (files/write-bytes "Bus.md" "bus")
+            change {:basis "empty" :before (atom @live)}
+            submit (fn [basis files]
+                     (branches/propose! service c/memory "agent"
+                                        {:run (c/id) :from {:revision basis} :files files
+                                         :message "Plan" :branch "plan" :author (files/author live "agent")}))
+            propose (fn [writes]
+                      (submit (memory-fs/first-proposal-basis change writes) writes))]
+        (doseq [edits [{"Lane.md" addition}
+                       {"Lane.md/Plan.md" addition}
+                       {"Stops" addition}
+                       {"Absent.md" nil}]]
+          (is (= :stale (reason #(propose (assoc edits "Bus.md" addition))))))
+        (testing "a Run ID alone cannot advance a stale proposal"
+          (is (= :stale (reason #(submit "empty" {"Bus.md" addition})))))
+        (testing "a missing tree is not evidence that the paths are free"
+          (with-redefs [repo/tree-at (constantly nil)]
+            (is (= :stale (reason #(propose {"Bus.md" addition}))))))
+        (is (empty? (branches/listing service c/memory)))
+        (is (= head (files/head live)))
+        (is (= "human" (text live "Lane.md")))
+        (is (= "human" (text live "Stops/West.md")))
+        (testing "the model still governs publication when the Memory moves again"
+          (save! live "Lane.md" "before review")
+          (let [{:keys [tip] :as proposal} (propose {"Bus.md" addition
+                                                     "Stops/East.md" (files/write-bytes "Stops/East.md" "east")})]
+            (is (= head (:base proposal)) "the proposal names the exact tree checked")
+            (is (= {:outcome :denied :attempts 1 :changed? false}
+                   (accept! live service proposal tip false (constantly nil))))
+            (is (= {:outcome nil :attempts 2 :changed? true}
+                   (accept! live service proposal tip true #(save! live "Lane.md" "changed again"))))
+            (is (= ["bus" "east" "human" "changed again"]
+                   (mapv #(text live %) ["Bus.md" "Stops/East.md" "Stops/West.md" "Lane.md"])))))))))
