@@ -16,6 +16,7 @@
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
+            [is.simm.desktop.books :as books]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
@@ -178,7 +179,15 @@
           (is (= ["before" "after"] (text (post "/observe" token {:rooms [a] :cursor (:cursor reply)})))))
         (is (= :changed (:error (encoding #(is (:receipt (command :change-message
                                                                   {:room a :message first-post :text "edited"})))))))
-        (is (= ["edited" "after"] (text (read! a))))
+        ;; Two readers prepared before the edit. Admission must not serve
+        ;; the old text or decode the replacement page for every reader.
+        (let [stale {:db (Object.) :page {:items []}}
+              decoded (atom 0) page @#'conversation/read-page]
+          (with-redefs-fn {#'conversation/prepare-latest (constantly stale)
+                           #'conversation/read-page (fn [& args] (swap! decoded inc) (apply page args))}
+            (fn []
+              (dotimes [_ 2] (is (= ["edited" "after"] (text (read! a)))))
+              (is (= 1 @decoded)))))
         ;; The durable write succeeds, but its acknowledgement is lost before
         ;; the journal projection can update the edit marker.
         (let [append! journal/append! committed? (atom false)
@@ -236,6 +245,31 @@
           (is (nil? (get-in r [:loaded room])))
           (is (not (str/includes? (pr-str r) "Private after removal"))))
         (is (= 401 (:status (during #(is (= 200 (:status (post "/logout" token {}))))))))))))
+
+(deftest book-titles-follow-room-access
+  (with-server
+    (fn [post _]
+      (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+            invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+            {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+            room (get-in (command :create-room {:title "Finance"}) [:receipt :id])
+            scope {:room room :person actor}
+            observe #(post "/observe" token {:rooms [room] :view-heads {}})
+            attached #(some (fn [r] (when (= room (:id r)) (first (:memories r)))) (:directory %))]
+        (is (:receipt (command :add-member scope)))
+        (let [{:keys [id generation book]} (attached (observe))]
+          (is (nil? book))
+          (is (:receipt (command :create-book {:room room :memory id :generation generation
+                                               :title "Private accounts" :currency "CAD"})))
+          (is (= "Private accounts" (:book (attached (observe)))))
+          ;; Hold a title read outside admission. Removal must make progress,
+          ;; and the prepared directory must then be discarded.
+          (let [reply (while-paused #'books/title (fn [[conn]] (files/connection-for? conn id))
+                                    observe #(is (:receipt (command :remove-member scope))))]
+            (is (= 200 (:status reply)))
+            (is (nil? (attached reply)))
+            (is (not (str/includes? (pr-str reply) "Private accounts")))))))))
 
 (deftest bounded-observation
   (let [waiting (promise) queued (promise)

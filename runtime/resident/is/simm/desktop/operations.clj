@@ -569,9 +569,19 @@
     {:active members
      :directory (mapv #(select-keys % [:actor :name :handle :role]) members)}))
 
+(defn- book-titles [existing-memory {:keys [directory owned]}]
+  ;; One read per visible Memory, even if attached to several rooms. This
+  ;; request may be superseded. Never create or open a store here.
+  (when existing-memory
+    (into {} (for [id (distinct (map :id (concat owned (mapcat :memories directory))))
+                   :let [conn (existing-memory id)]
+                   :when conn]
+               [id (books/title conn)]))))
+
 (defn prepare-directory
   "Only the pure roster can be reused in this session. Refresh settings each
-   time. Leave live desks, repositories and permission checks to admission."
+   time, including book titles in open Memories. Leave cold opens, live
+   desks, repositories and permission checks to admission."
   [{:keys [organization] :as host} actor]
   (let [db @organization
         result (if-let [slot (::roster host)]
@@ -587,12 +597,13 @@
                                  :when slot]
                              [id (projection/at slot db #(room-members % id))])))]
     (-> result
-        (assoc :actor actor :db db :members members :names (:names people))
+        (assoc :actor actor :db db :members members :names (:names people)
+               :titles (when (::roster host) (book-titles (:existing-memory host) (:roster result))))
         (assoc-in [:roster :settings] (settings host db actor people)))))
 
 (defn- describe [{:keys [lookup organization] :as host} actor]
   (let [prepared (::prepared host)
-        {:keys [roster memories members db]}
+        {:keys [roster memories members db titles]}
         (if (and (= actor (:actor prepared)) (identical? @organization (:db prepared)))
           prepared
           (prepare-directory (dissoc host ::roster) actor))
@@ -602,7 +613,9 @@
         addressed (partial mapv #(assoc % :git (git-server/address %)))
         with-books (fn [memories]
                      (mapv (fn [{:keys [id] :as memory}]
-                             (let [title (some-> (:file-conn host) (apply [id]) books/title)]
+                             (let [title (if (contains? titles id)
+                                           (get titles id)
+                                           (some-> (:file-conn host) (apply [id]) books/title))]
                                (cond-> memory title (assoc :book title))))
                            memories))
         permissions (fn [{:keys [id] :as room}]

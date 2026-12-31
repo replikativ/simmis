@@ -676,8 +676,13 @@
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
         prepared (::prepared host)
         {:keys [items discussions older newer]}
-        (if (and (not thread) (not cursor-id) (= 50 limit) (identical? db (:db prepared)))
-          (:page prepared)
+        (if (and prepared (not thread) (not cursor-id) (= 50 limit))
+          (if (identical? db (:db prepared))
+            (:page prepared)
+            ;; A post overtook preparation. Other readers in this burst
+            ;; can already have decoded the new page. Never wait for one.
+            (projection/now (:latest-page host) db
+                            #(read-page % (:id control) chat nil nil nil 50)))
           (read-page db (:id control) chat thread-id cursor anchor limit))
         snapshot @state
         people (participants people snapshot)

@@ -31,6 +31,31 @@
 (defn- result [f]
   (try (f) (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
 
+(deftest published-stores-are-readable-during-an-open
+  (rehearsal
+   (fn [root]
+     (let [a (id) b (id) opening (promise) resume (promise) held (atom nil)]
+       (files/with-stores root
+         (fn [lookup]
+           (reset! held lookup)
+           (is (nil? (lookup a :existing)))
+           (is (empty? (.listFiles root)))
+           (let [conn (lookup a) open! @#'files/open!]
+             (with-redefs-fn
+               {#'files/open! (fn [root id]
+                                (deliver opening true)
+                                @resume
+                                (open! root id))}
+               (fn []
+                 (let [cold (future (lookup b))]
+                   (try
+                     (is (= true (deref opening 10000 :timeout)))
+                     (is (= [true nil] (deref (future [(identical? conn (lookup a)) (lookup b :existing)])
+                                               10000 :blocked)))
+                     (finally (deliver resume true)))
+                   (is (identical? @cold (lookup b :existing)))))))))
+       (is (= :unavailable (result #(@held a :existing))))))))
+
 (deftest exact-source-history-and-acknowledgement-recovery
   (rehearsal
    (fn [root]

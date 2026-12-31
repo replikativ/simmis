@@ -380,7 +380,7 @@
                          [id (conversation/prepare-latest desk)]))]
     (assoc host ::ops/prepared directory ::ops/pages pages)))
 
-(defn- snapshot [host actor data cursor {:keys [controlled room-pages external]}]
+(defn- snapshot [host actor data cursor {:keys [controlled room-pages external access]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
                        #(mapv (fn [entry] (cond-> entry
@@ -440,7 +440,7 @@
                           [room (ops/invoke! host actor :workspace {:room room})]))]
     (cond-> (merge roster
                    (hash-map :documents documents :browsers browsers :pages pages
-                   :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
+                   :cursor cursor :loaded loaded :membership-revision access)
                    (ops/actions host actor))
       shared (assoc :room-mail shared)
       external (assoc :external (connections/response host external))

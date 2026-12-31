@@ -47,8 +47,9 @@
 
 (defn- about [conn]
   ;; A Memory without a book does not know these attributes.
-  (when (d/entity @conn [:db/ident :simmis.book/title])
-    (d/entity @conn [:simmis.book/key :self])))
+  (let [db @conn]
+    (when (d/entity db [:db/ident :simmis.book/title])
+      (d/entity db [:simmis.book/key :self]))))
 
 (defn title
   "The title of the book this Memory keeps, or nil."
