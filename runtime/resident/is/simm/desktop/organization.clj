@@ -1086,20 +1086,27 @@
 ;; What a person may see. Built from `can?`, so a listing cannot reveal more
 ;; than opening the thing would.
 
+(defn- people-at [db admin?]
+  (->> (d/q '[:find [?e ...] :where [?e :party/type :human] [?e :party/id]] db)
+       (map #(d/entity db %))
+       (filter #(or admin? (= :active (:simmis.party/status %))))
+       (map #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
+               admin? (assoc :email (:party/email %) :role (:party/role %)
+                             :status (:simmis.party/status %)
+                             :credit (credit/usage db (:party/id %))
+                             :joined? (joined? db (:party/id %)))))
+       (sort-by (juxt :name :id)) vec))
+
 (defn people
   "The directory everyone signed in can see. Only admins see account details."
   [db actor]
   (when (can? db actor :signed-in :organization)
-    (let [admin (admin? db actor)]
-      (->> (d/q '[:find [?id ...] :where [?p :party/type :human] [?p :party/id ?id]] db)
-           (map #(person db %))
-           (filter #(or admin (= :active (:simmis.party/status %))))
-           (mapv #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
-                    admin (assoc :email (:party/email %) :role (:party/role %)
-                                 :status (:simmis.party/status %)
-                                 :credit (credit/usage db (:party/id %))
-                                 :joined? (joined? db (:party/id %)))))
-           (sort-by (juxt :name :id)) vec))))
+    (people-at db (admin? db actor))))
+
+(defn contacts
+  "The shared part of the signed-in directory. Never include admin fields."
+  [db]
+  (people-at db false))
 
 (defn directory
   "Rooms and Memories `actor` can open, with what they may do in each."

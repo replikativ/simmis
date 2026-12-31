@@ -40,10 +40,12 @@
 (defn memory-can? [{:keys [organization]} actor action memory]
   (organization/can? @organization (id actor) action [:memory (id memory)]))
 
-(defn people
+(defn names-at
   "Names for attributing posts, including people who have since left."
-  [{:keys [organization]}]
-  (into {} (map (fn [[k v]] [(str k) v])) (organization/names @organization)))
+  [db]
+  (into {} (map (fn [[k v]] [(str k) v])) (organization/names db)))
+
+(defn people [{:keys [organization]}] (names-at @organization))
 
 (defn members-at [db room-id]
   (mapv (fn [{:keys [id name handle owner?]}]
@@ -58,9 +60,9 @@
 
 (defn describe
   "A room with the names it currently shows. Take a new one for each request."
-  ([desk] (describe desk (members desk)))
-  ([desk members]
-   (assoc desk :people (people desk) :members members
+  ([desk] (describe desk (members desk) (people desk)))
+  ([desk members names]
+   (assoc desk :people names :members members
           :owner (some #(when (= :owner (:role %)) (:actor %)) members))))
 
 (defn shared?

@@ -1,5 +1,6 @@
 (ns is.simm.desktop.sync.channel-test
   (:require [clojure.test :refer [deftest is]]
+            [is.simm.desktop.projection :as projection]
             [is.simm.desktop.sync.channel :as channel]
             [is.simm.desktop.sync.observation :as observation]))
 
@@ -54,3 +55,26 @@
       (is (= {} (:loaded (observation/restore prior gone))))
       (is (= :changed (:error (observation/restore prior
                                 (assoc same :browsers {"p" {:request {} :data {:unchanged? true}}}))))))))
+
+(deftest independent-projection-bases
+  (let [slot (atom nil)
+        old (Object.) current (Object.)
+        entered (promise) finish (promise)
+        slow (future
+               (try
+                 (projection/at slot old
+                                (fn [_]
+                                  (deliver entered true)
+                                  (deref finish 10000 nil)
+                                  (throw (ex-info "Old read failed" {}))))
+                 (catch clojure.lang.ExceptionInfo _ :failed)))]
+    (try
+      (is (true? (deref entered 5000 nil)))
+      ;; No shared monitor between immutable database values.
+      (is (= :new (deref (future (projection/at slot current (constantly :new))) 5000 :blocked)))
+      (finally (deliver finish true)))
+    (is (= :failed (deref slow 5000 :blocked)))
+    (let [writes (atom 0)]
+      (add-watch slot :count (fn [& _] (swap! writes inc)))
+      (is (= :new (projection/at slot current (constantly :wrong))))
+      (is (zero? @writes)))))

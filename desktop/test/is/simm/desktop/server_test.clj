@@ -209,7 +209,18 @@
                                   (fn [[host who]] (and (= who actor) (not (Thread/holdsLock (:fence host)))))
                                   observe %)]
         (is (:receipt (command :add-member scope)))
-        (is (get-in (observe) [:loaded room]))
+        ;; An admin fills the common slot first. The other session must
+        ;; receive only the public directory and its own settings.
+        (let [admin (:settings (post "/observe" owner {:rooms [room]}))
+              reply (observe)
+              member (:settings reply)]
+          (is (get-in reply [:loaded room]))
+          (is (seq (get-in admin [:organization :people])))
+          (is (nil? (:organization member)))
+          (is (= actor (get-in member [:personal :id])))
+          (is (= (:people admin) (:people member)))
+          (is (some #(= actor (:id %)) (:people member)))
+          (is (every? #(= #{:id :name :handle} (set (keys %))) (:people member))))
         (let [initial (post "/observe" token {:rooms [room] :view-heads {}})
               reply (while-paused #'server/encode
                                   (fn [[_ result]] (get-in result [:loaded room]))

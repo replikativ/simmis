@@ -195,7 +195,8 @@
       (organization/membership-epoch @organization (access/id room) (access/id actor)))))
 
 (defn- stream-of [{:keys [streams]} actor]
-  (get (swap! streams update actor #(or % (channel/stream))) actor))
+  (or (get @streams actor)
+      (get (swap! streams update actor #(or % (channel/stream))) actor)))
 
 (def ^:private session-ms 28800000)
 
@@ -1042,7 +1043,8 @@
           host (cond-> host
                  (:account-mail host)
                  (assoc-in [:account-mail :origin] (or (:origin host) (str "http://127.0.0.1:" (.getPort (.getAddress server))))))
-          host (cond-> (assoc host :live live :observation-pool (or (:observation-pool host) (observation-pool)))
+          host (cond-> (assoc host :live live ::ops/people (atom nil)
+                              :observation-pool (or (:observation-pool host) (observation-pool)))
                  (:google host) (assoc :gmail-connector (google/service host (:google host)))
                  (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
                  (assoc :controlled-mail {:registry? true :approvals (atom {}) :now (get-in host [:google :now])}))]

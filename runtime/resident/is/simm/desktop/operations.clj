@@ -318,7 +318,7 @@
           members (when (and prepared (identical? (:db prepared) @(:organization desk)))
                     (get-in prepared [:members id :active]))]
       (if members
-        (access/describe desk members)
+        (access/describe desk members (:names prepared))
         (access/describe desk)))))
 
 (defn run-of
@@ -525,21 +525,28 @@
   (cond-> (-> request (update :id str) (update :memory str) (dissoc :decided-by))
     (not (organization/can? db person :hide [:memory memory])) (dissoc :memory :oid)))
 
-(defn- settings [{:keys [template routes git-sync]} db actor]
+(defn- people-at [db]
+  (let [active (mapv #(update % :id str) (organization/contacts db))]
+    {:names (access/names-at db)
+     :active (into {} (map (juxt :id identity)) active)
+     :joined (filterv #(organization/joined? db (access/id (:id %))) active)}))
+
+(defn- settings [{:keys [template routes git-sync]} db actor {:keys [active joined]}]
   ;; Never expose provider credentials, filesystem paths or, to people who are
   ;; not admins, anyone's address or status.
   (let [id (access/id actor)
         admin? (organization/can? db id :manage-people :organization)
         used (when admin? (usage/totals db))
-        people (mapv #(cond-> (update % :id str) (get used (:id %)) (assoc :usage (used (:id %)))) (organization/people db id))]
-    (cond-> {:personal (assoc (select-keys (some #(when (= actor (:id %)) %) people) [:id :name :handle])
+        people (when admin?
+                 (mapv #(cond-> (update % :id str) (get used (:id %)) (assoc :usage (used (:id %))))
+                       (organization/people db id)))]
+    (cond-> {:personal (assoc (get active actor)
                               :erasures (mapv (partial asked-to-erase db id) (organization/erasures db id))
                               :tokens (mapv #(update % :id str) (organization/tokens db id))
                               :usage (mapv (partial spent-in db id) (usage/statement db id))
                               :credit (update (credit/statement db id) :rooms (partial mapv (partial spent-in db id))))
              :programs {:images (mapv #(select-keys % [:id :title :description :programs]) (programs/images)) :networks (programs/networks db) :allowed? (organization/programs? db) :any-site? (organization/any-site? db)}
-             :people (into [] (comp (filter #(let [id (access/id (:id %))] (and (organization/active? db id) (organization/joined? db id))))
-                                    (map #(select-keys % [:id :name :handle]))) people)}
+             :people joined}
       (:credential-key git-sync) (assoc-in [:personal :github] (organization/github-connections db id))
       (organization/room-model db) (assoc :room-model (organization/room-model db))
       true (assoc :catalog (models/catalog turn/routes (cond->> routes
@@ -570,6 +577,9 @@
         result (if-let [slot (::roster host)]
                  (projection/at slot db (partial roster-at actor))
                  (roster-at actor db))
+        people (if-let [slot (and (::roster host) (::people host))]
+                 (projection/at slot db people-at)
+                 (people-at db))
         ;; One copy per open room, never a copy per session per member.
         members (when (::roster host)
                   (into {} (for [id (get-in result [:roster :rooms])
@@ -577,8 +587,8 @@
                                  :when slot]
                              [id (projection/at slot db #(room-members % id))])))]
     (-> result
-        (assoc :actor actor :db db :members members)
-        (assoc-in [:roster :settings] (settings host db actor)))))
+        (assoc :actor actor :db db :members members :names (:names people))
+        (assoc-in [:roster :settings] (settings host db actor people)))))
 
 (defn- describe [{:keys [lookup organization] :as host} actor]
   (let [prepared (::prepared host)
