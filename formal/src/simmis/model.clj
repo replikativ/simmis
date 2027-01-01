@@ -81,3 +81,29 @@
 (a/defn accept-cut [open :- Bool, allowed :- Bool, tip :- Nat, seen :- Nat,
                     base :- Nat, live :- Nat] Bool
   (Bool.and open (Bool.and allowed (Bool.and (Nat.beq tip seen) (Nat.beq base live)))))
+
+;; One pending hire. Stop marks the attempt before a lookup which may
+;; find no live Run. The last pre-spawn read occurs after registration.
+;; Entry here means deciding to spawn, not dispatch at the provider.
+(a/structure Hire []
+  (stopped Bool) (registered Bool) (cancelled Bool) (spawn Bool))
+
+(a/inductive Startup []
+  (mark)
+  (lookup)
+  (register)
+  (check))
+
+(a/defn startup-step [s :- Hire, e :- Startup] Hire
+  (match e
+    mark (Hire.mk true (:registered s) (:cancelled s) (:spawn s))
+    lookup (Hire.mk (:stopped s) (:registered s) (:registered s) (:spawn s))
+    register (Hire.mk (:stopped s) true (:cancelled s) (:spawn s))
+    check (if (:registered s)
+            (if (:stopped s) (Hire.mk true true true (:spawn s))
+              (Hire.mk false true (:cancelled s) true))
+            s)))
+
+(a/defn startup-trace [s :- Hire, events :- (List Startup)] Hire
+  (match events nil s
+         (cons head tail) (startup-trace (startup-step s head) tail)))

@@ -5,7 +5,7 @@
             [simmis.proof]))
 
 (deftest kernel
-  (doseq [theorem '[observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once acceptance-requires-review]]
+  (doseq [theorem '[stopped-hire observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once acceptance-requires-review]]
     (is (some? (.lookup ^ansatz.kernel.Env @a/ansatz-env
                         (ansatz.kernel.Name/fromString (str theorem))))
         (str theorem))))
@@ -36,6 +36,18 @@
     (is (= 5 (:basis (m/observe fresh (delta 3 1 5)))))
     ;; A reused epoch would accept that delayed packet. The host must rotate it.
     (is (:shown (m/observe (assoc restored :epoch 1) (snapshot 1 99))))))
+
+(deftest pending-hire
+  (let [start {:registered false :stopped false :cancelled false :spawn false}
+        ;; Fieldless enums encode the first constructor as nil.
+        mark nil lookup 1 register 2 check 3
+        trace #(m/startup-trace start %)]
+    (is (:spawn (trace [register check])))
+    (is (false? (:cancelled (trace [mark lookup register]))) "live lookup missed")
+    (doseq [events [[mark lookup register check] [mark register lookup check] [mark register check lookup]
+                    [register mark lookup check] [register mark check lookup]]]
+      (is (= [false true] ((juxt :spawn :cancelled) (trace events)))))
+    (is (= [true true] ((juxt :spawn :cancelled) (trace [register check mark lookup]))))))
 
 (deftest queued-dispatch
   (let [charged (m/admit live (dispatch 0))

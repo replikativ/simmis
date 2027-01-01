@@ -168,8 +168,7 @@
   (scripted/with-model* (follow steps)
     (fn []
       (do! host actor :ask-model {:room room :agent agent :text text})
-      (when-let [worker (:worker @(get-in ((:lookup host) room) [:models :active]))]
-        (is (not= :late (deref worker 60000 :late))))
+      (scripted/join! ((:lookup host) room))
       (let [answer (last (:chat (ops/invoke! host actor :workspace {:room room})))]
         (is (= [:agent :completed] [(:author-kind answer) (get-in answer [:model-run :status])]) (pr-str answer))
         answer))))

@@ -1,7 +1,11 @@
 (ns is.simm.desktop.run-family
   "The owner sees the same bounded tree in chat, Activity and model-run.
    Notifications invalidate a view. The Run ledger owns the evidence."
-  (:require [dvergr.agent.run :as run]))
+  (:require [dvergr.agent.run :as run]
+            [dvergr.discourse :as d]
+            [dvergr.rooms.completion :as completion]
+            [is.simm.desktop.incident :as incident]
+            [org.replikativ.spindel.core :as sp]))
 
 (def ^:private failures
   ;; The ledger can also contain arbitrary program data and private error text.
@@ -37,22 +41,51 @@
        :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
 
 (defn during!
-  "Observe one active hire. The Dvergr callback runs under its lifecycle
-   lock, so only signal the room asynchronously. Never forward event data."
-  [control id notify! f]
+  "Keep family edges in lifecycle order. Only the wake coalesces. The room
+   owns the reader and the worker drains it before publishing the result."
+  [{:keys [ctx] :as control} id notify! f]
   (let [key (random-uuid)
-        lineage (atom #{(parse-uuid id)})]
+        lineage (atom #{(parse-uuid id)})
+        pending? (atom false)
+        changes (sp/stream ctx {:capacity 1})
+        tail (sp/position changes)
+        joined (promise)
+        reader (d/spawn-in!
+                control
+                #(sp/task
+                  (loop [p tail]
+                    (when-let [[_ next] (sp/await p)]
+                      ;; An event during notify! must wake us once more.
+                      (reset! pending? false)
+                      (sp/offload (fn []
+                                    (try (notify!)
+                                         (catch Exception e (incident/report! :notify id e)))))
+                      (recur next)))))]
+    (sp/on-joined reader #(deliver joined true))
     (try
       (run/watch-runs!
        key (fn [{:keys [type run]}]
              (when (and (= (:id control) (:run/room run))
                         (contains? @lineage (:run/parent run)))
-               ;; Events arrive in lifecycle order, including nested hires.
                (when (= type :run/started)
                  (swap! lineage conj (:run/id run)))
-               (future (notify!)))))
+               ;; Never enter a world under the lifecycle lock. Explicitly
+               ;; target the room even when the event came from a fork.
+               (when (compare-and-set! pending? false true)
+                 (try
+                   (sp/send-world! ctx
+                     #(when-not (= :accepted (sp/offer! changes true))
+                        (reset! pending? false)))
+                   (catch Exception e
+                     (reset! pending? false)
+                     (throw e)))))))
       (f)
-      (finally (run/unwatch-runs! key)))))
+      (finally
+        (run/unwatch-runs! key)
+        (try (sp/close! changes)
+             (catch clojure.lang.ExceptionInfo e
+               (when-not (= ::sp/released (:type (ex-data e))) (throw e)))
+             (finally (completion/wait! joined)))))))
 
 (defn recent
   "Cache only settled Runs in the recent window. Empty families are common."

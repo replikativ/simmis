@@ -8,6 +8,7 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.scripted :as scripted]
             [is.simm.desktop.organization :as organization]))
 
 (defn- texts [host actor room] (mapv :text (:chat (ops/invoke! host actor :workspace {:room room}))))
@@ -134,8 +135,7 @@
 
 (defn- workspace [host actor room] (ops/invoke! host actor :workspace {:room room}))
 (defn- finish! [host room]
-  (when-let [worker (:worker @(get-in ((:lookup host) room) [:models :active]))]
-    (is (not= :late (deref worker 60000 :late)))))
+  (scripted/join! ((:lookup host) room)))
 (defn- ask! [host actor room agent]
   (get-in (do! host actor :ask-model {:room room :agent agent :route "rehearsal" :text "Summarize the plan"})
           [:receipt :run]))

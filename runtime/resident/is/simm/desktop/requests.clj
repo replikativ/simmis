@@ -126,12 +126,15 @@
                         allow (assoc-in [:allowed [memory action]] allow)))
     :withdraw-permission (update s :allowed dissoc [memory action])))
 
+(defn- current-permission? [desk {:keys [by ownership]}]
+  (and (= by (access/owner desk)) (= ownership (access/ownership desk))))
+
 (defn allowed?
   "Whether an action needs no answer in this room. That ends when its file
    changes, or when somebody else owns the room."
   [{:keys [state] :as desk} {:keys [memory action rules]}]
   (let [permission (get-in @state [:allowed [memory action]])]
-    (boolean (and memory action permission (= rules (:rules permission)) (= (:by permission) (access/owner desk))))))
+    (boolean (and memory action permission (= rules (:rules permission)) (current-permission? desk permission)))))
 
 (defn waiting
   "What an answered Run asked for and nobody has decided yet."
@@ -177,7 +180,7 @@
 (defn answer!
   "Do it, decline it, take it back, or do it and allow it here from now on.
    `edit-memory` returns the Memory if this person may edit it."
-  [{:keys [state edit-memory notify! allowed?] :as host} fold actor {:keys [command request answer today event]}]
+  [{:keys [state edit-memory notify!] automatic? :allowed? :as host} fold actor {:keys [command request answer today event]}]
   (let [s @state
         prior (get-in s [:receipts command])
         {:keys [status memory generation revision rules title] :as row} (get-in s [:requests request])
@@ -188,6 +191,11 @@
           (journal/acknowledge-duplicate! host)
           {:receipt intent})
       (let [_ (check row :missing)
+            ;; A worker may have waited outside admission after the Run ended.
+            _ (when automatic?
+                (check (and (= actor (access/owner host))
+                            (= (:room-ownership (agent-of s row)) (access/ownership host))
+                            (allowed? host row)) :denied))
             _ (if (= "undo" answer)
                 (check (= :done status) :decided)
                 ;; Whose yes this is, `edit-memory` checks below.
@@ -205,8 +213,9 @@
                                          {:status :undone})
                               ("do" "always") (assoc (run-action! host fold conn actor row today) :status :done))
                     at (System/currentTimeMillis)]
-                (journal/record! host fold (cond-> (assoc intent :outcome (cond-> (assoc outcome :by actor :at at) allowed? (assoc :allowed? true)))
-                                             (= "always" answer) (assoc :allow {:rules rules :title title :by actor :at at})))
+                (journal/record! host fold (cond-> (assoc intent :outcome (cond-> (assoc outcome :by actor :at at) automatic? (assoc :allowed? true)))
+                                             (= "always" answer) (assoc :allow {:rules rules :title title :by actor :at at
+                                                                               :ownership (access/ownership host)})))
                 {:receipt intent})
               (finally (notify!)))))))))
 
@@ -238,7 +247,8 @@
 (defn permissions
   "The actions that agents here need not ask for."
   [{:keys [state] :as desk}]
-  (vec (for [[[memory action] {:keys [title by]}] (sort-by key (:allowed @state)) :when (= by (access/owner desk))]
+  (vec (for [[[memory action] {:keys [title] :as grant}] (sort-by key (:allowed @state))
+             :when (current-permission? desk grant)]
          {:memory memory :action action :title title})))
 
 (defn note

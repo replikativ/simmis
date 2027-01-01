@@ -53,6 +53,12 @@
 
 (defn owner [desk] (some #(when (= :owner (:role %)) (:actor %)) (members desk)))
 
+(defn ownership
+  "Identity of the current room ownership, including across a transfer back."
+  [{:keys [organization native-id]}]
+  ;; Transfers rotate the native Memory's ownership, even on a round trip.
+  (organization/ownership @organization (id native-id)))
+
 (defn describe
   "A room with the names it currently shows. Take a new one for each request."
   [desk]
