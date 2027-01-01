@@ -2,6 +2,8 @@
   "Translate the selected calendar into the bounded room schedule."
   (:require [clojure.string :as str]
             [is.simm.desktop.google-read :as google]
+            [is.simm.desktop.connector-http :as http]
+            [jsonista.core :as json]
             [hasch.core :as hasch])
   (:import [java.time Instant LocalDate LocalDateTime OffsetDateTime ZoneId ZoneOffset]
            [java.time.format DateTimeParseException]))
@@ -89,3 +91,22 @@
 
 (defn from-file [{:keys [token-file] :as selection} now]
   (observe (google/reader token-file) selection now))
+
+(defn insert!
+  "One primary-calendar insertion. Never derive guests from a room entry."
+  [token {:keys [id title from until guests]}]
+  (let [event-id (str/replace id "-" "")
+        stamp #(str (.toInstant (OffsetDateTime/parse %)))
+        event (cond-> {:id event-id :summary title
+                       :start {:dateTime (stamp from)} :end {:dateTime (stamp until)}}
+                (seq guests) (assoc :attendees (mapv #(hash-map :email %) guests)
+                                    :guestsCanInviteOthers false :guestsCanSeeOtherGuests false))
+        {:keys [status body]} (http/request! "POST"
+                                (str "https://www.googleapis.com/calendar/v3/calendars/primary/events?fields=id"
+                                     (when (seq guests) "&sendUpdates=all"))
+                                {"Authorization" (str "Bearer " token) "Content-Type" "application/json"}
+                                (json/write-value-as-bytes event) 16384)]
+    (cond
+      (and (= status 200) (= event-id (:id (http/json-map body)))) :created
+      (#{400 401 403 404 422} status) :rejected
+      :else :unknown)))

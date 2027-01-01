@@ -655,6 +655,9 @@
 .event-review label { display:grid; gap:3px; min-width:0; font-size:13px; }
 .event-review input { min-width:0; width:100%; box-sizing:border-box; }
 .event-times { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); }
+.event-copy { overflow-wrap:anywhere; }
+.event-copy summary { cursor:pointer; }
+.event-copy form { margin-top:8px; }
 .event-review small { color:var(--mono-text-secondary); }
 .action-says { flex:1 1 220px; min-width:0; overflow-wrap:anywhere; }
 .action-says small { display:block; margin-top:3px; font-size:12px; color:var(--mono-text-secondary); }

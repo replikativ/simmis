@@ -24,6 +24,39 @@ async function run() {
       assert.doesNotMatch(raw, /@|Private appointment|METHOD:|^ATTENDEE:|^ORGANIZER:|\uFFFD/m);
       return raw.replace(/\r\n /g, '');
     };
+    if (target === 'copy') {
+      await page.getByRole('link', {name:'Operations', exact:true}).click();
+      const card = page.getByRole('group', {name:'Room calendar entry'});
+      await card.getByText('Copy to Example · work@example.invalid', {exact:true}).click();
+      const guests = card.getByLabel('Invite by email (optional)');
+      assert.equal(await guests.inputValue(), '');
+      await guests.fill('sam@example.invalid');
+      const password = card.getByLabel('Confirm your Simmis password');
+      await password.fill('correct horse');
+      const prompts = [];
+      page.on('dialog', async dialog => {
+        prompts.push(dialog.message());
+        if (prompts.length === 1) await dialog.dismiss();
+        else await dialog.accept();
+      });
+      const copy = card.getByRole('button', {name:'Review calendar copy…'});
+      await copy.click();
+      assert.equal(await password.inputValue(), '');
+      assert.equal(await guests.inputValue(), 'sam@example.invalid');
+      assert.match(prompts[0], /work@example.invalid.*Budget.*09:00-08:00.*09:30-08:00.*sam@example.invalid/s);
+      assert.doesNotMatch(prompts[0], /Sam and Kim|correct horse/);
+      await page.setViewportSize({width:390, height:844});
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+      await password.fill('correct horse');
+      await copy.click();
+      await card.getByText(/Copy created on work@example.invalid.*Invitations requested for 1/).waitFor();
+      assert.deepEqual(prompts, [prompts[0], prompts[0]]);
+      await page.reload();
+      await card.getByText(/Copy created on work@example.invalid/).waitFor();
+      assert.equal(await copy.count(), 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (target === 'private') {
       const settings = async () => {
         await page.getByRole('link', {name:'My assistants', exact:true}).click();

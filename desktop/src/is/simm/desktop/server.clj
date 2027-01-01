@@ -19,6 +19,7 @@
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.google-calendar :as google-calendar]
+            [is.simm.desktop.calendar-delivery :as calendar-delivery]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.connectors :as connectors]
             [is.simm.desktop.file-import :as file-import]
@@ -406,7 +407,9 @@
                                pane)))
         requested (when (vector? (:rooms data)) (set (:rooms data)))
         loaded (into {} (for [room rooms :when (contains? requested room)]
-                          [room (ops/invoke! host actor :workspace {:room room})]))]
+                          [room (ops/invoke! host actor :workspace {:room room})]))
+        copies (calendar-delivery/copies host actor
+                 (concat loaded (for [[_ {:keys [request data]}] pages] [(:room request) data])))]
     (cond-> (merge roster
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded :membership-revision (organization/access-revision @(:organization host) (parse-uuid actor)))
@@ -417,6 +420,7 @@
       (:build host) (assoc :build (:build host))
       calendars (assoc-in [:settings :calendars] calendars)
       accounts (assoc-in [:settings :personal :external-accounts] accounts)
+      copies (assoc-in [:settings :personal :calendar-copies] copies)
       room-mirrors (assoc-in [:settings :room-mirrors] room-mirrors)
       mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
       mirrors (assoc-in [:settings :personal :mirror-memories]
@@ -648,6 +652,8 @@
       (respond (if-let [change! (get-in host [(if (= uri "/file-import") :imports :mirrors) :change!])]
                  (change! signed-in #(= signed-in (:actor (active host token))) data)
                  {:error :denied}))
+      (and (= uri "/room-calendar") (= :copy-event (:action data)))
+      (respond (calendar-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/room-calendar")
       (respond (if-let [change! (get-in host [:calendars :change!])]
                  (change! signed-in #(= signed-in (:actor (active host token))) data)

@@ -16,6 +16,7 @@
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
+            [is.simm.desktop.calendar-delivery :as calendar-delivery]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
@@ -4122,3 +4123,154 @@
   (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test
                              'is.simm.desktop.link-card-test)]
     (System/exit (if (t/successful? result) 0 1))))
+
+(deftest calendar-copy-needs-its-own-decision
+  (let [running (atom nil)
+        sent (atom [])
+        transport (atom (constantly :created))
+        opened (atom nil)
+        event {:title "Budget" :from "2027-01-04T09:00-08:00" :until "2027-01-04T09:30-08:00"}
+        login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+        original (atom nil)]
+    (with-server
+      (fn [post port]
+        (let [ada (login post)
+              actor (get-in (post "/observe" ada {}) [:settings :personal :id])
+              room (str (random-uuid))
+              command #(post "/command" ada (merge {:room room :command (str (random-uuid))} %))
+              accounts #(get-in (post "/observe" ada {}) [:settings :personal :external-accounts])
+              send! #(post "/room-calendar" ada %)
+              observe #(post "/observe" ada {:rooms [room]})
+              connect! (fn []
+                         (let [id (:id (first (filter :add? (accounts))))
+                               [headers body] (proxy-request port "/connections"
+                                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada)
+                                                {:action :connect :id id :address "work@example.invalid" :confirm "correct horse"})
+                               cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))]
+                           (is (str/includes? (first (proxy-request port
+                                                      (str "/connections/callback/example?" (:url (edn/read-string body)))
+                                                      (str "Cookie: " cookie) nil)) "/connections/connected"))
+                           (first (filter :revision (accounts)))))]
+          (is (:receipt (post "/command" ada {:op :create-room :command room :title "Operations"})))
+          (let [{:keys [id revision]} (connect!)
+                state (:state ((:lookup @running) room))
+                ;; Stand in for the published assistant response. Use real
+                ;; room decisions, connector callbacks and private storage.
+                add! (fn []
+                       (let [request (str (random-uuid)) run (str (random-uuid))
+                             _ (command {:op :post :text "Review the time."})
+                             message (:id (last (get-in (observe) [:loaded room :chat])))]
+                         (swap! state #(-> %
+                                         (assoc-in [:trigger-run message] run)
+                                         (assoc-in [:turns run] {:run run :response message :actor actor
+                                                                 :published? true :status :completed})
+                                         (requests/admit run [{:id request :event event}])))
+                         (is (:receipt (command {:op :answer-request :request request :answer "do"
+                                                 :event (assoc event :people "Sam and Kim")})))
+                         {:action :copy-event :room room :request request :account id :revision revision
+                          :guests ["sam@example.invalid"] :event event :confirm "correct horse"}))
+                data (add!)
+                outcome #(get-in (observe) [:settings :personal :calendar-copies (:request %) :outcome])]
+            (reset! original data)
+            (is (nil? (outcome data)))
+            (is (= :login (:error (send! (dissoc data :confirm)))))
+            (doseq [bad [(assoc data :revision (str (random-uuid)))
+                         (assoc data :account (str (random-uuid)))
+                         (assoc data :room (str (random-uuid)))
+                         (assoc data :guests ["Sam"])
+                         (assoc data :guests ["sam@example.invalid" "SAM@example.invalid"])
+                         (assoc data :guests (vec (for [n (range 11)] (str n "@example.invalid"))))
+                         (assoc data :calendar "another")
+                         (assoc-in data [:event :title] "Changed")]]
+              (is (:error (send! bad))))
+            (is (empty? @sent))
+            (if (Boolean/getBoolean "simmis.test.room-mail")
+              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "copy")]
+                (is (zero? exit) err))
+              (is (= :created (:outcome (send! data)))))
+            (is (= :created (outcome data)))
+            (is (= (assoc event :guests (:guests data)) (dissoc (first @sent) :id)))
+            (is (not (str/includes? (pr-str (observe)) "sam@example.invalid")))
+            (is (not (str/includes? (pr-str (command {:op :workspace})) "work@example.invalid")))
+            (is (:error (send! (assoc data :guests []))))
+            (is (= 1 (count @sent)))
+            (let [lost (add!)]
+              (reset! transport (fn [_] (throw (java.io.IOException. "ack lost"))))
+              (is (= :unknown (:outcome (send! lost))))
+              (is (:error (send! lost)))
+              (is (= :unknown (outcome lost)))
+              (is (= 2 (count @sent))))
+            (let [cancel (add!)]
+              (reset! opened #(command {:op :answer-request :request (:request cancel) :answer "undo"}))
+              (is (:error (send! cancel)))
+              (is (= 2 (count @sent)))
+              (reset! opened nil))
+            (let [empty-copy (assoc (add!) :guests [])]
+              (reset! transport (constantly :rejected))
+              (is (= :rejected (:outcome (send! empty-copy))))
+              (reset! transport (constantly :created))
+              (is (= :created (:outcome (send! empty-copy))))
+              (is (= [] (:guests (last @sent))))
+              (is (= 4 (count @sent)))))))
+      {:test-host running :origin "https://desk.invalid" :authority "desk.invalid"
+       :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+       :organization-id (random-uuid)
+       :again (fn [post _]
+                (let [ada (login post)]
+                  (is (:error (post "/room-calendar" ada @original)))
+                  (is (= 4 (count @sent)))))
+       :account-setup
+       (fn [conn]
+         (let [base {:person (str (:id (organization/account @conn "ada@example.invalid")))
+                     :provider :example :permission :calendar-write :label "Example" :description "Create events"}]
+           [(assoc base :for-address
+                   (fn [address]
+                     (merge base
+                       {:address address :binding 1 :callback-state identity
+                        :begin (fn [_ state] {:url state})
+                        :complete! (fn [& _] {:subject address :credential "private"})
+                        :open! (fn [_ _]
+                                 (when-let [f @opened] (f))
+                                 {:subject address
+                                  :transport (fn [entry] (swap! sent conj entry) (@transport entry))})})))]))})))
+
+(deftest calendar-review-binds-the-guests-and-the-account
+  (let [owner (random-uuid) room (random-uuid) actor (str owner)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        root (.toFile (Files/createTempDirectory "calendar-review" (make-array FileAttribute 0)))
+        entry {:title "Planning" :from "2027-02-04T12:00Z" :until "2027-02-04T12:45Z"}
+        data {:room (str room) :request (str (random-uuid)) :action :copy-event :event entry
+              :account (str (random-uuid)) :revision (str (random-uuid))
+              :guests ["kim@example.invalid"] :confirm "unused"}
+        state (atom {:requests {(:request data) {:event entry :by actor :status :done}}})
+        target (atom {:subject "verified" :address "work@example.invalid" :provider :example})
+        sent (atom [])]
+    (try
+      (with-mail-organization config owner room
+        (fn [host _]
+          (let [host (assoc host :private-root root :organization-id (random-uuid) :wake! identity
+                            :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+                            :lookup (constantly {:state state})
+                            :external-accounts {:calendar-writer (fn [& _] @target)
+                                                :transport (fn [& _] (fn [e] (swap! sent conj e) :created))})
+                copy! (fn [review] (calendar-delivery/change! (assoc-in host [:reviewers actor] review)
+                                                             actor (constantly true) data))]
+            (is (= :declined (:error (copy! (constantly "no")))))
+            (is (= :changed (:error (copy! (fn [{:keys [review id]}]
+                                             (is (= (merge entry {:action "calendar-copy-v1" :room (str room)
+                                                                  :guests (:guests data) :provider :example
+                                                                  :address "work@example.invalid"}) review))
+                                             (swap! target assoc :subject "replacement")
+                                             id)))))
+            (is (empty? @sent))
+            (let [held (promise) finish (promise)
+                  slow (future (copy! (fn [{:keys [id]}] (deliver held true) (deref finish 5000 nil) id)))]
+              (try
+                (is (deref held 5000 nil))
+                (is (:error (copy! :id)))
+                (finally (deliver finish true)))
+              (is (= :created (:outcome (deref slow 5000 nil))))
+              (is (:error (copy! :id)))
+              (is (= 1 (count @sent)))))))
+      (finally (d/delete-database config)
+               (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))
