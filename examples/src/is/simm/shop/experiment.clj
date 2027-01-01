@@ -90,11 +90,10 @@
          capabilities {:evaluators {(evaluation/evaluator-ref verifier) verifier}
                        :world-setups {}}]
      {:basis basis :access access :path path
-      :handle (program/hire-prepared-in!
+      :handle (program/hire-in!
                room room team :builder
                (cond-> {:task task :settlement :discard}
                  resources (assoc :resources resources))
-               nil nil
                (cond-> {:delegation-policy policy :experiment-capabilities capabilities}
                  model (assoc :allocation allowance/policy)))})))
 

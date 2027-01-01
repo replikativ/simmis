@@ -9,8 +9,10 @@
             [datahike.api :as d]
             [jsonista.core :as json]
             [konserve.metrics :as store-metrics]
+            [dvergr.agent.workspace :as ws]
+            [dvergr.scheduler.core :as scheduler]
             [dvergr.system.db :as system]
-            [dvergr.runtime.bus :as bus]
+            [dvergr.chat.persist :as persist]
             [dvergr.channels.telegram :as bot]
             [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram-connection]
@@ -418,6 +420,38 @@
           (is (= ["edited" "after"] (texts (read!))))))
       {:test-host hosted})))
 
+(deftest owner-activity-uses-one-pinned-read-across-windows
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              write! #(operations/invoke! @hosted actor %1 (assoc %2 :command (str (random-uuid))))
+              room (get-in (write! :create-room {:title "Activity"}) [:receipt :id])
+              desk ((:lookup @hosted) room)
+              read! #(post "/observe" token {:rooms [room] :windows {"other" {:room room :limit 10}}})
+              workspaces ws/workspaces
+              scans (atom 0)
+              reads (atom [])
+              lock-held? #(or (Thread/holdsLock (:fence @hosted)) (Thread/holdsLock (:state desk)))]
+          (with-redefs [ws/workspaces (fn [control] (swap! scans inc) (workspaces control nil))]
+            (let [view (while-paused #'scheduler/activity-at
+                         (fn [[db]] (swap! reads conj [(lock-held?) db]) true)
+                         read!
+                         #(when (false? (ffirst @reads))
+                            (is (:receipt (write! :post {:room room :text "after capture"})))))
+                  latest (get-in view [:loaded room])
+                  other (get-in view [:pages "other" :data])]
+              (is (= [false] (mapv first @reads)))
+              (is (= 1 @scans))
+              (is (some? (:models latest)))
+              (is (= (:models latest) (:models other)))
+              (is (some? (:automations latest)))
+              (is (= (:automations latest) (:automations other)))
+              (is (not-any? #(= "after capture" (:text %)) (:chat latest)))
+              (is (not= (second (first @reads)) @(:conn desk)))))
+          (is (some #(= "after capture" (:text %)) (get-in (read!) [:loaded room :chat])))))
+      {:test-host hosted})))
+
 (deftest history-windows-use-the-pinned-room-outside-admission
   (let [hosted (atom nil)]
     (with-server
@@ -611,21 +645,20 @@
               room (get-in (command :create-room {:title "In flight"}) [:receipt :id])
               scope {:room room :person actor}
               desk ((:lookup @hosted) room)
-              bus (:bus (:control desk))
               ^java.util.concurrent.Semaphore slots (:post-slots desk)
               available (.availablePermits slots)
               cmd {:op :post :room room :command (str (random-uuid)) :text "Already admitted"}
               send! #(post "/command" token %)
               texts #(mapv :text (get-in (post "/observe" owner {:rooms [room]}) [:loaded room :chat]))
               entered (promise) resume (promise)
-              append @#'bus/durable-statuses]
+              append persist/persist-tx-result!]
           (is (:receipt (command :add-member scope)))
           (with-redefs-fn
-            {#'bus/durable-statuses
-             (fn [b msgs]
-               (when (and (identical? bus b) (deliver entered true))
+            {#'persist/persist-tx-result!
+             (fn [conn tx & ctx]
+               (when (and (identical? (:conn desk) conn) (deliver entered true))
                  (is (true? (deref resume 30000 false))))
-               (append b msgs))}
+               (apply append conn tx ctx))}
             (fn []
               (let [poster (future (send! cmd))]
                 (try
@@ -650,10 +683,10 @@
           (is (= :conflict (:error (send! (assoc cmd :text "@guide help")))))
           (is (= [(:text cmd)] (texts)))
           (let [next-post (assoc cmd :command (str (random-uuid)) :text "Retry after failure")]
-            (with-redefs-fn {#'bus/durable-statuses (fn [b msgs]
-                                                      (if (identical? bus b) (repeat (count msgs) :failed)
-                                                          (append b msgs)))}
-              #(is (= :unavailable (:error (send! next-post)))))
+            (with-redefs [persist/persist-tx-result!
+                          (fn [conn tx & ctx]
+                            (if (identical? (:conn desk) conn) false (apply append conn tx ctx)))]
+              (is (= :unavailable (:error (send! next-post)))))
             (is (= available (.availablePermits slots)))
             (is (= [(:text cmd)] (texts)))
             (is (:receipt (send! next-post)))

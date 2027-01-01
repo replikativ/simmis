@@ -2,7 +2,7 @@
   "What people do with an instance, from its first admin on."
   (:require [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
-            [dvergr.runtime.bus :as bus]
+            [dvergr.chat.persist :as persist]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -366,21 +366,20 @@
        (fn [host]
          (let [room (c/room! host admin "Busy")
                desk ((:lookup host) room)
-               bus (get-in desk [:control :bus])
                ^java.util.concurrent.Semaphore slots (:post-slots desk)
                capacity (.availablePermits slots)
                cmd {:room room :text "In flight" :command (c/id)}
                entered (promise) resume (promise) thread (promise)
-               append @#'bus/durable-statuses]
+               append persist/persist-tx-result!]
            ;; Leave one permit to exercise backpressure without flooding the host.
            (.acquire slots (dec capacity))
            (try
              (with-redefs-fn
-               {#'bus/durable-statuses
-                (fn [b msgs]
-                  (when (and (identical? b bus) (deliver entered true))
+               {#'persist/persist-tx-result!
+                (fn [conn tx & ctx]
+                  (when (and (identical? (:conn desk) conn) (deliver entered true))
                     (is (true? (deref resume 30000 false))))
-                  (append b msgs))}
+                  (apply append conn tx ctx))}
                (fn []
                  (let [writer (future
                                 (deliver thread (Thread/currentThread))

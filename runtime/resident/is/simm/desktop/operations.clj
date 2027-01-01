@@ -38,6 +38,7 @@
             [is.simm.desktop.draft :as draft]
             [is.simm.desktop.draft-evaluation :as assessment]
             [is.simm.desktop.notebook :as notebook]
+            [dvergr.room.store :as room-store]
             [dvergr.agent.run :as run]
             [dvergr.room.capacity :as capacity]
             [dvergr.room.delivery :as delivery]
@@ -226,10 +227,9 @@
                  (when (= :change-message op) (conversation/invalidate-latest! host))
                  (notify!))))))))
 
-(defn- automations [{:keys [guide control] :as host}]
-  (let [{:keys [plans outstanding]} (scheduler/activity control)]
-    {:monitor (automation/view host) :guide (speaker/snapshot guide)
-     :plans (mapv #(-> % (update :id str) (update :agent-id str)
+(defn- schedules [db]
+  (let [{:keys [plans outstanding]} (scheduler/activity-at db)]
+    {:plans (mapv #(-> % (update :id str) (update :agent-id str)
                        (update :next-fire inst-ms) (update :last-run (fn [t] (some-> t inst-ms)))) plans)
      :outstanding (mapv #(-> % (update :id str) (update :schedule str) (update :agent-id str)
                              (update :definition str) (update :intended inst-ms)) outstanding)}))
@@ -285,9 +285,8 @@
                    :agents (into [{:name speaker/label :handle "@guide" :policy :addressed
                              :active (:guide-enabled s) :operations []}] (map (partial assignment-view host s (:admin? args)) (agents/visible s)))
                    :recent (receipts/recent s))
-      (:admin? args) (assoc :automations (automations host) :allowed (requests/permissions host))
-      true (merge (when-let [view (turn/view host (:actor args))] {:models view})
-                  (when-let [use (memory-use host)] {:memory-use use}))
+      (:admin? args) (assoc :allowed (requests/permissions host))
+      true (merge (when-let [use (memory-use host)] {:memory-use use}))
       (and (:admin? args) (:execution args))
       (assoc :selected-execution (:execution (notebook/lookup host (:actor args) (:execution args))))
       (:admin? args) (assoc :executions (notebook/history host (:actor args)))
@@ -1002,7 +1001,7 @@
               :model-context (turn/preview host actor cmd)
               :model-run (if-let [entry (turn/receipt host (:run cmd))]
                            (cond-> {:run entry}
-                             (:family cmd) (assoc :family (family/inspect (:control host) (:run cmd))))
+                             (:family cmd) (assoc :family (family/inspect @(:conn host) (:id (:control host)) (:run cmd))))
                            {:error :missing})
               :run-step (if-let [step (steps/detail host actor cmd)] {:step step} {:error :missing})
               (:ask-model :steer-model :stop-model)
@@ -1424,6 +1423,21 @@
                 closed? (:closed? delivery)]
             [id [closed? @closed? edit]]))))
 
+(defn- capture-activity
+  "Called under admission, once per requested room across its windows.
+   The returned delay can finish outside admission and holds no live desk."
+  [host actor desk]
+  (let [admin? (can? desk actor :admin)
+        models (turn/capture-view desk actor admin?
+                 (fn [input view]
+                   (:models (link-history host actor :workspace {} {:models view} input))))
+        live (when admin? {:monitor (automation/view desk) :guide (speaker/snapshot (:guide desk))})
+        db @(:conn desk)]
+    (delay
+      (cond-> {}
+        models (assoc :models @models)
+        live (assoc :automations (merge live (schedules db)))))))
+
 (defn capture-bases
   "Pin the readable rooms of a desktop observation under admission. Key
    each pair by the delivery owner's identity. A gap discards the entire
@@ -1439,7 +1453,9 @@
             (if @closed?
               result
               (if-let [basis (journal/read-basis desk)]
-                (assoc-in result [:bases closed?] basis)
+                ;; Local to this observation under admission. Only a full
+                ;; workspace has the context and permissions to fill it.
+                (assoc-in result [:bases closed?] (assoc basis ::activity (volatile! {})))
                 (reduced {:pending changed})))))))
     {:bases {}} versions))
 
@@ -1459,10 +1475,15 @@
                  (do (require! (and (:anchor cmd) (not (or (:thread cmd) (:conversations cmd)))) :invalid)
                      (select-keys (conversation/window input (assoc cmd :actor actor :limit 1)) [:chat]))
                  (let [admin? (can? desk actor :admin)
-                       reply (observe input (assoc cmd :actor actor :admin? admin?))]
-                   (if (and admin? (:models reply))
-                     (link-history host actor :workspace cmd reply input)
-                     reply)))]
+                       reply (observe input (assoc cmd :actor actor :admin? admin?))
+                       shared (::activity input)
+                       activity (or (some-> shared deref (get actor))
+                                    (let [view (capture-activity host actor input)]
+                                      (when shared (vswap! shared assoc actor view))
+                                      view))]
+                   (if-let [render (::render reply)]
+                     (assoc reply ::render #(merge (render) @activity))
+                     (merge reply @activity))))]
     ;; Also covers direct and MCP callers without a desktop send check.
     (delivery/ensure-open! (:delivery desk))
     result))
@@ -2171,7 +2192,7 @@
    and `notify!` wakes the people watching it."
   [control {:keys [organization notify! drive-wiki!] :as config} serve]
   (let [{room-id :id memory :memory home? :home?} (:room config)
-        conn (get-in control [:store :conn])
+        conn (room-store/room-connection control)
         workflow (hasch/uuid [::workspace])]
     (journal/install! conn)
     (conversation/install-time-index! conn)

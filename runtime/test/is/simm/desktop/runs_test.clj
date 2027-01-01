@@ -4,6 +4,7 @@
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as dh]
             [dvergr.agent.run :as native-run]
+            [dvergr.room.store.datahike :as store]
             [dvergr.agent.workspace :as ws]
             [dvergr.chat.agent :as harness]
             [dvergr.discourse :as d]
@@ -120,14 +121,19 @@
                    (:family (call :model-run {:run id :family true}))))
             (let [root (parse-uuid id)
                   child (random-uuid) nested (random-uuid) other (random-uuid)
-                  row {:run/room (:id (:control host)) :run/status :completed :run/actor :ada}]
-              (with-redefs [native-run/runs
-                            (fn [_ opts]
-                              (is (= root (:root-run-id opts)))
-                              [(assoc row :run/id nested :run/parent child)
-                               (assoc row :run/id other :run/parent root :run/room :other)
-                               (assoc row :run/id child :run/parent root :run/error "private")
-                               (assoc row :run/id root)])]
+                  read-family store/run-family-at]
+              ;; Extend just the pinned value, preserving the real room
+              ;; scope and parent traversal without writing fictitious Runs.
+              (with-redefs [store/run-family-at
+                            (fn [db room-id run-id limit]
+                              (is (= root run-id))
+                              (let [chat (:db/id (:run/chat (dh/entity db [:run/id root])))
+                                    row {:run/chat chat :run/room room-id :run/started-at (java.util.Date.)
+                                         :run/status :completed :run/actor :ada}
+                                    db (dh/db-with db [(assoc row :run/id nested :run/parent child)
+                                                       (assoc row :run/id other :run/parent root :run/room :other)
+                                                       (assoc row :run/id child :run/parent root :run/error "private")])]
+                                (read-family db room-id run-id limit)))]
                 (let [family (:family (call :model-run {:run id :family true}))]
                   (is (= [(str child)] (mapv :run (:children family))))
                   (is (= (str nested) (get-in family [:children 0 :children 0 :run])))
@@ -640,12 +646,12 @@
   (let [root (random-uuid) child (random-uuid) nested (random-uuid)
         row {:run/room :here :run/status :failed :run/error "private detail" :run/actor :worker}
         inspect (fn [reason status]
-                  (with-redefs [native-run/runs
-                                (fn [_ _]
-                                  [{:run/id root :run/room :here}
-                                   (assoc row :run/id child :run/parent root :run/reason :resource-allocation-failed)
-                                   (assoc row :run/id nested :run/parent child :run/reason reason :run/status status)])]
-                    (let [tree (family/inspect {:id :here} (str root))]
+                  (with-redefs [store/run-family-at
+                                (fn [_ _ _ _]
+                                  {:rows [{:run/id root :run/room :here}
+                                          (assoc row :run/id child :run/parent root :run/reason :resource-allocation-failed)
+                                          (assoc row :run/id nested :run/parent child :run/reason reason :run/status status)]})]
+                    (let [tree (family/inspect nil :here (str root))]
                       (is (not (str/includes? (pr-str tree) "private")))
                       (first (:children tree)))))
         first-child (inspect :runtime-initialization-failed :failed)]

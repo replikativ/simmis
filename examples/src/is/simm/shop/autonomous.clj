@@ -66,17 +66,17 @@
                 :program (cond-> {:kind :sci :source source
                                   :entrypoint 'shop.autonomous/main :args [] :timeout-ms (if (and search? model) 420000 220000)}
                            model (assoc :models #{model} :max-model-calls calls))})
-        result @(program/hire-prepared-in!
+        result @(program/hire-in!
                   room room team :designer
                   (cond-> {:task (assoc input :model model :calls (if model calls 0)) :settlement :discard}
                     resources (assoc :resources resources))
-                  nil nil {:allocation allowance/policy
-                           :delegation-policy {:providers (if provider #{provider} #{})
-                                               :tools #{} :program-kinds #{:sci}
-                                               :sandboxes (if search? #{#{} #{:foerster/inference}} #{#{:foerster/inference}})
-                                               :max-attempts (or (:max-trials input) 2) :max-parallelism 1}
-                           :experiment-capabilities {:evaluators {(evaluation/evaluator-ref verifier) verifier}
-                                                     :world-setups {}}})]
+                  {:allocation allowance/policy
+                   :delegation-policy {:providers (if provider #{provider} #{})
+                                       :tools #{} :program-kinds #{:sci}
+                                       :sandboxes (if search? #{#{} #{:foerster/inference}} #{#{:foerster/inference}})
+                                       :max-attempts (or (:max-trials input) 2) :max-parallelism 1}
+                   :experiment-capabilities {:evaluators {(evaluation/evaluator-ref verifier) verifier}
+                                             :world-setups {}}})]
     (when-not (= :completed (:run/status result))
       (throw (ex-info "Builder failed" (select-keys result [:run/error :run/id]))))
     (when-not (= :discarded (:run/settlement-status result))

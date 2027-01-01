@@ -3,6 +3,7 @@
             [clojure.test :refer [deftest is]]
             [datahike.api :as dh]
             [is.simm.room-query :as room-query]
+            [dvergr.room.store :as room-store]
             [dvergr.discourse :as d]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]
@@ -246,7 +247,7 @@
           (let [view (invoke! :workspace {})
                 row (first (:chat view))]
             (is (empty? (dh/q '[:find ?child ?parent :in $ % :where (reply ?child ?parent)]
-                               @(get-in room [:store :conn]) room-query/rules)))
+                               @(room-store/room-connection room) room-query/rules)))
             (is (= {:kind :tool :verb :invoke :tool "lookup" :status :failed}
                    (dissoc (get-in view [:chat 1 :work 0]) :id)))
             (is (not (.contains (pr-str view) "private detail")))
@@ -288,7 +289,7 @@
       (with-desk open actor
         (fn [room invoke!]
           (doseq [m messages] (d/post! room m))
-          (let [db @(get-in room [:store :conn])
+          (let [db @(room-store/room-connection room)
                 expected #{"team" "guide" "shared"}]
             (is (= expected (set (map :text (:chat (invoke! :workspace {}))))))
             (is (= expected (set (for [m messages

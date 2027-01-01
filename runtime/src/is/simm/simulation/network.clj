@@ -55,7 +55,7 @@
     (if recovering?
       (do
         (check (not @active) ::already-active)
-        (check (not-any? #(contains? @(:participants room) %) (keys speakers)) ::address-in-use)
+        (check (not-any? (d/participant-ids room) (keys speakers)) ::address-in-use)
         (check (= (:id room) (:room body)) ::wrong-room)
         (doseq [[id q] pending]
           (check (and (uuid? id) (= id (:id q)) (nat-int? (:due q))

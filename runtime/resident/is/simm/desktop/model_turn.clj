@@ -205,7 +205,6 @@
       {:personal? false
        :routes routes :catalog (catalog/catalog (:aliases models) routes)
        :blocked? @(:blocked? models)
-       :unfunded (:unfunded (allowance/funds host))
        :runs (mapv (fn [id]
                      (let [mine? (= actor (get-in s [:turns id :actor]))]
                        (cond-> (select-keys (receipt host id)
@@ -215,10 +214,13 @@
                    (take 12 (:run-order s)))})))
 
 (defn- owner-view [{:keys [models state control] :as host} actor]
-  (let [{:keys [available unfunded budget]} (allowance/funds host)]
+  (let [defaults (into {} (keep (fn [w]
+                                  (when (:workspace/default? w)
+                                    [(:workspace/actor w) (str (:workspace/id w))])))
+                       (ws/workspaces control))]
     {:workspaces (into {} (for [[id a] (:roster @state)
-                                w (ws/workspaces control (:actor a)) :when (:workspace/default? w)]
-                            [id (str (:workspace/id w))]))
+                                :let [workspace (defaults (:actor a))] :when workspace]
+                            [id workspace]))
      :position (:position @state)
      :active (when-let [run (:run @(:active models))]
                (select-keys (get-in @state [:turns run]) [:agent :run :route :model-spec]))
@@ -226,18 +228,37 @@
      :routes (:routes models) :personal? (:personal? models)
      :catalog (catalog/catalog (:aliases models) (:routes models))
      :route (:room-route @state) :version (:model-version @state 0)
-     :microdollars available :unfunded unfunded :budget budget
      :blocked? @(:blocked? models)
-     :runs (family/recent control (:families models)
-                          (mapv #(cond-> (receipt host %)
-                                   (= actor (get-in @state [:turns % :actor])) (assoc :mine? true))
-                                (take 12 (:run-order @state))))}))
+     :runs (mapv #(cond-> (receipt host %)
+                    (= actor (get-in @state [:turns % :actor])) (assoc :mine? true))
+                 (take 12 (:run-order @state)))}))
+
+(defn capture-view
+  "Capture live controls once. Apply the host's review visibility rules
+   before deferring any reads. Only pinned data and the settled cache are
+   needed to finish the view."
+  [{:keys [models control organization conn] :as host} actor admin? authorize]
+  (when models
+    (let [active @(:active models)
+          host (assoc-in host [:models :active] (delay active))
+          view ((if admin? owner-view guest-view) host actor)]
+      (when view
+        (let [view (if admin? (authorize host view) view)
+              org @organization
+              account {:organization (delay org) :room-id (:room-id host)}
+              db @conn
+              room-id (:id control)
+              cache (:families models)]
+          (delay
+            (let [{:keys [available unfunded budget]} (allowance/funds account)]
+              (cond-> (assoc view :unfunded unfunded)
+                admin? (assoc :microdollars available :budget budget
+                              :runs (family/recent db room-id cache (:runs view)))))))))))
 
 (defn view
-  "Models, money and recent Runs of a room, as far as they concern this person."
-  [{:keys [models] :as host} actor]
-  (when models
-    ((if (access/can? host actor :admin) owner-view guest-view) host actor)))
+  "Models, money and recent Runs for a trusted synchronous caller."
+  [host actor]
+  (some-> (capture-view host actor (access/can? host actor :admin) (fn [_ view] view)) deref))
 
 (defn- request! [room {:keys [actor endpoint text trigger run message parent direct wiki-cursor maintenance unaddressed]}]
   (let [id (parse-uuid trigger)]
@@ -553,19 +574,19 @@
               _ (enter! :execute)
               handle (sp/with-world (:ctx control)
                        ;; One journaled identity for admission, the Run and its wallet.
-                       (program/hire-prepared-in!
+                       (program/hire-in!
                         control control definition endpoint
                         {:task (if workflow system (context/task-text (butlast conversation) (last conversation)))
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
-                        nil nil {:id id :allocation (allowance/draw-policy control)
-                                 :guidance-ready? (:guidance-ready? @(:active (:models host)))
-                                 :on-stage (operation/named ::stage (partial stage! host (:run turn)))
-                                 :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
-                                 :on-text (operation/named ::preview (partial preview! host (:run turn)))
-                                 :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]
+                        {:id id :allocation (allowance/draw-policy control)
+                         :guidance-ready? (:guidance-ready? @(:active (:models host)))
+                         :on-stage (operation/named ::stage (partial stage! host (:run turn)))
+                         :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
+                         :on-text (operation/named ::preview (partial preview! host (:run turn)))
+                         :take-guidance! (operation/named ::guidance (partial next-step! host (:run turn)))}))]
           ;; An operation replay is a durable view, never a new handle.
           ;; Without the journaled answer we cannot reconstruct a proposal.
-          (if (map? handle)
+          (if-not (program/run-handle? handle)
             {:status :interrupted :usage-incomplete? true}
             (do
               (when @stop? (program/cancel! control id))

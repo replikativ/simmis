@@ -32,7 +32,10 @@ a simulation. These principles keep the whole simple:
 * **P1** Operations in Clojure are the contract. The browser, MCP and Git are ways to use them and
   allow nothing more. No test: `operations/invoke!`
 * **P2** There is one mechanism for each concern, listed [below](#one-mechanism-for-each-concern). What replaces another
-  one deletes it in the same pull request. While Simmis is alpha, nothing converts old data. No test.
+  one deletes it in the same pull request. Simmis uses only public Dvergr APIs.
+  If a capability is missing, extend its owner in Dvergr first. Private Vars,
+  undocumented hooks and mutable Room internals are outside the contract.
+  While Simmis is alpha, nothing converts old data. No test.
 * **P3** Forks and worlds are how Simmis works inside. People see proposals, drafts and
   copies. No test.
 * **P4** What nobody has set up is not shown, and has a safe default: the owner decides, and agents ask. No test.
@@ -1443,6 +1446,12 @@ What makes a simulation something that others can build on:
   The desktop renders history and thread windows from the same pinned inputs
   outside admission. A cursor, thread or explicit limit bypasses the latest-page
   cache. Compact lookups and conversation lists remain synchronous.
+  All full windows of a room in one observation share the viewer's activity.
+  Admission samples live controls and checks proposal visibility. Deferred windows
+  derive the funds display, schedule and Run families outside admission from the
+  pinned organization and room values. The family limit counts only Runs reachable
+  through same-room parent edges. A displayed balance never approves spending.
+  `server_test/owner-activity-uses-one-pinned-read-across-windows`
   `server_test/history-windows-use-the-pinned-room-outside-admission`
   A room's latest chat, explicit windows and calendar
   timeline in one observation use the same pinned journal and room database pair.
@@ -1607,9 +1616,9 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
-| Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
+| Starting an agent | `model_turn/command!` uses Dvergr's public host hire API. A replay identifies existing work. | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |
-| Code of agents | The workspace of the agent | |
+| Code of agents | The workspace of the agent. Dvergr owns its lifetime. Local catch-up revisions belong to its host state. | |
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |

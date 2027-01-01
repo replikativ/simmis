@@ -2,5 +2,7 @@
  :aliases {:test {:extra-paths ["test"]
                   :extra-deps {is.simm/runtime-tests {:local/root "../test"}}}}
  :deps {is.simm/runtime {:local/root ".."}
-        org.replikativ/dvergr-benchmarks {:mvn/version "0.3.473"
+        org.replikativ/dvergr-benchmarks {:git/url "https://github.com/replikativ/dvergr.git"
+                                          :git/sha "7ef3834a92dc2e497be2b1a54942ba28752e931c"
+                                          :deps/root "benchmarks"
                                           :exclusions [org.replikativ/dvergr org.replikativ/datahike]}}}

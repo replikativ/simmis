@@ -1,7 +1,8 @@
 (ns is.simm.desktop.run-family
   "The owner sees the same bounded tree in chat, Activity and model-run.
    Notifications invalidate a view. The Run ledger owns the evidence."
-  (:require [dvergr.agent.run :as run]))
+  (:require [dvergr.agent.run :as run]
+            [dvergr.room.store.datahike :as store]))
 
 (def ^:private failures
   ;; The ledger can also contain arbitrary program data and private error text.
@@ -17,13 +18,10 @@
    :orphaned "The process stopped while the helper was running."
    :program-error "The helper’s program failed."})
 
-(defn inspect [control id]
-  ;; A control room can also see evidence belonging to forks. Descend
-  ;; only through same-room structural edges, never through causal links.
+(defn inspect [db room-id id]
   (let [root (parse-uuid id)
-        rows (run/runs control {:root-run-id root :limit 32})
-        visible (filter #(= (:id control) (:run/room %)) rows)
-        children (group-by :run/parent visible)]
+        {:keys [rows limited?]} (store/run-family-at db room-id root 32)
+        children (group-by :run/parent rows)]
     (letfn [(branch [parent seen]
               (into []
                     (keep (fn [{:run/keys [id actor status settlement-status reason]}]
@@ -33,8 +31,7 @@
                                          :settlement settlement-status :children (branch id (conj seen id))}
                                   detail (assoc :failure reason :failure-detail detail))))))
                     (get children parent)))]
-      {:root id :limited? (= 32 (count visible))
-       :children (if (some #(= root (:run/id %)) visible) (branch root #{root}) [])})))
+      {:root id :limited? limited? :children (branch root #{root})})))
 
 (defn during!
   "Observe one active hire. The Dvergr callback runs under its lifecycle
@@ -56,13 +53,13 @@
 
 (defn recent
   "Cache only settled Runs in the recent window. Empty families are common."
-  [control cache entries]
+  [db room-id cache entries]
   (let [previous @cache
         current (into {} (for [{:keys [run settled?]} entries :when settled?]
-                           [run (or (get previous run) (inspect control run))]))]
-    (reset! cache current)
+                           [run (or (get previous run) (inspect db room-id run))]))]
+    (when (not= current previous) (compare-and-set! cache previous current))
     (mapv (fn [{:keys [run] :as entry}]
-            (let [tree (or (get current run) (inspect control run))]
+            (let [tree (or (get current run) (inspect db room-id run))]
               (cond-> entry
                 (or (:limited? tree) (seq (:children tree))) (assoc :family tree))))
           entries)))

@@ -151,7 +151,7 @@
           :when (and id (visible? id))
           :let [workspace (private! w id)
                 origin (geschichte/read-origin! workspace #(clean! % id))
-                basis (or (get-in @(:meta room) [::caught-up id]) origin)
+                basis (or (get-in @(ws/host-state w) [::caught-up id]) origin)
                 _ (when finish? (finish! workspace id))
                 published (delay (let [conn (lookup id)]
                                    (when-not (files/connection-for? conn id) (refuse id :read))
@@ -191,7 +191,7 @@
               (repo/stage! conn incoming)
               (repo/commit! conn {:message (str "Catch up with the Memory at " head) :author "simmis"})
               (clean! conn memory))))
-        (swap! (:meta (ws/room-of w)) assoc-in [::caught-up memory] head)))))
+        (swap! (ws/host-state w) assoc-in [::caught-up memory] head)))))
 
 (defn status
   "What an agent should know about workspace `w` (a workspace value) before

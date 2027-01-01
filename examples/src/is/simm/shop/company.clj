@@ -38,12 +38,12 @@
                 :program {:kind :sci :source source
                           :entrypoint entrypoint :args [] :timeout-ms 90000
                           :models #{model} :max-model-calls 1}})
-        result @(program/hire-prepared-in!
+        result @(program/hire-in!
                  room room team :analyst {:task {:evidence evidence :basis basis :model model}
                                           :resources resources :settlement :discard}
-                 nil nil {:allocation allowance/policy
-                          :delegation-policy {:tools #{} :sandboxes #{#{}} :providers #{provider}
-                                              :program-kinds #{:sci}}})]
+                 {:allocation allowance/policy
+                  :delegation-policy {:tools #{} :sandboxes #{#{}} :providers #{provider}
+                                      :program-kinds #{:sci}}})]
     (when-not (= :completed (:run/status result))
       (throw (ex-info "Analyst failed" (select-keys result [:run/error :run/id]))))
     {:text (:run/value result) :run (:run/id result) :basis basis :model model}))

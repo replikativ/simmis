@@ -2,6 +2,9 @@
   "C1 experiments. No live scheduler, provider, or business effects."
   (:require [clojure.test :refer [deftest is]]
             [datahike.api :as dh]
+            [dvergr.discourse :as d]
+            [dvergr.runtime.ctx :as ctx]
+            [dvergr.room.store.datahike :as store]
             [dvergr.room.resident :as resident]
             [dvergr.rooms.scheduler :as scheduler]
             [dvergr.scheduler.schema :as schema]))
@@ -78,9 +81,12 @@
    (fn [cfg]
      (let [due (java.util.Date. 4102444800000)
            id (random-uuid)
-           room (fn [conn metadata] {:id :desk :store {:conn conn} :meta (atom metadata)})
            fire (fn [conn metadata]
-                  (mapv :schedule/id (scheduler/fire-due! (room conn metadata) due)))]
+                  (let [room (d/make-room {:id :desk :ctx (ctx/world) :store (store/make conn)
+                                           :meta metadata})]
+                    (try
+                      (mapv :schedule/id (scheduler/fire-due! room due))
+                      (finally (d/close-room! room)))))]
        (connected cfg
          (fn [conn]
            (dh/transact conn schema/schema)
