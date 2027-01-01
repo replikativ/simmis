@@ -1419,6 +1419,11 @@ What makes a simulation something that others can build on:
   deletion or desk close retires the slot even when preparation is late or the commit
   acknowledgement is lost. Recent activity follows the last twelve eligible command IDs
   in journal order, counting a replaced receipt only once, both live and after replay.
+  Session and directory preparation share one organization value. Capture under
+  admission takes a fresh value for the viewer and room checks and retries if
+  preparation is stale. Final validation takes another fresh value, even for
+  an unchanged session. No observed value authorizes a later command.
+  `server_test/one-organization-value-per-stage`
   At one organization value, a session may reuse its
   directory and readers of a room may share its member list. The server can share names and
   public contact fields across viewers at that value. Account details, usage and live settings

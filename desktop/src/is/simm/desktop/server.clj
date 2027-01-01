@@ -583,7 +583,7 @@
       (let [{:keys [error] :as result} (change-password! host (client-address host exchange) token signed-in data)]
         (reply! exchange (if error 400 200) result))
       (= uri "/observe")
-      (reader/observe! host signed-in data (stream-of host signed-in) #(active host token)
+      (reader/observe! host signed-in data (stream-of host signed-in) #(active % token)
                        #(encode exchange %)
                        (fn [check! packet]
                          (case (check!)

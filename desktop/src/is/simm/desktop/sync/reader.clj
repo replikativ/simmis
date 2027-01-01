@@ -170,24 +170,38 @@
          :external (connections/projections host actor data)
          :private (when (:mail host) (mail/snapshot-revisions host actor (:browsers data)))))
 
+(defn- at-organization
+  "One read-only organization value for this stage, including desks looked
+   up through the host. Keep desk lookup live to see closure and replacement.
+   Never use this host for a command or carry it to the next stage."
+  [{:keys [organization lookup] :as host}]
+  (let [db @organization
+        value (delay db)]
+    (assoc host :organization value
+           :lookup (fn [id]
+                     (when-let [desk (lookup id)]
+                       (assoc desk :organization value))))))
+
 (defn- capture [host actor data cursor session]
-  (if-let [live (session)]
-    (let [directory (ops/prepare-directory (assoc host ::ops/roster (:roster live)) actor)]
-      (locking (:fence host)
-        (cond
-          (not= actor (:actor (session))) {:error :expired}
-          (not (identical? (:db directory) @(:organization host))) {:retry true}
-          :else
-          (let [cut (basis host actor data (:access directory))
-                {:keys [pending bases]} (ops/capture-bases host (:chats cut))]
-            (if pending
-              {:pending pending}
-              {:cut cut
-               :organization (WeakReference. (:db directory))
-               :contacts (select-keys directory [:people :members])
-               :view (snapshot (assoc host ::ops/prepared directory ::ops/bases bases)
-                               actor data cursor cut)})))))
-    {:error :expired}))
+  (let [initial (at-organization host)]
+    (if-let [live (session initial)]
+      (let [directory (ops/prepare-directory (assoc initial ::ops/roster (:roster live)) actor)]
+        (locking (:fence host)
+          (let [current (at-organization host)]
+            (cond
+              (not= actor (:actor (session current))) {:error :expired}
+              (not (identical? (:db directory) @(:organization current))) {:retry true}
+              :else
+              (let [cut (basis current actor data (:access directory))
+                    {:keys [pending bases]} (ops/capture-bases current (:chats cut))]
+                (if pending
+                  {:pending pending}
+                  {:cut cut
+                   :organization (WeakReference. (:db directory))
+                   :contacts (select-keys directory [:people :members])
+                   :view (snapshot (assoc current ::ops/prepared directory ::ops/bases bases)
+                                   actor data cursor cut)}))))))
+      {:error :expired})))
 
 (def ^:private schedule-path [:activity :data :schedule])
 
@@ -201,16 +215,16 @@
         {:packet (encode reply)
          :check! (fn []
                    (locking (:fence host)
-                     (cond
-                       (not= actor (:actor (session))) :expired
-                       ;; Do not retain an old DB across handoff. Even an
-                       ;; unrelated commit requires a live access check.
-                       (not= cut (basis host actor data
-                                        (when (and organization
-                                                   (identical? @(:organization host) (.get ^WeakReference organization)))
-                                          (:access cut)))) :changed
-                       (room-calendar/expired? {:observed observed} (System/currentTimeMillis)) :changed
-                       :else :ok)))}))))
+                     (let [current (at-organization host)]
+                       (cond
+                         (not= actor (:actor (session current))) :expired
+                         ;; Only an identical value permits reuse of the access revision.
+                         (not= cut (basis current actor data
+                                          (when (identical? @(:organization current)
+                                                            (.get ^WeakReference organization))
+                                            (:access cut)))) :changed
+                         (room-calendar/expired? {:observed observed} (System/currentTimeMillis)) :changed
+                         :else :ok))))}))))
 
 (defn- remaining [deadline]
   (max 0 (quot (- deadline (System/nanoTime)) 1000000)))

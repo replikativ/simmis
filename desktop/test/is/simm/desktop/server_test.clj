@@ -260,11 +260,11 @@
         version (atom 1)
         now (System/currentTimeMillis)
         view {:loaded {} :activity {:data {:schedule {:observed now}}}}
-        host {:fence (Object.)}]
-    (with-redefs-fn {#'reader/capture (constantly {:cut 1 :view view})
+        host {:fence (Object.) :organization (atom :old)}]
+    (with-redefs-fn {#'reader/capture (constantly {:cut 1 :view view :organization (java.lang.ref.WeakReference. :old)})
                      #'reader/basis (fn [& _] @version)}
       (fn []
-        (let [{:keys [check! packet]} (#'reader/prepare host "viewer" {} nil #(deref session) identity)]
+        (let [{:keys [check! packet]} (#'reader/prepare host "viewer" {} nil (fn [_] @session) identity)]
           (is (pos? (get-in packet [:activity :data :schedule :remaining-ms])))
           (is (= :ok (check!)))
           (let [expired? calendar/expired?]
@@ -616,6 +616,28 @@
             (is (:receipt (send! next-post)))
             (is (= [(:text cmd) (:text next-post)] (texts))))))
       {:test-host hosted})))
+
+(deftest one-organization-value-per-stage
+  (with-server
+    (fn [post _]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            room (get-in (post "/command" token {:op :create-room :title "One value"
+                                                 :command (str (random-uuid))}) [:receipt :id])
+            observe reader/observe!
+            reads (atom [])
+            reply (with-redefs [reader/observe!
+                                (fn [{:keys [organization lookup fence] :as host} & args]
+                                  (let [counted (reify clojure.lang.IDeref
+                                                  (deref [_]
+                                                    (swap! reads conj (Thread/holdsLock fence))
+                                                    @organization))]
+                                    (apply observe (assoc host :organization counted
+                                                         :lookup #(some-> (lookup %) (assoc :organization counted)))
+                                           args)))]
+                    (post "/observe" token {:rooms [room]}))]
+        (is (get-in reply [:loaded room]))
+        ;; Directory preparation, capture, then a fresh read at handoff.
+        (is (= [false true true] @reads))))))
 
 (deftest observing-while-access-changes
   (with-server
@@ -1058,6 +1080,16 @@
                   (is (= 200 (:status (post "/observe" (:token kim) {}))))
                   (is (= 401 (:status (login "kim@example.invalid" "long enough password"))))))
               (testing "suspension ends the session at once, and restoring does not revive it"
+                ;; Restoring the account cannot revive a packet already
+                ;; encoded for the suspended session.
+                (let [reply (while-paused #'server/encode
+                                          (fn [[_ result]] (seq (:directory result)))
+                                          #(post "/observe" (:token kim) {})
+                                          #(doseq [status ["suspended" "active"]]
+                                             (is (:receipt (command (:token ada) :set-status
+                                                                    {:person kim-id :status status})))))]
+                  (is (= 401 (:status reply)))
+                  (is (nil? (:directory reply))))
                 (is (:receipt (command (:token ada) :set-status {:person kim-id :status "suspended"})))
                 (is (= 401 (:status (post "/observe" (:token kim) {}))))
                 (is (= 401 (:status (login "kim@example.invalid" "a brand new password"))))
