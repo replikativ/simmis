@@ -4,10 +4,11 @@
   (:require [is.simm.desktop.incident :as incident]
             [replikativ.metrics :as metrics]))
 
-(defn- outcome [{:keys [error publication]}]
+(defn- outcome [{:keys [error publication] result :outcome}]
   (cond
     error (or (#{:busy :declined :login :denied :changed} error) :unavailable)
     publication (or (#{:synced :unverified :conflict :awaiting-upload} publication) :unknown)
+    result (or (#{:created :rejected} result) :unknown)
     :else :ok))
 
 (defn measure! [stage f]

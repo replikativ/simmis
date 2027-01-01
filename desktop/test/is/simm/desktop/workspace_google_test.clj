@@ -1850,3 +1850,53 @@
           (let [fresh (act {})]
             (is (= outcome (get-in fresh [:files 0 :publication])))
             (is (= (if (= outcome :synced) 0 1) (:unresolved fresh)))))))))
+
+(deftest calendar-write-is-a-separate-connection
+  (let [client (connection/client {:permission :calendar-write :client-id "calendar" :client-secret "test"})
+        template ((:for-person client) (str (random-uuid)))
+        offer ((:for-address template) "me@example.invalid")
+        calls (atom [])
+        event {:id (str (random-uuid)) :title "Planning" :from "2027-01-04T09:00-08:00"
+               :until "2027-01-04T09:30-08:00" :guests []}
+        token {:token_type "Bearer" :access_token "temporary" :expires_in 300
+               :scope "openid email https://www.googleapis.com/auth/calendar.events.owned"}
+        reply (atom 200)]
+    (is (= (str/split (:scope token) #" ") (second (:binding offer))))
+    (is (nil? (:personal-calendar offer)))
+    (with-redefs [http/exchange! (fn [& _] token)
+                  google/gmail-token-reader (fn [_] (fn [& _] (json/write-value-as-bytes
+                                                                {:sub "account" :email "me@example.invalid" :email_verified true})))
+                  http/request! (fn [method url headers body _]
+                                  (let [payload (http/json-map body)]
+                                    (swap! calls conj [method url headers payload])
+                                    {:status @reply :body (json/write-value-as-bytes (select-keys payload [:id]))}))]
+      (let [submit (:transport ((:open! offer) "offline" (constantly true)))
+            path "https://www.googleapis.com/calendar/v3/calendars/primary/events?fields=id"
+            headers {"Authorization" "Bearer temporary" "Content-Type" "application/json"}
+            expected {:id (str/replace (:id event) "-" "") :summary "Planning"
+                      :start {:dateTime "2027-01-04T17:00:00Z"} :end {:dateTime "2027-01-04T17:30:00Z"}}]
+        (is (empty? @calls))
+        (is (= :created (submit event)))
+        (is (= ["POST" path headers expected] (last @calls)))
+        (is (= :created (submit (assoc event :guests ["sam@example.invalid"]))))
+        (is (= ["POST" (str path "&sendUpdates=all") headers
+                (assoc expected :attendees [{:email "sam@example.invalid"}]
+                       :guestsCanInviteOthers false :guestsCanSeeOtherGuests false)]
+               (last @calls)))
+        (doseq [[status answer] [[403 :rejected] [409 :unknown] [503 :unknown]]]
+          (reset! reply status)
+          (is (= answer (submit event))))))))
+
+(deftest primary-calendar-through-local-service
+  (with-provider "primary"
+    (fn [fetch _ port root]
+      (with-redefs [http/connect (local-provider port #{"www.googleapis.com"})]
+        (let [token (slurp (io/file root "fixture"))
+              entry {:id (str (random-uuid)) :title "Planning" :from "2027-01-04T09:00-08:00"
+                     :until "2027-01-04T09:30-08:00" :guests ["sam@example.invalid"]}]
+          (is (= :created (google-calendar/insert! token entry)))
+          (let [items (:items (google/request fetch "/calendar/v3/calendars/primary/events" {}))
+                event (first items)]
+            (is (= 1 (count items)))
+            (is (= "Planning" (:summary event)))
+            (is (= ["sam@example.invalid"] (mapv :email (:attendees event))))))))))

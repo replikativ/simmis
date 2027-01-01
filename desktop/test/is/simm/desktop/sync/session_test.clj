@@ -233,6 +233,12 @@
       (is (= agent (pick text))))
     (doseq [text ["hey" "@var " "@var," "hey @var and @mira" "mail me@var please" "/help @var" "@var hi @mira" "@var @mira hi" "@various hey" "@guide hi"]]
       (is (nil? (pick text))))
+    (let [shared (assoc workspace :members [{:handle "@sam" :active true}])
+          ask #(session/direct-assistant shared {:text %} nil)]
+      (is (= agent (ask "/ask @var Find 45 minutes with @sam next week")))
+      (doseq [text ["@var find time with @sam" "/ask @sam ask @var" "/ask @var and @unknown"
+                    "/ask @var @sam" "/ask @var and @sam and @mira"]]
+        (is (nil? (ask text)))))
     (is (nil? (session/direct-assistant workspace {:text "@var hi"} "thread")))
     (is (nil? (session/direct-assistant workspace {:text "@var hi" :route "rehearsal"} nil)))
     (doseq [change [{:active false} {:policy "manual"} {:policy "mention"}]]
@@ -886,3 +892,13 @@
     (is (nil? (after shown other)))
     (is (nil? (after shown :settings)))
     (is (nil? (after (session/forget-sources shown) settings)))))
+
+(deftest calendar-copy-replies-follow-other-tabs
+  (let [old {:outcome :rejected :address "old@example.invalid" :guests 4}]
+    (doseq [outcome [:created :unknown :locked]]
+      (let [current {:outcome outcome :address "new@example.invalid" :guests 1}]
+        (is (= current (session/calendar-copy-status current {:outcome :rejected})))
+        (is (= current (session/calendar-copy-status current {:error :denied})))
+        (is (= {:outcome outcome} (session/calendar-copy-status old {:outcome outcome})))))
+    (is (= {:pending true} (session/calendar-copy-status old {:pending true})))
+    (is (= old (session/calendar-copy-status old nil)))))

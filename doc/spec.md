@@ -172,7 +172,19 @@ added there.
   events and makes the combined schedule incomplete. The earliest expiry
   applies to the combined view. `room_calendar_test/named-sources-outlive-empty-event-lists`,
   `room_calendar_test/freshness-after-sequential-reads`
-  An event never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
+  A room assistant may offer a timed entry under its answer. A suggestion
+  reserves nothing. Only the person who asked, while still able to contribute,
+  can edit and add the entry, decline it or undo the addition. No standing
+  permission applies. Show the title, both times with explicit offsets and
+  any suggested participants to the room. Limit the elapsed time to 24 hours
+  and keep both local and UTC endpoints within years 1 through 9999.
+  Replay decisions from the room journal. Include accepted entries in Timelines,
+  the room's team gap checks and calendar downloads. Personal and group checks
+  retain their separate scopes. A room entry never changes a connected calendar.
+  `reading_test/a-scheduling-suggestion-needs-its-requester`,
+  `room_calendar_test/room-entries-preserve-coverage`,
+  `work_test/a-room-entry-survives-restart`, `temporal_test/room-entry-export-range`
+  Adding a room entry alone never issues a meeting invitation or authorizes transcription. `server_test/a-calendar-is-read-through-the-selected-room`,
   `room_calendar_test/one-complete-room-schedule`, `workspace_google_test/team-calendar-follows-changes`
   Show overlapping events once per agenda and count them on each covered day.
   Week by hour uses the same visible schedule and selected zone. Split timed
@@ -187,13 +199,30 @@ added there.
   local time. An ambiguous wall time needs an explicit offset. A partial schedule
   cannot establish availability. `room_calendar_test/calendar-instances-use-their-own-offset`,
   `room_calendar_test/busy-weeks-stay-bounded`
+  After adding an entry, its contributor may request a separate copy on
+  the primary calendar of one personal account. Require a calendar write
+  connection independent of all read grants and a fresh R16 decision over
+  the exact account, event and zero to ten explicit guest addresses. Never
+  infer guests from participant names. Recheck uninterrupted membership,
+  session, entry and connection before dispatch. The provider receives the
+  title, times, an opaque identifier and any explicit guests. Keep the
+  destination and invitation decision out of the room and agent history.
+  Persist a private encrypted claim before dispatch. A confirmed or uncertain
+  submission blocks another copy of this entry across accounts and restarts.
+  A definitive rejection allows a new decision. Undo removes the room
+  entry only. No automatic updates, cancellation or retries.
+  `server_test/calendar-copy-needs-its-own-decision`,
+  `server_test/calendar-review-binds-the-guests-and-the-account`,
+  `workspace_google_test/calendar-write-is-a-separate-connection`,
+  `workspace_google_test/primary-calendar-through-local-service`,
+  `session_test/calendar-copy-replies-follow-other-tabs`
   A room assistant may look for gaps of at least a requested duration in
   its own room's shared calendars. Recheck the requesting person's read
   access and sharing on each call. Exclude helpers, maintenance and personal
   calendars. Missing, expired or incomplete coverage means unknown. Every
   listed event blocks time. A gap implies neither personal availability nor
   a reservation. `reading_test/a-room-assistant-looks-for-gaps`, `temporal_test/only-complete-schedules-have-gaps`
-  Both team and personal checks accept either one interval of up to 24 hours
+  Team, personal and group checks accept either one interval of up to 24 hours
   with explicit offsets (UTC results) or working hours across up to seven
   dates in a named zone (local results with offsets). Select weekdays
   explicitly or default to Monday through Friday. End dates are exclusive.
@@ -223,6 +252,21 @@ added there.
   disconnecting, losing the grant or restarting the host ends both permissions.
   `reading_test/personal-gaps-use-the-home-owner`,
   `server_test/personal-calendar-belongs-to-my-assistants`
+  A calendar owner can separately approve group checks for one shared room
+  under R16. The choice covers current and future members, while the owner
+  remains a member. The approval binds one uninterrupted membership and one
+  displayed calendar. Leaving and rejoining requires a new decision.
+  Stopping a room grant leaves other grants and the private view intact.
+  `server_test/common-gaps-need-each-members-permission`
+  A person asking a room assistant can name one to nine other members by
+  handle. Include the requester automatically. Exclude automatic work and
+  helpers. Recheck all memberships and approvals at use. Use only calendars
+  approved for that room by these people. Everyone needs at least one.
+  Missing people, approvals or complete coverage give the same unknown
+  response. Return up to five common gaps, whether more exist and the oldest
+  observation time. No individual breakdown, titles, addresses or calendar
+  labels enter the reply. Gaps can reveal schedules and answers can remain in
+  room history. `reading_test/group-check-includes-the-requester`
   A person may download one listed occurrence or the displayed schedule
   as an iCalendar snapshot. Export only visible titles and times. Private
   details remain masked, all-day ends stay exclusive, and an occurrence
@@ -342,8 +386,10 @@ added there.
   same account and permission. Removing access here, changing identity or permission,
   or suspending the owner ends its use. Reconnecting cannot resume an old approval.
   A private mail sync (R13) or a personal or team calendar (R11) can use a matching
-  read connection by separate approval. Personal gap checks need their own
-  approval tied to that calendar view. Revocation needs no confirmation.
+  read connection by separate approval. Gap checks for My assistants and each
+  shared room need independent approvals tied to that calendar view. Revocation
+  needs no confirmation.
+  A calendar write connection cannot start a copy or an invitation by itself (R11).
   Each real reply (E9) still needs its own review and separate sending permission.
   A definitive provider rejection ends that permission even if the person has
   left the check. A temporary outage allows a retry. An open conversation offers
@@ -637,6 +683,9 @@ file would be exported from, so every part of the tree has a place in the text:
   remembers does not depend on that. `reading_test/an-assistant-follows-the-discussion`
 * **E2** In a shared room only a mention starts an assistant in a thread, whatever its **Answers** setting
   says. In **My assistants** plain text does too. `session_test/a-thread-asks-as-its-room-does`
+  In the desktop composer, an explicit `/ask @assistant` may name other
+  room members in the question. Ordinary mixed mentions stay room posts.
+  `session_test/direct-assistant-is-explicit`
 * **E3** In the thread of a proposal a request makes a new version, so it always needs a mention. Anything
   else there is a comment and starts nothing. `session_test/a-thread-asks-as-its-room-does`
 * **E4** A proposal is discussed in the thread of the request that it came from, if that made only this one.
@@ -1485,7 +1534,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Concern | The one | Goes |
 |---|---|---|
 | Who may | `organization/can?`, narrowed by `memory/admit` and, for a Run, `run_authority/run-scope` | |
-| Room calendars | `period/coordinates` defines the interval shown by `review.calendar/view`. `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. | |
+| Room calendars | `period/coordinates` defines the interval shown by `review.calendar/view`. `room_calendar/service` checks the room owner's approval and the account permission before refresh and display (R11). Provider adapters return a bounded schedule. `requests/project` indexes confirmed room entries for `period/room-schedule`. Only `calendar_delivery/change!` submits a reviewed copy (R11, R16). | |
 | Personal connections | The organization owns the records. The host checks them in `github_credentials/authorize` and `mail/observe`. `mail_sync/service` runs separately approved private refreshes. The host manages durable, individually reviewed permissions in `external_accounts/service` (R16). It holds temporary Google access in `google_connection/service`. `room_connections/change!` routes each room to its own Telegram group (E13, E15) or public Slack channel (E14). `controlled_mail/check-once!` verifies privately and `controlled_mail/share!` requires a separate room decision (E8). | |
 | Reading conversations | The desktop observes room threads (E7) and private Memories (R13) through their own readers. The controlled reader checks the approved selection and attachment together before listing or opening it in Conversations (E8). The desktop checks the same rights before starting a native room thread and when showing its link back to the source (E9). `mail/rehearse-reply!` uses the same private reader to simulate a reply. What came from Telegram or Slack is read through `conversation_source/admitted` (E14, E15). `controlled_mail/suggest!` changes the suggested wording. `mail_delivery/change!` controls private and shared email submission (E9). Only `telegram_bridge/drive!` sends to a Telegram group (E11). | |
 | Operation feedback | `command_status/view` shows the current command. `ui.feedback/attention` derives links to unresolved work from authorized views and `command_status/indicator` opens them (V5). `mirror_store/attention` reads only receipt counts for the owner's view. | |

@@ -517,11 +517,38 @@
         {:receipt (:run (c/call! host (or (:owner company) (:sam company)) :model-run {:room (:room company) :run (:run model-run)}))
          :answer text :requests requests :tried (:tried model-run) :problems []}))))
 
+(defn- suggest-call! [host person company]
+  (ask! host person company "Suggest a planning call"
+        [(constantly ["simmis_suggest_event" {:title "Planning call" :people "Sam and Kim"
+                                              :from "2027-01-04T09:00-08:00" :until "2027-01-04T10:00-08:00"}])
+         (constantly "Review the time below.")]))
+
 (defn leave-trials!
-  "Leave the choice for Kim in the browser."
+  "Leave the choice and a calendar suggestion for Kim in the browser."
   []
   (c/with-company {:prepare front-desk}
-    (fn [{:keys [open] :as company}] (open #(compare-packs! % company)))))
+    (fn [{:keys [open kim] :as company}]
+      (open
+        (fn [host]
+          (compare-packs! host company)
+          (suggest-call! host kim company))))))
+
+(deftest a-room-entry-survives-restart
+  (c/with-company {:prepare c/team}
+    (fn [{:keys [open room sam kim] :as company}]
+      (let [entry (fn [host] (first (get-in (ops/invoke! host kim :calendar {:room room :date "2027-01-04"})
+                                             [:schedule :events])))
+            request (atom nil)]
+        (open (fn [host]
+                (let [{:keys [id event]} (first (:requests (suggest-call! host sam company)))]
+                  (reset! request id)
+                  (do! host sam :answer-request {:room room :request id :answer "do"
+                                                 :event (assoc event :title "Edited call")})
+                  (is (= "Edited call" (:title (entry host)))))))
+        (open (fn [host]
+                (is (= [@request "Edited call"] ((juxt :uid :title) (entry host))))
+                (do! host sam :answer-request {:room room :request @request :answer "undo"})))
+        (open (fn [host] (is (nil? (entry host)))))))))
 
 (deftest order-stock-from-a-copy
   (c/with-company {:prepare front-desk}

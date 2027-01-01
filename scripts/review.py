@@ -119,6 +119,13 @@ def show(tty, review):
         print("Copy only these files into a new draft. Existing paths can be replaced on acceptance.", file=tty)
         print("The copy can remain in history after disconnect and may be shared with future readers.", file=tty)
         return "Type COPY to keep this independent copy", "COPY"
+    if review["action"] == "calendar-copy-v1":
+        print("Create a separate event on this account's primary calendar. Undo in Simmis will leave it there.", file=tty)
+        for name in ("room", "provider", "address", "title", "from", "until", "guests"):
+            field(name, review[name])
+        if review["guests"]:
+            return "Type INVITE to create the copy and invite every listed guest", "INVITE"
+        return "Type COPY to create the event without guests", "COPY"
     if review["action"] == "personal-calendar-v1":
         for name in ("provider", "address", "calendar", "label", "room-id"):
             field(name, review[name])
@@ -132,6 +139,13 @@ def show(tty, review):
         print("Let models in My assistants see gaps across calendars you allow, without event details.", file=tty)
         print("Answers can remain in history. Stop in room settings or restart the host.", file=tty)
         return "Type ALLOW to include this calendar in availability checks", "ALLOW"
+    if review["action"] == "group-gaps-v1":
+        for name in ("provider", "address", "calendar", "label", "room", "room-id"):
+            field(name, review[name])
+        print("Allow current and future room members to ask assistants for common gaps including you.", file=tty)
+        print("No event details. Gaps may reveal your schedule, stay in room history and reach linked chats.", file=tty)
+        print("Stop in My assistants, leave the room or restart the host to end access.", file=tty)
+        return "Type SHARE to include this calendar in group availability checks", "SHARE"
     if review["action"] == "team-calendar-v1":
         for name in ("provider", "address", "calendar", "label", "room", "room-id", "readers"):
             field(name, review[name])

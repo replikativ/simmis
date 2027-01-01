@@ -121,6 +121,7 @@
                     (when room (room-link context room))
                     (when calendar-label (el/element :small {} calendar-label))
                     (el/span {:class "agenda-title"} title)
+                    (when-let [people (:people event)] (el/element :small {} (str "Suggested participants · " people)))
                     (el/element :time {} (if local? local utc))
                     (when local
                       (el/element :small {} (if local? utc (str "Your time · " local)))))
@@ -193,8 +194,8 @@
           (el/span {} (str "Updated " (dates/day observed) " · " (clock observed) " UTC"))))
       (when (seq sources)
         (el/div {:class "calendar-sources"}
-          (mapv (fn [{:keys [room calendar-label unavailable? partial?]}]
-                  (el/span {:key (pr-str [room calendar-label])}
+          (mapv (fn [{:keys [room calendar-label unavailable? partial? native?]}]
+                  (el/span {:key (pr-str [room calendar-label native?])}
                     (when room (str (get-in context [:rooms room :title]) " · "))
                     calendar-label
                     (cond unavailable? " (unavailable)" partial? " (partial)"))) sources)))

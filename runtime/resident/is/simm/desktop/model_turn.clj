@@ -379,6 +379,7 @@
 (defn install! []
   (rehearsal/install!)
   (tools/register! suggestion-tool)
+  (tools/register! requests/event-tool)
   (tools/register! requests/tool))
 
 (defn- usage [{:keys [run/metrics]}]

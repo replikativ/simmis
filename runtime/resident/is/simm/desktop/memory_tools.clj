@@ -121,7 +121,9 @@
    :execute (execute :book-report)})
 
 (def gap-request
-  (contract/object {:scope {:type "string" :enum ["team" "personal"]}
+  (contract/object {:scope {:type "string" :enum ["team" "personal" "group"]}
+                    :with {:type "array" :minItems 1 :maxItems 9
+                           :items (assoc contract/text-field :maxLength 40)}
                     :from (assoc contract/text-field :maxLength 32)
                     :until (assoc contract/text-field :maxLength 32)
                     :working_hours
@@ -138,7 +140,10 @@
   {:name "simmis_calendar_gaps"
    :description (str "Find gaps of at least minutes in this room's shared calendars (scope team, default). "
                      "Only in My assistants, use scope personal to check the owner's opted-in calendars instead. "
-                     "Personal results show up to five gaps. Never assume all calendars are included. "
+                     "For a group in this room, use scope group and with, an array of other people's exact @handles. "
+                     "The person asking is included automatically. Everyone must have opted in for this room. "
+                     "Use only people the requester named. No team calendars are included in group or personal checks. "
+                     "Group and personal results show up to five gaps. Never assume all calendars are included. "
                      "Use ISO timestamps with UTC offsets for from and until, e.g. 2027-01-04T09:00-08:00. "
                      "Search up to 24 hours for UTC results. Alternatively, supply working_hours with an IANA zone, "
                      "start and end (HH:mm) and optional days (1 Monday through 7 Sunday, default Monday-Friday). "

@@ -383,8 +383,29 @@ counts as busy, including all-day events on their listed dates. Calendars
 you left out can still have appointments. If an included calendar is stale
 or incomplete, the assistant cannot confirm a gap. This does not book a meeting.
 
-Choose **Stop availability checks** to keep a calendar visible only to you.
-Stopping the calendar itself also ends its availability checks.
+**Stop checks in My assistants** ends only private assistant checks. Any
+shared rooms you approved keep their access. Stopping the calendar itself
+ends both kinds of checks.
+
+### Find time with other people
+
+In **My assistants → Room settings**, open **Share availability with a room**
+under a displayed calendar. Choose a room and confirm with your password or
+paired terminal. Each person does this for the same room and decides which
+calendars to include. You can leave personal assistant checks off.
+
+In that room, address your assistant explicitly. For example, if your
+assistant is Mira, type `/ask @mira Find 45 minutes with @sam next week
+between 9 and noon Vancouver time`. Check that the button says **Send to
+Mira**. Include up to nine other people by handle. The
+assistant checks you too and can see up to five common gaps. If anyone has
+no approved calendar or the schedule is incomplete, it cannot confirm a gap.
+It checks only the calendars each person included. This does not book a meeting.
+
+Current and future room members can ask about common gaps with you. They may
+infer your schedule. Answers can remain in room history and reach any linked
+chat. Use **Stop sharing availability with** beside the room name to stop
+new checks. Leaving the room ends that permission even if you rejoin.
 
 Refresh runs every five minutes, including after sign-out. Stop each calendar
 separately in Room settings. This keeps the account connected. Restarting
@@ -395,6 +416,42 @@ the room, open **Room settings → Team calendar**. Choose **Share calendar in
 Timelines** and confirm on the paired terminal. All current and future room
 readers see the selected fields. **Stop sharing calendar** leaves your account
 connected. Restarting the host also stops this share.
+
+### Add an event from chat
+
+Try `/ask @mira Suggest a planning call with Sam on Monday from 9 to 10
+Vancouver time`. Use **My assistants** for a private entry or ask in a shared
+room for a team event. Everyone in the room can see the suggestion.
+
+Review the title, times and optional names below the answer. Edits use the
+UTC offsets shown, even if you change the date. Check the offsets when moving
+across a clock change. Choose **Add to room calendar** to put the event in
+**Timelines**, or **Not now** to decline it. Only the person who asked can
+decide. **Undo** on the same card removes it.
+
+The entry counts as busy when an assistant checks that room's calendar.
+It sends no invitations and leaves connected calendars alone. Checks of
+personal calendars and common gaps still use only the calendars people
+approved for them.
+
+### Copy an event to an external calendar
+
+Connect an account with the [calendar write permission](external-accounts.md)
+in **Personal settings → Connections**. On a room entry you added, expand
+**Copy to** for the account you want. Each account has its own primary
+calendar. Its readers may see the event.
+
+Leave the guest field empty for a copy without invitations. To invite people,
+enter up to ten email addresses separated by commas. The suggested names on
+the room entry stay in Simmis. Choose **Review calendar copy** and check
+the destination, title, times and every address before confirming. Use your
+password or paired terminal. Only you see the copy status on the card.
+
+A successful copy is independent. Change or cancel it at the provider.
+**Undo** in Simmis only removes the room entry. If the primary calendar is
+also displayed in Timelines, both entries may appear. If delivery is
+uncertain, check the provider. Simmis blocks another submission of this
+entry, even after a restart. A clear rejection allows a fresh review.
 
 ### Week by hour
 

@@ -383,7 +383,7 @@
                 (let [session (:token @link)
                       calendar? (= op :room-calendar)
                       location (if calendar?
-                                 [:enquiries :calendar-replies (:room x) (or (:account x) (:label x))]
+                                 [:enquiries :calendar-replies (:room x) (or (:request x) (:account x) (:label x))]
                                  [:enquiries :connection-replies (or (:room x) (get-in x [:path :room]))])]
                   (swap! state assoc-in location (cond-> {:pending true} (:discover? x) (assoc :discover? true)))
                   ((if calendar? (:calendar! transport) (:source! transport)) session x
@@ -392,7 +392,7 @@
                        (swap! state assoc-in location
                               (if (and calendar? (:discover? x))
                                 (assoc (select-keys reply [:error :choices]) :revision (:revision x) :discover? true)
-                                (select-keys reply [:error])))
+                                (select-keys reply [:error :outcome])))
                        (when (:room reply)
                          (dispatch! [:layout :open (layout/pane :room (:room reply))]))))))
                 :conversation-source

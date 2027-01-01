@@ -18,6 +18,7 @@
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.books :as books]
+            [is.simm.desktop.calendar-delivery :as calendar-delivery]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
             [is.simm.desktop.google-read :as google]
@@ -1943,6 +1944,88 @@
                   (is (nil? (:sharing (settings post ada))))
                   (is (nil? (schedule post ada)))))})))
 
+(deftest common-gaps-need-each-members-permission
+  (let [running (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" token (assoc % :command (str (random-uuid))))
+              ada (get-in (post "/observe" token {}) [:settings :personal :id])
+              invite (command {:op :add-person :name "Kim" :email "kim@example.invalid"})
+              kim (get-in invite [:receipt :id])
+              room (get-in (command {:op :create-room :title "Operations"}) [:receipt :id])
+              member! #(is (:receipt (command {:op % :room room :person kim})))
+              db (:organization @running)
+              home #(str (organization/home @db (parse-uuid %)))
+              reviews (atom [])
+              approve (fn [{:keys [review id]}] (swap! reviews conj review) id)
+              account (fn [actor] {:account actor :revision 1 :calendar "primary"
+                                   :connection {:person actor :address "private" :provider :example}})
+              now 1799020800000
+              service (calendar/service
+                        (assoc @running :wake! (fn [_]) :reviewers {ada approve kim approve} :reviewing (atom #{})
+                               :external-accounts
+                               {:personal-calendars #(vector (account %))
+                                :current (fn [target] {:subject (:person target) :revision 1})
+                                :transport (fn [{:keys [person]} _ _]
+                                             (fn [_ _]
+                                               (let [start (+ now (if (= person ada) 0 3600000))]
+                                                 {:observed now :from now :until (+ now 86400000)
+                                                  :events [{:from start :until (+ start 1800000) :title "Private"}]})))})
+                        {} nil (fn []) (constantly now))
+              setting #(get-in ((:settings service) %) [(home %) 0])
+              change (fn [actor data] ((:change! service) actor (constantly true)
+                                       (merge {:account actor :room (home actor)} data)))
+              allow #(change % {:target room :allow-gaps (:sharing (setting %))})
+              check (fn [actor handles]
+                      ((:gaps service) room actor {:from "2027-01-04T00:00Z" :until "2027-01-04T02:00Z"
+                                                   :with handles :minutes 30}))
+              shared #(check ada ["@kim"])]
+          (is (:token (post "/join" nil {:invitation (:invitation invite) :password "second member"})))
+          (with-open [_ (:service service)]
+            (let [jobs (atom [])]
+              (with-redefs [calendar/schedule! (fn [_ refresh!] (swap! jobs conj refresh!) nil)]
+                (doseq [actor [ada kim]]
+                  (is (:changed (change actor {:revision 1})))))
+              (doseq [refresh! @jobs] (refresh!)))
+            (is (:error (allow kim)))
+            (member! :add-member)
+            (is (:error (change ada {:target (home ada) :allow-gaps (:sharing (setting ada))})))
+            (is (:changed (allow ada)))
+            (is (= ["group-gaps-v1" room "Operations"] ((juxt :action :room-id :room) (last @reviews))))
+            (is (= {:status :unknown} (shared)))
+            (is (:changed (change kim {:allow-gaps (:sharing (setting kim))})))
+            (is (= {:status :unknown} (shared)))
+            (is (:changed (allow kim)))
+            (let [result (shared)]
+              (is (= [["2027-01-04T00:30:00Z" "2027-01-04T01:00:00Z"]
+                      ["2027-01-04T01:30:00Z" "2027-01-04T02:00:00Z"]] (:gaps result)))
+              (is (= #{:status :observed :gaps} (set (keys result))))
+              (is (= result (check kim ["@ada"])))
+              (is (nil? ((:events service) room {:from now :until (inc now)}))))
+            (doseq [others [["@kim" "@unknown"] ["@ada"] ["@kim" "@kim"] []]]
+              (is (= {:status :unknown} (check ada others))))
+            (with-redefs [calendar/project (constantly {:unavailable? true})]
+              (is (= {:status :unknown} (shared))))
+            (let [stop {:target room :stop-gaps (get-in (setting kim) [:gap-rooms room])}]
+              (is (:changed (change kim stop)))
+              (is (= {:status :unknown} (shared)))
+              (is (string? (:gap-grant (setting kim))))
+              (is (:changed (allow kim)))
+              (is (:error (change kim stop))))
+            (is (:changed (change kim {:stop-gaps (:gap-grant (setting kim))})))
+            (is (nil? (:gap-grant (setting kim))))
+            (is (= :complete (:status (shared))))
+            (member! :remove-member)
+            (member! :add-member)
+            (is (= {:status :unknown} (shared)))
+            (is (empty? (:gap-rooms (setting kim))))
+            (is (:changed (allow kim)))
+            (is (= :complete (:status (shared))))
+            (is (:changed (change kim {:stop (:sharing (setting kim))})))
+            (is (= {:status :unknown} (shared))))))
+      {:test-host running})))
+
 (deftest personal-calendar-belongs-to-my-assistants
   (let [running (atom nil)
         opened (promise)
@@ -1957,6 +2040,7 @@
                                            :role "admin" :name "Eve" :email "other@example.invalid"})
               eve (:token (post "/join" nil {:invitation (:invitation invite) :password "second admin"}))
               room (home post ada)
+              shared (str (random-uuid))
               scope {:op :calendar :room room}
               choices #(get-in (post "/observe" ada {}) [:settings :calendars room])
               choice #(first (choices))
@@ -2003,8 +2087,14 @@
                 (reset! listing saved)))
             (is (not (realized? opened)))
             (if (Boolean/getBoolean "simmis.test.room-mail")
-              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
-                (is (zero? exit) err)
+              (let [command #(post "/command" ada (merge {:room shared :command (str (random-uuid))} %))]
+                (is (:receipt (post "/command" ada {:op :create-room :command shared :title "Operations"})))
+                (is (:receipt (command {:op :add-member :person (get-in invite [:receipt :id])})))
+                (is (:receipt (command {:op :add-agent :basis 0 :handle "mira" :name "Mira"
+                                        :persona "secretary" :policy "contextual"})))
+                (is (:receipt (command {:op :set-room-model :basis 0 :route "rehearsal"})))
+                (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "private")]
+                  (is (zero? exit) err))
                 (is (nil? (view post ada scope))))
               (do (is (:changed (post "/room-calendar" ada start)))
                   (is (some? (deref opened 5000 nil)))
@@ -4380,3 +4470,154 @@
   (let [result (t/run-tests 'is.simm.desktop.server-test 'is.simm.desktop.room-calendar-test 'is.simm.desktop.drive-import-test 'is.simm.desktop.live-test 'is.simm.desktop.camera-test
                              'is.simm.desktop.link-card-test)]
     (System/exit (if (t/successful? result) 0 1))))
+
+(deftest calendar-copy-needs-its-own-decision
+  (let [running (atom nil)
+        sent (atom [])
+        transport (atom (constantly :created))
+        opened (atom nil)
+        event {:title "Budget" :from "2027-01-04T09:00-08:00" :until "2027-01-04T09:30-08:00"}
+        login #(:token (% "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+        original (atom nil)]
+    (with-server
+      (fn [post port]
+        (let [ada (login post)
+              actor (get-in (post "/observe" ada {}) [:settings :personal :id])
+              room (str (random-uuid))
+              command #(post "/command" ada (merge {:room room :command (str (random-uuid))} %))
+              accounts #(get-in (post "/observe" ada {}) [:settings :personal :external-accounts])
+              send! #(post "/room-calendar" ada %)
+              observe #(post "/observe" ada {:rooms [room]})
+              connect! (fn []
+                         (let [id (:id (first (filter :add? (accounts))))
+                               [headers body] (proxy-request port "/connections"
+                                                (str "Origin: https://desk.invalid\r\nAuthorization: Bearer " ada)
+                                                {:action :connect :id id :address "work@example.invalid" :confirm "correct horse"})
+                               cookie (second (re-find #"(__Host-simmis-connections=[a-f0-9-]+);" headers))]
+                           (is (str/includes? (first (proxy-request port
+                                                      (str "/connections/callback/example?" (:url (edn/read-string body)))
+                                                      (str "Cookie: " cookie) nil)) "/connections/connected"))
+                           (first (filter :revision (accounts)))))]
+          (is (:receipt (post "/command" ada {:op :create-room :command room :title "Operations"})))
+          (let [{:keys [id revision]} (connect!)
+                state (:state ((:lookup @running) room))
+                ;; Stand in for the published assistant response. Use real
+                ;; room decisions, connector callbacks and private storage.
+                add! (fn []
+                       (let [request (str (random-uuid)) run (str (random-uuid))
+                             _ (command {:op :post :text "Review the time."})
+                             message (:id (last (get-in (observe) [:loaded room :chat])))]
+                         (swap! state #(-> %
+                                         (assoc-in [:trigger-run message] run)
+                                         (assoc-in [:turns run] {:run run :response message :actor actor
+                                                                 :published? true :status :completed})
+                                         (requests/admit run [{:id request :event event}])))
+                         (is (:receipt (command {:op :answer-request :request request :answer "do"
+                                                 :event (assoc event :people "Sam and Kim")})))
+                         {:action :copy-event :room room :request request :account id :revision revision
+                          :guests ["sam@example.invalid"] :event event :confirm "correct horse"}))
+                data (add!)
+                outcome #(get-in (observe) [:settings :personal :calendar-copies (:request %) :outcome])]
+            (reset! original data)
+            (is (nil? (outcome data)))
+            (is (= :login (:error (send! (dissoc data :confirm)))))
+            (doseq [bad [(assoc data :revision (str (random-uuid)))
+                         (assoc data :account (str (random-uuid)))
+                         (assoc data :room (str (random-uuid)))
+                         (assoc data :guests ["Sam"])
+                         (assoc data :guests ["sam@example.invalid" "SAM@example.invalid"])
+                         (assoc data :guests (vec (for [n (range 11)] (str n "@example.invalid"))))
+                         (assoc data :calendar "another")
+                         (assoc-in data [:event :title] "Changed")]]
+              (is (:error (send! bad))))
+            (is (empty? @sent))
+            (if (Boolean/getBoolean "simmis.test.room-mail")
+              (let [{:keys [exit err]} (shell/sh "node" "test/workspace/calendar.cjs" (str port) "" room "copy")]
+                (is (zero? exit) err))
+              (is (= :created (:outcome (send! data)))))
+            (is (= :created (outcome data)))
+            (is (= (assoc event :guests (:guests data)) (dissoc (first @sent) :id)))
+            (is (not (str/includes? (pr-str (observe)) "sam@example.invalid")))
+            (is (not (str/includes? (pr-str (command {:op :workspace})) "work@example.invalid")))
+            (is (:error (send! (assoc data :guests []))))
+            (is (= 1 (count @sent)))
+            (let [lost (add!)]
+              (reset! transport (fn [_] (throw (java.io.IOException. "ack lost"))))
+              (is (= :unknown (:outcome (send! lost))))
+              (is (:error (send! lost)))
+              (is (= :unknown (outcome lost)))
+              (is (= 2 (count @sent))))
+            (let [cancel (add!)]
+              (reset! opened #(command {:op :answer-request :request (:request cancel) :answer "undo"}))
+              (is (:error (send! cancel)))
+              (is (= 2 (count @sent)))
+              (reset! opened nil))
+            (let [empty-copy (assoc (add!) :guests [])]
+              (reset! transport (constantly :rejected))
+              (is (= :rejected (:outcome (send! empty-copy))))
+              (reset! transport (constantly :created))
+              (is (= :created (:outcome (send! empty-copy))))
+              (is (= [] (:guests (last @sent))))
+              (is (= 4 (count @sent)))))))
+      {:test-host running :origin "https://desk.invalid" :authority "desk.invalid"
+       :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+       :organization-id (random-uuid)
+       :again (fn [post _]
+                (let [ada (login post)]
+                  (is (:error (post "/room-calendar" ada @original)))
+                  (is (= 4 (count @sent)))))
+       :account-setup
+       (fn [conn]
+         (let [base {:person (str (:id (organization/account @conn "ada@example.invalid")))
+                     :provider :example :permission :calendar-write :label "Example" :description "Create events"}]
+           [(assoc base :for-address
+                   (fn [address]
+                     (merge base
+                       {:address address :binding 1 :callback-state identity
+                        :begin (fn [_ state] {:url state})
+                        :complete! (fn [& _] {:subject address :credential "private"})
+                        :open! (fn [_ _]
+                                 (when-let [f @opened] (f))
+                                 {:subject address
+                                  :transport (fn [entry] (swap! sent conj entry) (@transport entry))})})))]))})))
+
+(deftest calendar-review-binds-the-guests-and-the-account
+  (let [owner (random-uuid) room (random-uuid) actor (str owner)
+        config {:store {:backend :memory :id (random-uuid)} :schema-flexibility :write}
+        root (.toFile (Files/createTempDirectory "calendar-review" (make-array FileAttribute 0)))
+        entry {:title "Planning" :from "2027-02-04T12:00Z" :until "2027-02-04T12:45Z"}
+        data {:room (str room) :request (str (random-uuid)) :action :copy-event :event entry
+              :account (str (random-uuid)) :revision (str (random-uuid))
+              :guests ["kim@example.invalid"] :confirm "unused"}
+        state (atom {:requests {(:request data) {:event entry :by actor :status :done}}})
+        target (atom {:subject "verified" :address "work@example.invalid" :provider :example})
+        sent (atom [])]
+    (try
+      (with-mail-organization config owner room
+        (fn [host _]
+          (let [host (assoc host :private-root root :organization-id (random-uuid) :wake! identity
+                            :credential-key (javax.crypto.spec.SecretKeySpec. (byte-array 32) "AES")
+                            :lookup (constantly {:state state})
+                            :external-accounts {:calendar-writer (fn [& _] @target)
+                                                :transport (fn [& _] (fn [e] (swap! sent conj e) :created))})
+                copy! (fn [review] (calendar-delivery/change! (assoc-in host [:reviewers actor] review)
+                                                             actor (constantly true) data))]
+            (is (= :declined (:error (copy! (constantly "no")))))
+            (is (= :changed (:error (copy! (fn [{:keys [review id]}]
+                                             (is (= (merge entry {:action "calendar-copy-v1" :room (str room)
+                                                                  :guests (:guests data) :provider :example
+                                                                  :address "work@example.invalid"}) review))
+                                             (swap! target assoc :subject "replacement")
+                                             id)))))
+            (is (empty? @sent))
+            (let [held (promise) finish (promise)
+                  slow (future (copy! (fn [{:keys [id]}] (deliver held true) (deref finish 5000 nil) id)))]
+              (try
+                (is (deref held 5000 nil))
+                (is (:error (copy! :id)))
+                (finally (deliver finish true)))
+              (is (= :created (:outcome (deref slow 5000 nil))))
+              (is (:error (copy! :id)))
+              (is (= 1 (count @sent)))))))
+      (finally (d/delete-database config)
+               (doseq [file (reverse (file-seq root))] (io/delete-file file true))))))

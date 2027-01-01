@@ -19,6 +19,7 @@
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.google-calendar :as google-calendar]
+            [is.simm.desktop.calendar-delivery :as calendar-delivery]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.connectors :as connectors]
             [is.simm.desktop.file-import :as file-import]
@@ -370,6 +371,13 @@
                   closed? (:closed? delivery)]
               [id [closed? @closed? edit]])))))
 
+(defn- render-snapshot [host actor snapshot]
+  ;; Receipt lookup needs the viewer's rendered cards, before compaction.
+  (let [{:keys [loaded pages] :as view} (update snapshot :loaded update-vals ops/render-workspace)
+        copies (calendar-delivery/copies host actor
+                 (concat loaded (for [[_ {:keys [request data]}] pages] [(:room request) data])))]
+    (cond-> view copies (assoc-in [:settings :personal :calendar-copies] copies))))
+
 (defn- snapshot [host actor data cursor {:keys [controlled room-pages external access]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
@@ -687,6 +695,8 @@
       (respond (if-let [change! (get-in host [(if (= uri "/file-import") :imports :mirrors) :change!])]
                  (change! signed-in #(= signed-in (:actor (active host token))) data)
                  {:error :denied}))
+      (and (= uri "/room-calendar") (= :copy-event (:action data)))
+      (respond (calendar-delivery/change! host signed-in #(= signed-in (:actor (active host token))) data))
       (= uri "/room-calendar")
       (respond (if-let [change! (get-in host [:calendars :change!])]
                  (change! signed-in #(= signed-in (:actor (active host token))) data)
@@ -746,7 +756,7 @@
                                          (vreset! cut (version))
                                          (snapshot prepared actor data cursor @cut)))]
                           (channel/compact signed-in (:view-heads data)
-                                           (when result (update result :loaded update-vals ops/render-workspace))))))
+                                           (when result (render-snapshot host signed-in result))))))
                 (finally (.release readers))))
             (finally (.release observers)))))
       (= uri "/transcribe")

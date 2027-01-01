@@ -190,3 +190,75 @@
         (is (str/includes? (str @seen) ":complete"))
         (is (str/includes? (str @seen) "2027-01-04T09:00-05:00"))
         (is (str/includes? (str @seen) "2027-01-05T12:00-05:00"))))))
+
+(deftest group-check-includes-the-requester
+  (with-team
+    (fn [{:keys [host room sam kim change! ask!]}]
+      (change! sam {:ask "room"})
+      (let [calls (atom [])
+            request {:from "2027-01-04T17:00Z" :until "2027-01-04T20:00Z" :minutes 30}]
+        (reset! (:calendar-gaps host)
+                (fn [id person input]
+                  (swap! calls conj [id person (:with input)])
+                  {:status :unknown}))
+        (scripted/with-model*
+          (fn [{:keys [step]}]
+            (case step
+              0 (scripted/tool-call "simmis_calendar_gaps" (assoc request :scope "group" :with ["@sam"]) 0)
+              1 (scripted/tool-call "simmis_calendar_gaps" (assoc request :scope "group") 0)
+              2 (scripted/tool-call "simmis_calendar_gaps" (assoc request :with ["@sam"]) 0)
+              "Done"))
+          #(ask! kim "Find half an hour with @sam"))
+        (is (= [[room kim ["@sam"]]] @calls))))))
+
+(deftest a-scheduling-suggestion-needs-its-requester
+  (with-team
+    (fn [{:keys [host room sam kim change! ask!]}]
+      (change! sam {:ask "room"})
+      (let [event {:title "Planning" :people "Sam and Kim"
+                   :from "2027-01-04T09:00-08:00" :until "2027-01-04T10:00-08:00"}
+            edited (assoc event :title "Budget" :until "2027-01-04T09:30-08:00")
+            read-card #(-> (ops/invoke! host % :workspace {:room room}) :chat last :requests first)
+            events #(get-in (ops/invoke! host sam :calendar {:room room :date %}) [:schedule :events])
+            result (atom nil)]
+        (scripted/with-model*
+          (fn [{:keys [step results]}]
+            (case step
+              0 (scripted/tool-call "simmis_suggest_event" (assoc event :room room) 0)
+              1 (scripted/tool-call "simmis_suggest_event" (assoc event :from "2027-01-04T09:00") 0)
+              (2 3) (scripted/tool-call "simmis_suggest_event" event 0)
+              (do (reset! result results) "Please review.")))
+          #(is (= :completed (:status (ask! kim "Suggest planning")))))
+        (is (every? #(str/includes? % "refused") (take 2 @result)))
+        (is (= 1 (count (:requests (last (:chat (ops/invoke! host kim :workspace {:room room})))))))
+        (is (= [true :open event] ((juxt :mine? :status :event) (read-card kim))))
+        (is (false? (:mine? (read-card sam))))
+        (is (empty? (events "2027-01-04")))
+        (let [id (:id (read-card kim))
+              cmd {:request id :room room :command (c/id) :answer "do" :event edited}
+              decide #(ops/invoke! host %1 :answer-request %2)]
+          (is (= :denied (:error (decide sam cmd))))
+          (is (= :invalid (:error (decide kim (dissoc cmd :event)))))
+          (is (= :invalid (:error (decide kim (assoc cmd :answer "always")))))
+          (is (= :invalid (:error (decide kim (assoc-in cmd [:event :until] (:from event))))))
+          (let [done (decide kim cmd)]
+            (is (:receipt done) done)
+            (is (= done (decide kim cmd)))
+            (is (= :conflict (:error (decide kim (assoc cmd :event event))))))
+          (is (= [:done edited] ((juxt :status :event) (read-card sam))))
+          (is (= ["Budget"] (mapv :title (events "2027-01-04"))))
+          (is (empty? (events "2027-01-05")))
+          (is (= :decided (:error (decide kim (assoc cmd :command (c/id))))))
+          (scripted/with-model*
+            (fn [{:keys [step results]}]
+              (if (zero? step)
+                (scripted/tool-call "simmis_calendar_gaps"
+                                    {:from "2027-01-04T17:00Z" :until "2027-01-04T18:00Z" :minutes 30} 0)
+                (do (reset! result (first results)) "Checked.")))
+            #(ask! sam "Check the room calendar"))
+          (is (str/includes? @result "17:30:00Z"))
+          (is (not (str/includes? @result "Budget")))
+          (let [undo (-> cmd (dissoc :event) (assoc :command (c/id) :answer "undo"))]
+            (is (= :denied (:error (decide sam undo))))
+            (is (:receipt (decide kim undo)))
+            (is (empty? (events "2027-01-04")))))))))

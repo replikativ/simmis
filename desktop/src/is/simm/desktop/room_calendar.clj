@@ -125,6 +125,22 @@
   (try (org/room-audience db (parse-uuid owner) (parse-uuid room) :members)
        (catch clojure.lang.ExceptionInfo _ nil)))
 
+(defn- member-version [db actor room]
+  (let [person (parse-uuid actor)
+        target (when (string? room) (parse-uuid room))]
+    (when (and target (= room (str target)) (not= target (org/home db person))
+               (org/can? db person :read [:room target]))
+      (org/room-version db person target))))
+
+(defn- room-grant [db actor state room]
+  ;; Losing access ends a grant even if the person is later added again.
+  (when-let [{:keys [id version]} (get-in state [:gap-rooms room])]
+    (when (= version (member-version db actor room)) id)))
+
+(defn- room-grants [db actor state]
+  (into {} (keep (fn [room] (when-let [id (room-grant db actor state room)] [room id])))
+        (keys (:gap-rooms state))))
+
 (defn- schedule! [^ScheduledExecutorService workers refresh!]
   (.scheduleWithFixedDelay workers ^Runnable refresh! 0 300 TimeUnit/SECONDS))
 
@@ -220,12 +236,14 @@
                                 :password? (not (contains? (:reviewers host) actor))}
                                (when calendar-list?
                                  {:calendar-list? true
-                                  :additional (mapv (fn [{:keys [selection id snapshot gap-grant]}]
+                                  :additional (mapv (fn [{:keys [selection id snapshot gap-grant] :as extra}]
                                                       (assoc (select-keys selection [:choice :source-key :name])
-                                                             :sharing id :observed (:observed snapshot) :gap-grant gap-grant))
+                                                             :sharing id :observed (:observed snapshot) :gap-grant gap-grant
+                                                             :gap-rooms (room-grants @organization actor extra)))
                                                     (additional room actor account))})
                                (select-keys connection [:address :provider])
                                (when state {:sharing (:id state) :gap-grant (:gap-grant state)
+                                            :gap-rooms (room-grants @organization actor state)
                                             :observed (get-in state [:snapshot :observed])})))
                       (for [room (keys selections)
                             [_ label :as path] (team-paths room)
@@ -292,32 +310,47 @@
                                                       :action "personal-calendar-v1" :room-id room
                                                       :calendar (:calendar selection) :label (:label selection))}))))]
                 (review/personal! host actor confirm prepare! #(start! path (:approval %) (:selection %)))))
-            (allow-gaps! [actor live? path sharing confirm]
+            (allow-gaps! [actor live? path sharing target confirm]
               (review/personal! host actor confirm
                 (fn []
-                  (when-let [{:keys [id selection approval gap-grant]} (current path)]
-                    (when (and (live?) (:private? selection) (= id sharing) (nil? gap-grant))
-                      {:sharing id :approval approval
-                       :display (merge (select-keys (:connection selection) [:address :provider])
-                                       (select-keys selection [:calendar :label])
-                                       {:action "personal-gaps-v1" :room-id (first path)})})))
-                (fn [_]
-                  (swap! states assoc-in (conj path :gap-grant) (str (random-uuid)))
+                  (when-let [{:keys [id selection approval gap-grant] :as state} (current path)]
+                    (let [db @organization
+                          version (when target (member-version db actor target))]
+                      (when (and (live?) (:private? selection) (= id sharing)
+                                 (if target
+                                   (and version (not (room-grant db actor state target)))
+                                   (nil? gap-grant)))
+                        {:sharing id :approval approval :version version
+                         :display (merge (select-keys (:connection selection) [:address :provider])
+                                         (select-keys selection [:calendar :label])
+                                         (if target
+                                           {:action "group-gaps-v1" :room-id target
+                                            :room (org/title db (parse-uuid target))}
+                                           {:action "personal-gaps-v1" :room-id (first path)}))}))))
+                (fn [{:keys [version]}]
+                  (let [id (str (random-uuid))]
+                    (if target
+                      (swap! states assoc-in (into path [:gap-rooms target]) {:id id :version version})
+                      (swap! states assoc-in (conj path :gap-grant) id)))
                   (notify! path)
                   {:changed true})))
-            (personal-change! [actor live? {:keys [room account choice stop discover? allow-gaps stop-gaps] :as data}]
+            (personal-change! [actor live? {:keys [room account choice stop discover? allow-gaps stop-gaps target] :as data}]
               (let [fields (set (keys (dissoc data :confirm)))
+                    gap-fields (cond-> #{:room :account} choice (conj :choice) (string? target) (conj :target))
                     path [room (cond-> [actor account] choice (conj choice))]]
                 (cond
-                  (and (string? allow-gaps)
-                       (= (cond-> #{:room :account :allow-gaps} choice (conj :choice)) fields))
-                  (allow-gaps! actor live? path allow-gaps (:confirm data))
-                  (and (string? stop-gaps)
-                       (= (cond-> #{:room :account :stop-gaps} choice (conj :choice)) (set (keys data))))
+                  (and (string? allow-gaps) (= (conj gap-fields :allow-gaps) fields))
+                  (allow-gaps! actor live? path allow-gaps target (:confirm data))
+                  (and (string? stop-gaps) (= (conj gap-fields :stop-gaps) (set (keys data))))
                   (locking fence
-                    (if (and (live?) (= stop-gaps (:gap-grant (current path))))
-                      (do (swap! states update-in path dissoc :gap-grant) (notify! path) {:changed true})
-                      {:error :changed}))
+                    (let [state (current path)]
+                      (if (and (live?) (= stop-gaps (if target (get-in state [:gap-rooms target :id]) (:gap-grant state))))
+                        (do (if target
+                              (swap! states update-in (conj path :gap-rooms) dissoc target)
+                              (swap! states update-in path dissoc :gap-grant))
+                            (notify! path)
+                            {:changed true})
+                        {:error :changed})))
                   (and stop (= (cond-> #{:room :account :stop} choice (conj :choice)) (set (keys data))))
                   (locking fence
                     (if (and (live?) (= stop (:id (current path))))
@@ -359,16 +392,30 @@
                        (cond-> (project (:snapshot state) interval at)
                          (get-in state [:selection :source-key])
                          (assoc :source-key (get-in state [:selection :source-key])))])))))
+            (private-sources [actor target interval at]
+              ;; Only time ranges enter the common projection. Never mix
+              ;; a person's own permission with a grant for a shared room.
+              (let [home (str (org/home @organization (parse-uuid actor)))]
+                (for [[_ k :as path] (paths home)
+                      :when (and (vector? k) (= actor (first k)))
+                      :let [state (current path)]
+                      :when (if target (room-grant @organization actor state target) (:gap-grant state))]
+                  [(:id state) (update (project (:snapshot state) interval at) :events
+                                       #(mapv (fn [event] (select-keys event [:from :until :all-day?])) %))])))
             (personal-times [actor room interval]
-              ;; No team sources or desktop event metadata in this projection.
               (when (= room (str (org/home @organization (parse-uuid actor))))
-                (let [at (now)]
-                  (combine :calendar-label
-                    (for [[_ k :as path] (paths room)
-                          :when (and (vector? k) (= actor (first k)))
-                          :let [state (current path)] :when (:gap-grant state)]
-                      [(:id state) (update (project (:snapshot state) interval at) :events
-                                           #(mapv (fn [event] (select-keys event [:from :until :all-day?])) %))])))))
+                (combine :calendar-label (private-sources actor nil interval (now)))))
+            (group-times [actor room handles interval]
+              (let [db @organization]
+                (when (member-version db actor room)
+                  (let [members (into {} (map (fn [{:keys [id handle]}] [(str "@" handle) (str id)]))
+                                      (org/room-people db (parse-uuid room)))
+                        people (into [actor] (map members) handles)
+                        at (now)]
+                    (when (and (seq handles) (every? some? people) (apply distinct? people))
+                      (let [sources (mapv #(private-sources % room interval at) people)]
+                        (when (every? seq sources)
+                          (combine :calendar-label (apply concat sources)))))))))
             (visible [path]
               (when-let [{:keys [id snapshot]} (current path)]
                 [id (when (fresh? snapshot (now)) snapshot)]))]
@@ -384,7 +431,14 @@
        :events (partial events nil)
        :gaps (fn [room person request]
                (locking fence
-                 (let [read (if person (partial personal-times person room) (partial events nil room))
+                 (let [read (cond
+                              (:with request) (partial group-times person room (:with request))
+                              person (partial personal-times person room)
+                              :else (fn [interval]
+                                      (let [external (events nil room interval)
+                                            entries (when-let [lookup (:lookup host)] (some-> (lookup room) :state deref :appointments))]
+                                        (period/room-schedule entries interval
+                                          (or external (when (seq entries) {:observed (now)}))))))
                        result (period/calendar-gaps request read #(fresh? % (now)))]
                    (if (and person (> (count (:gaps result)) 5))
                      (assoc result :gaps (vec (take 5 (:gaps result))) :more? true)

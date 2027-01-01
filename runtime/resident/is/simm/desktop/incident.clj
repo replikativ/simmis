@@ -7,7 +7,7 @@
   #{:restore :prepare :hire :checkpoint :handover :request :reply :post :acknowledge
     :provider :tool :execute :record :publish :settle :evaluate :proposal :discard :schedule
     :evidence :receipt :record-result :usage :unknown
-    :connect :callback :connection-check :disconnect
+    :connect :callback :connection-check :disconnect :calendar-copy
     :mirror-remove :mirror-export :mirror-copy :mirror-schedule-start :mirror-schedule-stop
     :mirror-browse :mirror-select :mirror-preview :mirror-refresh :mirror-scheduled
     :mirror-propose :mirror-publish :mirror-manual :mirror-resolve :mirror-download
