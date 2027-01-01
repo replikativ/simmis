@@ -9,7 +9,8 @@
             [is.simm.desktop.room-calendar :as room-calendar]
             [is.simm.desktop.room-connections :as connections]
             [is.simm.desktop.sync.channel :as channel])
-  (:import [java.util.concurrent Semaphore TimeUnit]))
+  (:import [java.lang.ref WeakReference]
+           [java.util.concurrent Semaphore TimeUnit]))
 
 (defn pool []
   (let [workers 8 capacity 128
@@ -147,17 +148,20 @@
       (assoc :activity (let [{:keys [op] :as request} (:activity data)]
                          {:request request :data (ops/invoke! (if (= op :calendar) calendar-host host) actor op (dissoc request :op))})))))
 
-(defn version [{:keys [organization calendars] :as host} actor request]
+(defn- current-version [{:keys [organization calendars] :as host} actor request known-access]
   (cond-> {:directory (ops/directory-version host)
-           :access (some->> actor parse-uuid (organization/access-revision @organization))}
+           :access (or known-access (some->> actor parse-uuid (organization/access-revision @organization)))}
     (and calendars (#{:calendar :calendar-overview} (:op request)))
     (assoc :schedule (let [version! (:version calendars)]
                        (if (= :calendar-overview (:op request))
                          (mapv version! (when (vector? (:rooms request)) (:rooms request)))
                          (version! (:room request)))))))
 
-(defn- basis [host actor data]
-  (assoc (version host actor (:activity data))
+(defn version [host actor request]
+  (current-version host actor request nil))
+
+(defn- basis [host actor data known-access]
+  (assoc (current-version host actor (:activity data) known-access)
          :chats (ops/room-versions host actor (timeline-rooms data))
          :mirror-grants (when-let [items (get-in host [:external-accounts :selections])]
                           (mapv (juxt :id :revision) (items actor)))
@@ -170,24 +174,28 @@
   (if-let [live (session)]
     (let [directory (ops/prepare-directory (assoc host ::ops/roster (:roster live)) actor)]
       (locking (:fence host)
-        (if (= actor (:actor (session)))
-          (let [cut (basis host actor data)
+        (cond
+          (not= actor (:actor (session))) {:error :expired}
+          (not (identical? (:db directory) @(:organization host))) {:retry true}
+          :else
+          (let [cut (basis host actor data (:access directory))
                 {:keys [pending bases]} (ops/capture-bases host (:chats cut))]
             (if pending
               {:pending pending}
               {:cut cut
+               :organization (WeakReference. (:db directory))
+               :contacts (select-keys directory [:people :members])
                :view (snapshot (assoc host ::ops/prepared directory ::ops/bases bases)
-                               actor data cursor cut)}))
-          {:error :expired})))
+                               actor data cursor cut)})))))
     {:error :expired}))
 
 (def ^:private schedule-path [:activity :data :schedule])
 
 (defn- prepare [host actor data cursor session encode]
-  (let [{:keys [cut view] :as attempt} (capture host actor data cursor session)]
+  (let [{:keys [cut view contacts organization] :as attempt} (capture host actor data cursor session)]
     (if-not view
       attempt
-      (let [reply (-> (channel/compact actor (:view-heads data) (render-snapshot host actor view))
+      (let [reply (-> (channel/compact actor (:view-heads data) (render-snapshot host actor view) contacts)
                       (room-calendar/at-delivery schedule-path (System/currentTimeMillis)))
             observed (get-in reply (conj schedule-path :observed))]
         {:packet (encode reply)
@@ -195,7 +203,12 @@
                    (locking (:fence host)
                      (cond
                        (not= actor (:actor (session))) :expired
-                       (not= cut (basis host actor data)) :changed
+                       ;; Do not retain an old DB across handoff. Even an
+                       ;; unrelated commit requires a live access check.
+                       (not= cut (basis host actor data
+                                        (when (and organization
+                                                   (identical? @(:organization host) (.get ^WeakReference organization)))
+                                          (:access cut)))) :changed
                        (room-calendar/expired? {:observed observed} (System/currentTimeMillis)) :changed
                        :else :ok)))}))))
 
@@ -208,13 +221,14 @@
   (loop []
     (if-not (and (pos? (remaining deadline)) (.tryAcquire readers (remaining deadline) TimeUnit/MILLISECONDS))
       {:error :busy}
-      (let [{:keys [pending] :as result} (try (attempt) (finally (.release readers)))]
-        (if-not pending
-          result
-          (let [ms (remaining deadline)]
-            (if (and (pos? ms) (deref pending ms false))
-              (recur)
-              {:error :busy})))))))
+      (let [{:keys [pending retry] :as result} (try (attempt) (finally (.release readers)))]
+        (cond
+          retry (recur)
+          (nil? pending) result
+          :else (let [ms (remaining deadline)]
+                  (if (and (pos? ms) (deref pending ms false))
+                    (recur)
+                    {:error :busy})))))))
 
 (defn observe!
   "One bounded request. Call check! at the last controlled handoff, including

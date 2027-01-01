@@ -1001,6 +1001,13 @@
   [conn id]
   (:party/display-name (person @conn (when (string? id) (parse-uuid id)))))
 
+(defn room-owner
+  "The active member who owns this room. Reading the owner should cost
+   the same for a private room and one with thousands of members."
+  [db id]
+  (when-let [owner (:party/id (:room/owner (room db id)))]
+    (when (can? db owner :manage [:room id]) owner)))
+
 (defn room-people
   "The people in one room, by name."
   [db id]

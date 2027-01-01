@@ -17,7 +17,7 @@
    ;; Whether a particular agent answers this person is `asks?`.
    :ask :contribute})
 
-(defn- open? [{:keys [delivery]}] (not (some-> delivery :closed? deref)))
+(defn open? [{:keys [delivery]}] (not (some-> delivery :closed? deref)))
 
 (defn can? [{:keys [organization room-id] :as desk} actor action]
   (let [actor (id actor)]
@@ -59,7 +59,8 @@
 (defn members [{:keys [organization room-id]}]
   (members-at @organization room-id))
 
-(defn owner [desk] (some #(when (= :owner (:role %)) (:actor %)) (members desk)))
+(defn owner [{:keys [organization room-id]}]
+  (some-> (organization/room-owner @organization (id room-id)) str))
 
 (defn describe
   "A room with the names it currently shows. Take a new one for each request."

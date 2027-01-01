@@ -437,6 +437,9 @@
               restored (observation/restore (observation/remember full) retained)]
           (is (get-in retained [:directory :retain]))
           (is (get-in retained [:loaded a :chat :retain]))
+          (doseq [path [[:settings :people] [:loaded a :people] [:loaded a :members]]]
+            (is (string? (:retain (get-in retained path))))
+            (is (= (get-in full path) (get-in restored path))))
           (is (= (select-keys full [:directory :loaded]) (select-keys restored [:directory :loaded])))
           (is (nil? (:view-heads (read! a))))
           (with-redefs [conversation/capture-latest (fn [& _] (throw (ex-info "inactive pane" {})))]
@@ -567,6 +570,9 @@
               fresh (post "/observe" token {:rooms [room] :view-heads (:view-heads initial)})]
           (is (= :changed (:error reply)))
           (is (vector? (:directory fresh)))
+          (is (vector? (get-in fresh [:settings :people])))
+          (is (vector? (get-in fresh [:loaded room :members])))
+          (is (contains? (get-in fresh [:loaded room :people]) actor))
           (is (vector? (get-in fresh [:loaded room :chat]))))
         ;; A captured page cannot be sent to a member removed and re-added
         ;; while the page is being rendered, even if its text is unchanged.
@@ -575,7 +581,16 @@
                                        (is (:receipt (command :add-member scope)))))]
           (is (= :changed (:error reply)))
           (is (nil? (:loaded reply))))
-        (let [r (during #(is (:receipt (command :remove-member scope))))]
+        ;; Superseded directory preparation must start over outside admission.
+        (let [prepare operations/prepare-directory
+              held (atom [])
+              r (with-redefs [operations/prepare-directory
+                              (fn [host who]
+                                (when (= actor who) (swap! held conj (Thread/holdsLock (:fence host))))
+                                (prepare host who))]
+                  (during #(is (:receipt (command :remove-member scope)))))]
+          (is (<= 2 (count @held)))
+          (is (not-any? true? @held))
           (is (= 200 (:status r)))
           (is (nil? (get-in r [:loaded room])))
           (is (not (str/includes? (pr-str r) "Private after removal"))))

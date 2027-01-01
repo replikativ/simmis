@@ -56,6 +56,58 @@
       (is (= :changed (:error (observation/restore prior
                                 (assoc same :browsers {"p" {:request {} :data {:unchanged? true}}}))))))))
 
+(deftest public-roster-sections
+  (let [visible {:directory [{:id "a" :members [{:actor "j"}]}]
+                 :membership-revision 3
+                 :settings {:people [{:id "j"}] :personal {:credit 42}}
+                 :loaded {"a" {:people {"j" "Jo"} :members [{:actor "j" :active true}]
+                               :chat [] :models {:budget 25}}}
+                 :browsers {}}
+        initial (channel/compact "j" {} visible)
+        prior (observation/remember initial)
+        heads (:view-heads initial)
+        packet #(channel/compact "j" heads %)
+        unchanged (packet visible)
+        members [:loaded "a" :members]
+        names [:loaded "a" :people]
+        joined [:settings :people]]
+    (is (not (re-find #"credit|budget" (pr-str prior))))
+    (doseq [path [members names joined]]
+      (is (string? (:retain (get-in unchanged path))))
+      (is (= :changed (:error (observation/restore (update prior :roster dissoc path) unchanged))))
+      (is (= :changed (:error (observation/restore (assoc-in prior (into [:view-heads] path) "other") unchanged))))
+      (doseq [full [(channel/compact "another" heads visible)
+                    (packet (update visible :membership-revision inc))]]
+        (is (= (get-in visible path) (get-in full path)))))
+    (doseq [[path value] [[members []] [names {"j" "New name"}] [joined []]
+                          [[:settings :personal] {}] [[:loaded "a" :models] nil]]]
+      (let [updated (assoc-in visible path value)
+            sent (packet updated)]
+        (is (= value (get-in sent path)))
+        (is (= updated (dissoc (observation/restore prior sent) :view-heads)))))
+    (let [gone (observation/restore prior (packet (assoc visible :loaded {} :settings {} :directory [])))]
+      (is (= {} (:loaded gone)))
+      (is (= {[:directory] []} (:roster (observation/remember gone)))))
+    ;; Reusing prepared public fields is safe only for those exact values.
+    (let [prepared {:people {:joined (get-in visible joined) :names (get-in visible names)
+                             :digests {:joined "joined" :names "names"}}
+                    :members {"a" {:active (get-in visible members)
+                                   :directory (get-in visible [:directory 0 :members])
+                                   :digests {:active "active" :directory "directory"}}}}
+          basis (:view-heads (channel/compact "j" {} visible prepared))
+          updated (-> visible
+                      (assoc-in joined [])
+                      (assoc-in names {"j" "Renamed"})
+                      (assoc-in members [])
+                      (assoc-in [:directory 0 :members] []))
+          sent (channel/compact "j" basis updated prepared)]
+      (doseq [path (observation/roster-paths updated)]
+        (is (= (get-in updated path) (get-in sent path)))))
+    ;; A retained list is valid only at its own path, even between two
+    ;; rooms whose current member lists happen to be identical.
+    (let [other (assoc visible :loaded {"b" (get-in visible [:loaded "a"])})]
+      (is (= (:loaded other) (:loaded (packet other)))))))
+
 (deftest independent-projection-bases
   (let [slot (atom nil)
         old (Object.) current (Object.)

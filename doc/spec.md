@@ -87,8 +87,10 @@ added there.
 * **R1** One function, `organization/can?`, says how people, rooms and Memories are related, and who
   may do what because of it. It denies what it does not know. Everything else that checks can only take
   away from its answer. A membership lookup must match both the room and the person at the same
-  database value. `organization_test/every-principal-action-and-resource`
-  `organization_test/membership-agrees-with-the-room-at-each-value`
+  database value. Looking up one owner follows the room's owner reference and checks
+  management rights at that value. A suspended owner cannot act.
+  `organization_test/every-principal-action-and-resource`
+  `organization_test/membership-agrees-with-the-room-at-each-value`, `organization_test/owner-at-each-value`
 * **R2** Admins manage people. This gives them no way into a room or Memory.
   `organization_test/admins-cannot-reach-private-content`
 * **R3** One reaches a Memory by owning it, or in a room that has it attached to read, to
@@ -1421,9 +1423,14 @@ What makes a simulation something that others can build on:
   Private calendar delivery receipts are joined to the viewer's rendered cards before
   compaction. Direct operations keep their synchronous path. Readers can use an open
   Memory while another opens. Preparation reads book titles once per visible open Memory.
-  A cold open or changed organization requires a read at admission. A newly created book
-  can appear on the next refresh. The desktop requests at most three visible rooms.
-  The server checks the prepared directory against the organization at admission.
+  A cold open can still require a read at admission. A newly created book can appear
+  on the next refresh. The desktop requests at most three visible rooms.
+  If the organization value changed during preparation, the desktop reader releases
+  admission and its rendering slot and prepares again within the same deadline.
+  At that exact value it can reuse the catalog's management decisions and the viewer's
+  access revision. Handoff checks the session and room delivery owners again. It recomputes
+  access at a different organization value, even if the directory version is unchanged.
+  A queued handoff keeps only a weak reference to the organization value.
   A workspace reads the published room journal position before taking the room database
   value. Slots are contiguous and the writer publishes each position only after commit.
   When the next slot is absent at that value, the workspace can read the two together
@@ -1450,8 +1457,12 @@ What makes a simulation something that others can build on:
   `channel_test/independent-projection-bases`, `server_test/latest-page-outside-admission`,
   `runs_test/an-answer-keeps-the-steps-behind-it`, `server_test/workspace-reads-an-acknowledged-prefix`,
   `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`
-* **V8** The desktop can keep a directory or latest chat page only when the server names the
-  same prior content for that viewer and access revision. A page may advance by one post.
+* **V8** The desktop can keep its directory, public contacts, room members, attribution
+  names and latest chat pages only when the server names the same prior content for
+  that viewer, access revision and section. A digest of a shared collection can stand
+  for that exact immutable collection only. An update to one field replaces it independently.
+  Personal settings, balances and Run controls always come from the new answer.
+  A page may advance by one post.
   A missing room disappears. A missing predecessor requires a fresh view. An answer to an old
   subscription cannot advance the cursor. Private mail, calendar and external status keep their
   own freshness checks. Clients that do not send view heads get full pages.
@@ -1460,7 +1471,8 @@ What makes a simulation something that others can build on:
   of wakes and its visible rooms, windows and calendars exclude the affected room.
   Unknown interests, searches, briefings, a missing successor and general wakes require
   reconciliation. Skips never extend the original idle deadline.
-  `channel_test/subscription-pages`, `channel_test/a-reader-only-skips-a-proven-unrelated-append`,
+  `channel_test/subscription-pages`, `channel_test/public-roster-sections`,
+  `channel_test/a-reader-only-skips-a-proven-unrelated-append`,
   `server_test/post-demand-includes-timeline-only-rooms`, `server_test/shared-and-independent-waits`
 * **V9** A waiting subscription takes no rendering slot. After wake, up to 128 refreshes
   can be in progress through the end of the write, including up to eight assembling and

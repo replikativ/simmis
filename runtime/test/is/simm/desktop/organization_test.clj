@@ -102,6 +102,16 @@
         (is (can? :member :decide [:memory native]))
         (is (not (can? :admin :read [:room room])))))))
 
+(deftest owner-at-each-value
+  (let [before @*conn*
+        _ (run! :admin :set-status :person (ids :owner) :status :suspended)
+        suspended @*conn*
+        _ (run! :admin :transfer :resource [:room room] :person (ids :member))]
+    (doseq [[db expected] [[before (ids :owner)] [suspended nil] [@*conn* (ids :member)]]]
+      (is (= expected (org/room-owner db room)
+             (some #(when (:owner? %) (:id %)) (org/room-people db room)))))
+    (is (nil? (org/room-owner before (random-uuid))))))
+
 (deftest private-rooms-are-never-shared
   (refused :private (run! :owner :add-member :room (home :owner) :person (ids :member)))
   (refused :private (run! :owner :transfer :resource [:room (home :owner)] :person (ids :owner)))

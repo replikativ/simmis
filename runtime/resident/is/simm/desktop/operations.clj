@@ -334,7 +334,7 @@
           members (when (and prepared (identical? (:db prepared) @(:organization desk)))
                     (get-in prepared [:members id :active]))]
       (if members
-        (access/describe desk members (:names prepared))
+        (access/describe desk members (get-in prepared [:people :names]))
         (access/describe desk)))))
 
 (defn run-of
@@ -575,7 +575,8 @@
 
 (defn- roster-at [actor db]
   (let [view (directory/view-at db actor)]
-    {:memories (->> (get-in view [:catalog :memories])
+    {:managed (into #{} (keep (fn [[id room]] (when (:manage? room) id))) (get-in view [:catalog :rooms]))
+     :memories (->> (get-in view [:catalog :memories])
                     (map (fn [[id {:keys [title]}]] {:id (access/id id) :title title}))
                     (sort-by (juxt :title :id)) vec)
      :roster (directory/describe view)}))
@@ -594,6 +595,12 @@
                    :when conn]
                [id (books/title conn)]))))
 
+(defn- public-fields [fields ks]
+  ;; Fingerprint the immutable public vectors/maps once per projection.
+  ;; Account details and live settings never enter this table.
+  (binding [*print-length* nil *print-level* nil]
+    (assoc fields :digests (update-vals (select-keys fields ks) #(organization/digest (pr-str %))))))
+
 (defn prepare-directory
   "Only the pure roster can be reused in this session. Refresh settings each
    time, including book titles in open Memories. Leave cold opens, live
@@ -601,25 +608,26 @@
   [{:keys [organization] :as host} actor]
   (let [db @organization
         result (if-let [slot (::roster host)]
-                 (projection/at slot db (partial roster-at actor))
+                 (projection/at slot db #(assoc (roster-at actor %)
+                                                :access (organization/access-revision % (access/id actor))))
                  (roster-at actor db))
         people (if-let [slot (and (::roster host) (::people host))]
-                 (projection/at slot db people-at)
+                 (projection/at slot db #(public-fields (people-at %) [:names :joined]))
                  (people-at db))
         ;; One copy per open room, never a copy per session per member.
         members (when (::roster host)
                   (into {} (for [id (get-in result [:roster :rooms])
                                  :let [slot (:member-list ((:lookup host) id))]
                                  :when slot]
-                             [id (projection/at slot db #(room-members % id))])))]
+                             [id (projection/at slot db #(public-fields (room-members % id) [:active :directory]))])))]
     (-> result
-        (assoc :actor actor :db db :members members :names (:names people)
+        (assoc :actor actor :db db :members members :people people
                :titles (when (::roster host) (book-titles (:existing-memory host) (:roster result))))
         (assoc-in [:roster :settings] (settings host db actor people)))))
 
 (defn- describe [{:keys [lookup organization] :as host} actor]
   (let [prepared (::prepared host)
-        {:keys [roster memories members db titles]}
+        {:keys [roster memories members db titles managed]}
         (if (and (= actor (:actor prepared)) (identical? @organization (:db prepared)))
           prepared
           (prepare-directory (dissoc host ::roster) actor))
@@ -635,7 +643,10 @@
                                (cond-> memory title (assoc :book title))))
                            memories))
         permissions (fn [{:keys [id] :as room}]
-                      (let [desk (lookup id) s @(:state desk) owner? (can? desk actor :admin)]
+                      (let [desk (lookup id) s @(:state desk)
+                            ;; The catalog already checked :manage on this
+                            ;; organization value. Closure is independent.
+                            owner? (and (contains? managed id) (access/open? desk))]
                         (assoc room
                                :offer-captions? (:offer-captions? s true) :call-version (:call-version s 0)
                                :call-off (get-in s [:calls (:live-call s) :off])
@@ -1444,8 +1455,11 @@
         result (if (:compact cmd)
                  (do (require! (and (:anchor cmd) (not (or (:thread cmd) (:conversations cmd)))) :invalid)
                      (select-keys (conversation/window input (assoc cmd :actor actor :limit 1)) [:chat]))
-                 (let [reply (observe input (assoc cmd :actor actor :admin? (can? desk actor :admin)))]
-                   (link-history host actor :workspace cmd reply input)))]
+                 (let [admin? (can? desk actor :admin)
+                       reply (observe input (assoc cmd :actor actor :admin? admin?))]
+                   (if (and admin? (:models reply))
+                     (link-history host actor :workspace cmd reply input)
+                     reply)))]
     ;; Also covers direct and MCP callers without a desktop send check.
     (delivery/ensure-open! (:delivery desk))
     result))
