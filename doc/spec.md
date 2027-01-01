@@ -632,7 +632,7 @@ file would be exported from, so every part of the tree has a place in the text:
   and what the agent adds beside it is a draft too. If somebody saved in the draft meanwhile, both
   are in it. Only if they changed the same lines, the agent's version becomes a draft of its own.
   `git_server_test/a-draft-is-quiet-until-a-person-proposes-it`,
-  `run_proposals_test/an-agent-continues-a-draft-without-proposing-it`.
+  `proposal_revision_test/an-agent-continues-a-draft-without-proposing-it`.
   What an agent changes for a person who does not decide about the Memory is a draft of this person.
   For a person who decides, and in recurring work, it is a proposal.
   `asking_test/the-owner-reviews-what-an-agent-wrote-for-somebody-else`
@@ -692,7 +692,7 @@ file would be exported from, so every part of the tree has a place in the text:
 * **E3** In the thread of a proposal a request makes a new version, so it always needs a mention. Anything
   else there is a comment and starts nothing. `session_test/a-thread-asks-as-its-room-does`
 * **E4** A proposal is discussed in the thread of the request that it came from, if that made only this one.
-  `run_proposals_test/a-proposal-of-a-later-question-is-discussed-under-it`
+  `proposal_revision_test/a-proposal-of-a-later-question-is-discussed-under-it`
 * **E5** An assistant is told the titles of its room and of the Memories that it may read there. A change of
   a title refuses no waiting request. `discovery_test/the-catalog-summarizes-and-the-model-sees-titles-rights-and-counts`
 * **E6** What is said in a transcribed call is there for the people of the room and for the assistants they
@@ -964,7 +964,7 @@ file would be exported from, so every part of the tree has a place in the text:
   smaller of the request and Memory limits and at most two. A repair never accepts a proposal.
   `git_server_test/checks-of-a-pushed-branch`, `git_server_test/required-tests-of-the-merge`,
   `proposal_checks_test/named-checks`, `proposal_checks_test/machine-policy`,
-  `run_proposals_test/bounded-automatic-repair`
+  `proposal_revision_test/bounded-automatic-repair`
 
 ## Rooms that follow rooms
 
@@ -1081,15 +1081,15 @@ the others follow. An organization is such a room together with the rooms that f
   The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
   A request pinned to a preview names the exact draft or proposal tip and status. A later edit
   or promotion to a proposal requires a new preview before starting that revision.
-  `run_proposals_test/a-pinned-revision-request-survives-only-the-same-draft`,
-  `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
+  `proposal_revision_test/a-pinned-revision-request-survives-only-the-same-draft`,
+  `proposal_revision_test/a-failed-revision-keeps-the-last-proposal`
 * **A10** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
   After another merge, a coordinator can prepare selected text edits in a fresh
   helper fork for a separate review. A change to any declared input or output
   blocks preparation. Both forks still need an explicit decision.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
-  `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`,
+  `proposal_revision_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`,
   `helper_review_test/two-writers-in-one-memory`, `helper_review_test/preparation-is-all-or-nothing`
 * **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
   leaves there is private and waits for the next one. It ends when the agent is paused or removed.
