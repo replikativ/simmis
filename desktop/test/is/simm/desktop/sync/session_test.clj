@@ -892,3 +892,13 @@
     (is (nil? (after shown other)))
     (is (nil? (after shown :settings)))
     (is (nil? (after (session/forget-sources shown) settings)))))
+
+(deftest calendar-copy-replies-follow-other-tabs
+  (let [old {:outcome :rejected :address "old@example.invalid" :guests 4}]
+    (doseq [outcome [:created :unknown :locked]]
+      (let [current {:outcome outcome :address "new@example.invalid" :guests 1}]
+        (is (= current (session/calendar-copy-status current {:outcome :rejected})))
+        (is (= current (session/calendar-copy-status current {:error :denied})))
+        (is (= {:outcome outcome} (session/calendar-copy-status old {:outcome outcome})))))
+    (is (= {:pending true} (session/calendar-copy-status old {:pending true})))
+    (is (= old (session/calendar-copy-status old nil)))))

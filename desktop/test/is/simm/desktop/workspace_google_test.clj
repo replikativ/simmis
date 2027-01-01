@@ -1886,3 +1886,17 @@
         (doseq [[status answer] [[403 :rejected] [409 :unknown] [503 :unknown]]]
           (reset! reply status)
           (is (= answer (submit event))))))))
+
+(deftest primary-calendar-through-local-service
+  (with-provider "primary"
+    (fn [fetch _ port root]
+      (with-redefs [http/connect (local-provider port #{"www.googleapis.com"})]
+        (let [token (slurp (io/file root "fixture"))
+              entry {:id (str (random-uuid)) :title "Planning" :from "2027-01-04T09:00-08:00"
+                     :until "2027-01-04T09:30-08:00" :guests ["sam@example.invalid"]}]
+          (is (= :created (google-calendar/insert! token entry)))
+          (let [items (:items (google/request fetch "/calendar/v3/calendars/primary/events" {}))
+                event (first items)]
+            (is (= 1 (count items)))
+            (is (= "Planning" (:summary event)))
+            (is (= ["sam@example.invalid"] (mapv :email (:attendees event))))))))))

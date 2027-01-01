@@ -3,6 +3,7 @@
    of the button come from the action itself, never from the agent. One card
    goes from the question to what was done."
   (:require [clojure.string :as str]
+            [is.simm.desktop.sync.session :as session]
             [is.simm.desktop.workspace.layout :as layout]
             [is.simm.desktop.workspace.settings :as settings]
             [is.simm.desktop.workspace.navigation :as navigation]
@@ -80,9 +81,8 @@
         (el/button {:type "submit" :class "thread-action"} "Review calendar copy…")))))
 
 (defn- copy-controls [{:keys [calendar-writers calendar-copies calendar-replies]} dispatch! room id event status]
-  (let [{:keys [pending error outcome]} (get calendar-replies id)
-        receipt (get calendar-copies id)
-        result (or outcome (:outcome receipt))]
+  (let [{:keys [pending error] result :outcome :as receipt}
+        (session/calendar-copy-status (get calendar-copies id) (get calendar-replies id))]
     (when (or receipt pending result (and (= status :done) (seq calendar-writers)))
       (el/div {:class "event-review"}
         (el/element :small {:role "status"}
@@ -91,7 +91,10 @@
             (= result :created) (str "Copy created" (when-let [address (:address receipt)] (str " on " address))
                                      (when (pos? (:guests receipt)) (str " · Invitations requested for " (:guests receipt)))
                                      ". Undo only removes the room entry.")
-            (= result :unknown) "Delivery uncertain. Check the primary calendar before making any other plans. Simmis will not resend."
+            (= result :unknown) (str "Delivery uncertain. Check the primary calendar"
+                                     (when-let [address (:address receipt)] (str " of " address))
+                                     (when (pos? (:guests receipt)) (str " · Invitations requested for " (:guests receipt)))
+                                     ". Simmis will not resend.")
             (= result :locked) "Cannot verify the previous attempt. Copying is blocked."
             error (case error
                     :login "Check your Simmis password."

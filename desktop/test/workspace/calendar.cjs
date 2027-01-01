@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 async function run() {
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN});
   try {
-    const page = await browser.newPage({timezoneId:'America/Vancouver', viewport:{width:1280, height:900}});
+    const context = await browser.newContext({timezoneId:'America/Vancouver', viewport:{width:1280, height:900}});
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     page.setDefaultTimeout(20000);
@@ -47,10 +48,34 @@ async function run() {
       assert.doesNotMatch(prompts[0], /Sam and Kim|correct horse/);
       await page.setViewportSize({width:390, height:844});
       assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+      // Leave one tab showing a rejected attempt. An actual successful
+      // submission in another tab must replace it in both.
+      await page.route('**/room-calendar', route => route.fulfill({
+        contentType:'application/edn', body:'{:outcome :rejected}'
+      }), {times:1});
       await password.fill('correct horse');
       await copy.click();
-      await card.getByText(/Copy created on work@example.invalid.*Invitations requested for 1/).waitFor();
+      await card.getByText(/provider declined/).waitFor();
       assert.deepEqual(prompts, [prompts[0], prompts[0]]);
+      const second = await context.newPage();
+      second.setDefaultTimeout(20000);
+      second.on('pageerror', e => errors.push(e.message));
+      await second.goto('http://127.0.0.1:' + Number(port));
+      await second.locator('#login-email').fill('ada@example.invalid');
+      await second.locator('#login-password').fill('correct horse');
+      await second.locator('#login-password').press('Enter');
+      await second.getByRole('link', {name:'Operations', exact:true}).click();
+      const other = second.getByRole('group', {name:'Room calendar entry'});
+      await other.getByText('Copy to Example · work@example.invalid', {exact:true}).click();
+      await other.getByLabel('Invite by email (optional)').fill('sam@example.invalid');
+      await other.getByLabel('Confirm your Simmis password').fill('correct horse');
+      second.once('dialog', dialog => dialog.accept());
+      await other.getByRole('button', {name:'Review calendar copy…'}).click();
+      const created = /Copy created on work@example.invalid.*Invitations requested for 1/;
+      await other.getByText(created).waitFor();
+      await card.getByText(created).waitFor();
+      assert.equal(await copy.count(), 0);
+      await second.close();
       await page.reload();
       await card.getByText(/Copy created on work@example.invalid/).waitFor();
       assert.equal(await copy.count(), 0);

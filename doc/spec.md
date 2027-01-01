@@ -199,7 +199,10 @@ added there.
   A definitive rejection allows a new decision. Undo removes the room
   entry only. No automatic updates, cancellation or retries.
   `server_test/calendar-copy-needs-its-own-decision`,
-  `workspace_google_test/calendar-write-is-a-separate-connection`
+  `server_test/calendar-review-binds-the-guests-and-the-account`,
+  `workspace_google_test/calendar-write-is-a-separate-connection`,
+  `workspace_google_test/primary-calendar-through-local-service`,
+  `session_test/calendar-copy-replies-follow-other-tabs`
   A room assistant may look for gaps of at least a requested duration in
   its own room's shared calendars. Recheck the requesting person's read
   access and sharing on each call. Exclude helpers, maintenance and personal

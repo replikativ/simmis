@@ -4,6 +4,15 @@
             [is.simm.desktop.ui.feedback :as feedback]
             [is.simm.desktop.workspace.layout :as panes]))
 
+(defn calendar-copy-status
+  "A durable claim in any tab supersedes an earlier rejection. Until the
+   new receipt arrives, never pair a new result with old account details."
+  [receipt reply]
+  (cond
+    (#{:created :unknown :locked} (:outcome receipt)) receipt
+    (or (:pending reply) (:error reply) (:outcome reply)) reply
+    :else receipt))
+
 (defn mirror-timeout-ms [reply]
   ;; The folder form stays open for the life of the host page. File
   ;; listings and content have a shorter preview window.
