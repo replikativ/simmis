@@ -434,6 +434,25 @@ It sends no invitations and leaves connected calendars alone. Checks of
 personal calendars and common gaps still use only the calendars people
 approved for them.
 
+### Copy an event to an external calendar
+
+Connect an account with the [calendar write permission](external-accounts.md)
+in **Personal settings → Connections**. On a room entry you added, expand
+**Copy to** for the account you want. Each account has its own primary
+calendar. Its readers may see the event.
+
+Leave the guest field empty for a copy without invitations. To invite people,
+enter up to ten email addresses separated by commas. The suggested names on
+the room entry stay in Simmis. Choose **Review calendar copy** and check
+the destination, title, times and every address before confirming. Use your
+password or paired terminal. Only you see the copy status on the card.
+
+A successful copy is independent. Change or cancel it at the provider.
+**Undo** in Simmis only removes the room entry. If the primary calendar is
+also displayed in Timelines, both entries may appear. If delivery is
+uncertain, check the provider. Simmis blocks another submission of this
+entry, even after a restart. A clear rejection allows a fresh review.
+
 ### Week by hour
 
 In **Week**, expand **Week by hour** under Calendar events to compare

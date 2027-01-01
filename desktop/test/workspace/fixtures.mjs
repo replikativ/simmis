@@ -5,7 +5,7 @@ import {createServer} from 'node:http';
 import {createInterface} from 'node:readline';
 import {once} from 'node:events';
 
-async function calendar() {
+async function calendar(primaryOnly = false) {
   const server = await calendarServer({host: '127.0.0.1', port: 0});
   const grant = await fetch(server.url + '/token', {
     method: 'POST',
@@ -13,6 +13,9 @@ async function calendar() {
       client_id:'fixture', client_secret:'fixture', redirect_uri:'postmessage'})
   });
   const {access_token: token} = await grant.json();
+  if (primaryOnly) {
+    return {setup: {port:Number(new URL(server.url).port), token}, close: () => server.close()};
+  }
   async function change(path, data, method = 'POST') {
     const response = await fetch(server.url + '/calendar/v3/calendars' + path, {
       method, headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
@@ -164,7 +167,7 @@ async function drive(firstText = 'one') {
   };
 }
 
-const fixture = await ({calendar, drive, windows:() => drive('one\r\n'), graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
+const fixture = await ({calendar, primary: () => calendar(true), drive, windows:() => drive('one\r\n'), graph:() => files('graph'), dropbox:() => files('dropbox')})[process.argv[2]]();
 const input = createInterface({input:process.stdin});
 console.log(JSON.stringify(fixture.setup));
 try {

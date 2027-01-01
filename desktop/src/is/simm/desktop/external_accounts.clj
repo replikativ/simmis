@@ -244,6 +244,14 @@
          :picker (when (or (seq templates) (some :picker? offers))
                    (fn [actor id rev]
                      (some-> (picker actor id rev) (select-keys [:person :provider :permission :address]))))
+         :calendar-writer (fn [actor id revision]
+                            (locking fence
+                              (let [entry (get @entries id)
+                                    g (grant entry)]
+                                (when (and revision (= revision (:revision g)) (= actor (:person entry))
+                                           (= :calendar-write (:permission entry)))
+                                  (assoc (select-keys entry [:person :provider :address :permission])
+                                         :subject (:subject g))))))
          :settings settings :change! change! :finish! finish! :revision revision
          ;; A host-selected consumer can bind the verified identity during
          ;; review, even if it has no previously imported copy to match.
@@ -281,6 +289,7 @@
       (doseq [person (distinct (keep :person offers))]
         (check (ensure! person)))
       {:settings #(call % :settings %)
+       :calendar-writer #(call %1 :calendar-writer %1 %2 %3)
        :personal-calendars #(call % :personal-calendars %)
        :selections #(call % :selections %)
        :change! (fn [actor live? data]

@@ -4,6 +4,15 @@
             [is.simm.desktop.ui.feedback :as feedback]
             [is.simm.desktop.workspace.layout :as panes]))
 
+(defn calendar-copy-status
+  "A durable claim in any tab supersedes an earlier rejection. Until the
+   new receipt arrives, never pair a new result with old account details."
+  [receipt reply]
+  (cond
+    (#{:created :unknown :locked} (:outcome receipt)) receipt
+    (or (:pending reply) (:error reply) (:outcome reply)) reply
+    :else receipt))
+
 (defn mirror-timeout-ms [reply]
   ;; The folder form stays open for the life of the host page. File
   ;; listings and content have a shorter preview window.
@@ -570,12 +579,16 @@
                         {:result (when (and request (= request (get-in q [:activity :request])))
                                    (get-in q [:activity :data]))}))
       (cond-> (assoc (select-keys q [:waiting :working? :issue :problem :recovered :upload :undo]) :actions (actions q pane))
+        (= :room kind)
+        (assoc :calendar-writers (filterv #(= :calendar-write (:permission %)) (get-in q [:settings :personal :external-accounts]))
+               :calendar-copies (get-in q [:settings :personal :calendar-copies])
+               :calendar-replies (get-in q [:calendar-replies room]))
         (and (= :room kind) (:settings (panes/resource pane)))
         (assoc :people (get-in q [:settings :people]) :programs (get-in q [:settings :programs]) :me (get-in q [:settings :personal :id])
                :admin? (some? (get-in q [:settings :organization]))
                :room-mirrors (get-in q [:settings :room-mirrors room])
                :room-mirror-reply (when (= room (get-in q [:room-mirror-reply :room])) (:room-mirror-reply q))
-               :calendars (get-in q [:settings :calendars room]) :calendar-replies (get-in q [:calendar-replies room])
+               :calendars (get-in q [:settings :calendars room])
                :connection (get-in q [:settings :connections room]) :connection-reply (get-in q [:connection-replies room]))
         (panes/room pane) (merge (select-keys q [:names :directory :owned :version :proposals])
                                  {:erasures (get-in q [:settings :personal :erasures])

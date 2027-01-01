@@ -55,7 +55,7 @@ async function reviewEvent(page) {
   await page.setViewportSize({width:390,height:844});
   assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
   await card.getByRole('button', {name:'Add to room calendar'}).click();
-  await card.getByText('Added to the room calendar by Kim · No invitations sent').waitFor();
+  await card.getByText('Added to the room calendar by Kim').waitFor();
   await page.setViewportSize({width:1420,height:980});
   await button(page,'Open room calendar').click();
   await page.getByLabel('Calendar date (UTC)', {exact:true}).fill('2027-01-04');

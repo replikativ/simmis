@@ -11,7 +11,7 @@
                              (+ (cond (= path "/transcribe") 3600000
                                    ;; Up to two minutes to verify a listed calendar,
                                    ;; then the paired terminal's two-minute decision.
-                                   (and (= path "/room-calendar") (:choice data) (:revision data)) 255000
+                                   (and (= path "/room-calendar") (or (:choice data) (= :copy-event (:action data)))) 255000
                                    (#{"/room-calendar" "/connections" "/mail-review" "/conversation-source" "/mail-sync"} path) 135000
                                    (= path "/google/verify") 195000
                                    (= path "/google/share") 315000

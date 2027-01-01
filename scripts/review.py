@@ -119,6 +119,13 @@ def show(tty, review):
         print("Copy only these files into a new draft. Existing paths can be replaced on acceptance.", file=tty)
         print("The copy can remain in history after disconnect and may be shared with future readers.", file=tty)
         return "Type COPY to keep this independent copy", "COPY"
+    if review["action"] == "calendar-copy-v1":
+        print("Create a separate event on this account's primary calendar. Undo in Simmis will leave it there.", file=tty)
+        for name in ("room", "provider", "address", "title", "from", "until", "guests"):
+            field(name, review[name])
+        if review["guests"]:
+            return "Type INVITE to create the copy and invite every listed guest", "INVITE"
+        return "Type COPY to create the event without guests", "COPY"
     if review["action"] == "personal-calendar-v1":
         for name in ("provider", "address", "calendar", "label", "room-id"):
             field(name, review[name])

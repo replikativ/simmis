@@ -53,7 +53,13 @@ It requires the verified email and checks the provider account ID again on renew
 | `:mail-read` | `gmail.readonly` | Profile check, separately approved sync and rechecking a reply |
 | `:mail-send` | `gmail.send` | Identity and scope check, separately approved Gmail reply |
 | `:calendar-read` | `calendar.events.readonly`, `calendar.calendarlist.readonly` | Approve a personal calendar in My assistants or a team calendar in Timelines |
+| `:calendar-write` | `calendar.events.owned` | [Create one reviewed event](desktop.md#copy-an-event-to-an-external-calendar) on your primary calendar, optionally with invitations |
 | `:drive-read` | `drive.readonly` | Browse drives and folders, refresh a private mirror or review a draft import |
+
+The [Google Calendar permission](https://developers.google.com/workspace/calendar/api/v3/reference/events/insert)
+can manage events on calendars the account owns. Simmis uses it only for
+reviewed insertions on the primary calendar. Enable `:calendar-write`
+separately from `:calendar-read`. No read connection is required to make a copy.
 
 Calendar and Drive permissions can cover more than one calendar or folder.
 Each person can show [selected calendars](desktop.md#calendar) privately.

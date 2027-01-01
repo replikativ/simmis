@@ -213,6 +213,7 @@
 (def ^:private permissions
   {:mail-read     ["Read Gmail, including mailbox history" "gmail.readonly"]
    :mail-send     ["Send email through Gmail" "gmail.send"]
+   :calendar-write ["Manage events on calendars you own. Simmis only creates reviewed copies on your primary calendar and can invite guests." "calendar.events.owned"]
    :calendar-read ["List calendars and read events on accessible calendars" "calendar.events.readonly"]
    :drive-read    ["Read and download accessible Drive files" "drive.readonly"]})
 
@@ -245,6 +246,7 @@
                     :transport (case permission
                                  :drive-read (drive/transport token valid?)
                                  :calendar-read (calendar/transport token valid?)
+                                 :calendar-write (partial calendar/insert! token)
                                  :mail-read fetch
                                  :mail-send (fn [thread message]
                                               ((requiring-resolve 'is.simm.desktop.mail-send/gmail!) token thread message))
