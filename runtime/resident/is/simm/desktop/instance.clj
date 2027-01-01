@@ -87,6 +87,7 @@
                     :worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
                     :organization organization :fence (Object.) :file-conn file-conn :branches branches
                     :existing-memory #(file-conn % :existing)
+                    :model-preparations (java.util.concurrent.Semaphore. 4)
                     :draft-checks (:draft-checks options)
                     :routes (turn/offered luna? models)
                     :template (bootstrap/prepare!) :history-pages (atom [])

@@ -601,6 +601,11 @@
                                    (ops/invoke! host actor op args)
                                    {:error :denied})))
                              data))
+      (and (= uri "/command") (#{:ask-model :model-context} (:op data)))
+      (respond (ops/invoke-model! host signed-in (:op data) (dissoc data :op)
+                                  #(when-let [session (active host token)]
+                                     (vreset! cut (version))
+                                     (= signed-in (:actor session)))))
       ;; These enter the fence by themselves, where they check and publish.
       (case uri "/command" (ops/slow? (:op data) data) "/mcp" (mcp/slow? data) false)
       (respond

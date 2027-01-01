@@ -47,6 +47,7 @@
             [hasch.core :as hasch]
             [is.simm.desktop.directory :as directory]
             [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.room-evidence :as room-evidence]
             [is.simm.desktop.run-authority :as authority]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.memory-tools :as memory-tools]
@@ -1646,11 +1647,56 @@
     (doseq [{:keys [id] :as request} (requests/waiting desk run) :when (requests/allowed? desk request)]
       (invoke! (assoc host ::allowed true) owner :answer-request {:room room :request id :answer "do" :command (str (random-uuid))}))))
 
+(defn- model-version [state agent]
+  [(:agent-version state) (:model-version state) (get-in state [:roster agent :session])])
+
+(defn- capture-model
+  "Pin ordinary requests under the same locks as admission. Replays and
+   special workflows go straight to the existing handler."
+  [{:keys [organization existing-memory lookup]} actor op {:keys [room agent command] :as args}]
+  (let [[_ action props required] (get (catalog) op)]
+    (when (and existing-memory (:text args) (not (some args [:review :activation :messages :workflow]))
+               (contract/valid? (contract/object props required) args))
+      (when-let [{:keys [state models control] :as desk} (lookup room)]
+        (locking state
+          (when (and models (can? desk actor action) (access/asks? desk actor agent)
+                     (not (get-in @state [:receipts command]))
+                     (not @(:active models)) (not @(:blocked? models)))
+            (when-let [basis (journal/read-basis desk)]
+              (let [db @organization
+                    control-id (:id control)
+                    turn (assoc (select-keys args [:agent :thread :unaddressed])
+                                :endpoint (get-in @state [:roster agent :actor]))]
+                {:db db :state state :assignment (model-version @state agent)
+                 ::read (fn []
+                          (let [snapshot (access/describe
+                                          (assoc basis :organization (delay db) :room-id room
+                                                 :control {:id control-id}))]
+                            (assoc (authority/prepare-catalog db snapshot actor room agent existing-memory)
+                                   :basis basis :posts (room-evidence/snapshot snapshot turn))))}))))))))
+
+(defn- current-inputs
+  "Revalidate with both admission and the selected room held."
+  [{:keys [organization existing-memory]} agent inputs {:keys [state]}]
+  (let [db @organization]
+    (require! (and (identical? state (:state inputs))
+                   (= (organization/version (:db inputs)) (organization/version db))
+                   (= (:assignment inputs) (model-version @state agent))) :stale)
+    ;; A credit write can replace the organization DB without changing the
+    ;; directory. Use the normal live catalog in that case.
+    (cond-> (select-keys inputs [:basis :posts])
+      (and (identical? (:db inputs) db)
+           (every? (fn [[id root]] (and root (identical? root (some-> (existing-memory id) deref))))
+                   (:roots inputs)))
+      (assoc :catalog (:catalog inputs)))))
+
 (defn- invoke-room! [host actor op args]
   ;; The fence orders every admission with changes to the organization. The
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
   (locking (:fence host)
-    (let [path-op? (or (contract/file-ops op) (= :document op))
+    (let [inputs (::model-inputs host)
+          host (if inputs (dissoc host ::model-inputs) host)
+          path-op? (or (contract/file-ops op) (= :document op))
           target (if (host-ops op) host (room-host host (:room args)))
           capture? (and (::bases host) (#{:workspace :calendar} op))
           basis (when capture? (get (::bases host) (get-in target [:delivery :closed?])))]
@@ -1715,7 +1761,9 @@
               reply (if (or (= op :workspace) basis)
                       (execute! context actor op args)
                       (locking (or (:state target) (:fence host))
-                        (execute! context actor op args)))]
+                        (execute! (cond-> context
+                                    inputs (assoc :model-inputs (current-inputs host (:agent args) inputs target)))
+                                  actor op args)))]
           (if (#{:wiki-history :message-history :run-history :file-history :model-run} op)
             (link-history host actor op args reply target)
             reply))))))
@@ -1840,6 +1888,27 @@
       (or (some->> (not-empty (select-keys (ex-data e) [:reason :problem])) (#(set/rename-keys % {:reason :error})))
           (do (log/error ::proposal-failed "A proposal command failed" {:op op :error (ex-message e)})
               {:error :unavailable})))))
+
+(defn invoke-model!
+  "Prepare immutable conversation and Memory reads before admitting an
+   interactive request. The caller checks its session under the fence.
+   Nothing is reserved, published or launched in the preparation phase."
+  [{:keys [fence ^java.util.concurrent.Semaphore model-preparations] :as host} actor op args active?]
+  (try
+    (let [result (locking fence
+                   (require! (and (#{:ask-model :model-context} op) (active?)) :denied)
+                   (or (capture-model host actor op args) (invoke! host actor op args)))]
+      (if-let [read! (::read result)]
+        (do
+          (require! (.tryAcquire model-preparations) :busy)
+          (try
+            (let [inputs (merge (dissoc result ::read) (read!))]
+              (locking fence
+                (require! (active?) :denied)
+                (invoke! (assoc host ::model-inputs inputs) actor op args)))
+            (finally (.release model-preparations))))
+        result))
+    (catch Exception e (operation-error e))))
 
 (defn invoke! [host actor op args]
   (cond

@@ -21,6 +21,8 @@
             [is.simm.desktop.calendar-delivery :as calendar-delivery]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.credit :as credit]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.connector-http :as connector-http]
@@ -474,6 +476,85 @@
           (is @committed?)
           (is (= :changed (:error reply)))
           (is (nil? (get-in (read! a) [:loaded a :chat]))))))))
+
+(deftest model-inputs-are-not-an-admission
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+              invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+              {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+              room (get-in (command :create-room {:title "Preparation"}) [:receipt :id])
+              scope {:room room :person actor}
+              {:keys [state] :as desk} ((:lookup @hosted) room)
+              agent (get-in (command :add-agent {:room room :basis 0 :name "Jan" :handle "jan"
+                                                 :persona "reviewer" :policy "manual"}) [:receipt :command])
+              ^java.util.concurrent.Semaphore slots (:model-preparations @hosted)
+              request {:room room :agent agent :text "What changed?"}
+              preview #(post "/command" token (assoc request :op :model-context))
+              id (str (random-uuid))
+              start #(post "/command" token (assoc request :op :ask-model :command id))
+              unlocked? (fn [_] (not (or (Thread/holdsLock (:fence @hosted))
+                                         (Thread/holdsLock state))))]
+          (is (:receipt (command :add-member scope)))
+          (is (:receipt (command :set-agent {:room room :agent agent :basis (:agent-version @state)
+                                             :policy "contextual" :route "rehearsal" :ask "room"})))
+          (testing "preparation has a bound and a failed read releases its slot"
+            (let [n (.drainPermits slots)]
+              (try (is (= :busy (:error (start)))) (finally (.release slots n)))
+              (with-redefs [discovery/summary (fn [_] (throw (ex-info "Read failed" {})))]
+                (is (= :unavailable (:error (start)))))
+              (is (= n (.availablePermits slots)))
+              (is (nil? (get-in @state [:receipts id])))))
+          (testing "an intervening post is included, without blocking publication on the reader"
+            (let [posted (atom nil)
+                  reply (while-paused #'conversation/reading unlocked? preview
+                          #(reset! posted (get-in (command :post {:room room :text "New evidence"}) [:receipt :message])))]
+              (is (some? @posted))
+              (is (some #{@posted} (get-in reply [:context :shared-ids])))
+              (is (= (:context reply) (:context (preview))))))
+          (testing "a Memory that changes during preparation is read again at admission"
+            (let [rooms (:directory (post "/observe" owner {:rooms [room]}))
+                  {:keys [id generation]} (some #(when (= room (:id %)) (first (:memories %))) rooms)
+                  before (:context (preview))
+                  reply (while-paused #'discovery/summary unlocked? preview
+                          #(is (:receipt (command :create-book {:room room :memory id :generation generation
+                                                               :title "Accounts" :currency "CAD"}))))]
+              (is (not= (:digest before) (get-in reply [:context :digest])))
+              (is (= (:context (preview)) (:context reply)))))
+          (testing "revoking and regranting access cannot revive a request or debit the owner"
+            (let [held (atom 0) hold credit/hold!]
+              (with-redefs [credit/hold! (fn [& args] (swap! held inc) (apply hold args))]
+                (let [reply (while-paused #'discovery/summary unlocked? start
+                              #(do (is (:receipt (command :remove-member scope)))
+                                   (is (:receipt (command :add-member scope)))))]
+                  (is (= :stale (:error reply)))))
+              (is (zero? @held))
+              (is (nil? (get-in @state [:receipts id])))
+              (is (nil? @(get-in desk [:models :active])))))
+          (testing "another request can win the same command while the first one reads"
+            (let [second-reply (atom nil)
+                  launch @#'turn/launch!
+                  launches (atom [])
+                  reply (with-redefs [turn/launch! (fn [h row]
+                                                     (swap! launches conj (contains? h :model-inputs))
+                                                     (launch h row))]
+                          (while-paused #'conversation/reading unlocked? start
+                            #(reset! second-reply (start))))]
+              (is (some? (get-in reply [:receipt :run])))
+              (is (= (:receipt @second-reply) (:receipt reply)))
+              (is (= [false] @launches) "one launch, retaining no prepared snapshots")
+              (when-let [worker (:worker @(get-in desk [:models :active]))]
+                (is (not= :timeout (deref worker 60000 :timeout))))))
+          (testing "session loss during preparation also prevents launch"
+            (let [id (str (random-uuid))
+                  send! #(post "/command" token (assoc request :op :ask-model :command id))
+                  reply (while-paused #'conversation/reading unlocked? send!
+                          #(is (= 200 (:status (post "/logout" token {})))))]
+              (is (= 401 (:status reply)))
+              (is (nil? (get-in @state [:receipts id])))))))
+      {:test-host hosted :credit 10000000 :allowance 10000000})))
 
 (deftest withdrawal-while-a-plain-post-commits
   (let [hosted (atom nil)]

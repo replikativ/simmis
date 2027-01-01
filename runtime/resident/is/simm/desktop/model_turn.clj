@@ -867,6 +867,9 @@
           (check (not (large/full? (:organization host))) :space)
           (check (not @(:blocked? models)) :busy)
           (let [plan (request-context host request)
+                ;; The live Run must neither retain these DBs nor reuse a
+                ;; prepared read at the independent pre-dispatch check.
+                host (dissoc host :model-inputs)
                 id (random-uuid)
                 {balance :available :keys [unfunded]} (allowance/funds host)
                 _ (check (nil? unfunded) unfunded)

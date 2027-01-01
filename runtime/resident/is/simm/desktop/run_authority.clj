@@ -18,13 +18,13 @@
   "The directory and scope of agent in room for a Run that actor started: the
    rights the room's owner and the actor both hold, limited to read and
    propose. An agent works for whoever owns the room now, so handing over a
-   room hands over its agents. Call under the host lock."
-  [host actor room agent]
-  (let [desk (room-host host room)
-        {:keys [roster agent-version]} (some-> desk :state deref)
+   room hands over its agents. Use one organization snapshot throughout."
+  [db desk actor room agent]
+  (require! (access/asks? desk actor agent) :denied)
+  (let [{:keys [roster agent-version]} (some-> desk :state deref)
         owner (:owner desk)
         assignment (some-> (get roster agent) (assoc :owner owner))
-        views (into {} (map (fn [a] [a (directory/view host a)])) (distinct [owner actor]))]
+        views (into {} (map (fn [a] [a (directory/view-at db a)])) (distinct [owner actor]))]
     (require! assignment :denied)
     {:catalog (:catalog (views owner))
      :scope (discovery/scope room assignment agent-version (update-vals views :scope))}))
@@ -32,8 +32,20 @@
 (defn agent-scope
   "The `delegation` of a Run that actor may start now."
   [host actor room agent]
-  (require! (access/asks? (room-host host room) actor agent) :denied)
-  (delegation host actor room agent))
+  (delegation @(:organization host) (room-host host room) actor room agent))
+
+(defn prepare-catalog
+  "Read only open Memories. Keep the roots alongside the result so the
+   caller can discard it on a cold store or any change before admission."
+  [db desk actor room agent existing-memory]
+  (let [{:keys [catalog scope]} (delegation db desk actor room agent)
+        roots (volatile! {})
+        summarize (fn [id]
+                    (let [root (some-> (existing-memory id) deref)]
+                      (vswap! roots assoc id root)
+                      (when root (discovery/summary (delay root)))))
+        result (discovery/catalog catalog scope room summarize)]
+    {:roots @roots :catalog result}))
 
 (defn agent-catalog
   "The attached Memories agent can find in room when actor starts its Run."

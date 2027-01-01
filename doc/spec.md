@@ -991,6 +991,14 @@ the others follow. An organization is such a room together with the rooms that f
 
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
   It is recorded before it starts. `runs_test/crash-cuts`
+  For an ordinary desktop text request or preview, up to four requests per instance can
+  prepare the conversation and open Memory summaries outside admission. A full set
+  returns `:busy` without queuing. Preparation grants no rights and spends nothing.
+  At admission the session must still be active and the desk, directory revision,
+  assignment and model settings must still match (R4). A changed conversation or
+  Memory is read again. The live workspace check, funding and journal entry remain
+  inside admission. The Run checks its evidence and authority again before dispatch.
+  `server_test/model-inputs-are-not-an-admission`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
   The asker can recover the Run ID from the original command even after a restart, without
   dispatching work. `runs_test/recover-the-run-id-from-its-command`,
