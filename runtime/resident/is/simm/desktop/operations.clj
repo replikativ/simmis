@@ -267,7 +267,8 @@
 
 (defn- observe [{:keys [state people members source] :as host} args]
   (let [s @state
-        render (when (::capture-latest host) (conversation/capture-latest host args))
+        render (when (and (::defer host) (not (:conversations args)))
+                 (conversation/capture-window host args))
         page (cond
                render {::render render}
                (:conversations args)
@@ -971,7 +972,7 @@
                               external (when-let [read (:room-events host)] (read (:room-id host) interval))
                               events (period/room-schedule (:appointments @(:state host)) interval external)]
                           (require! (= (some? (:memory cmd)) (some? (:generation cmd))) :invalid)
-                          (cond-> (if (::defer-calendar host)
+                          (cond-> (if (::defer host)
                                     (let [input (assoc (select-keys host [:state :conn :people])
                                                        :control (select-keys (:control host) [:id]))]
                                       {::render #(conversation/calendar input interval (:after cmd))})
@@ -1446,13 +1447,14 @@
   ;; A worker may still be publishing or settling a Run. Wait only if
   ;; the journal commit overtook the fold. Even then, take just the pair
   ;; under the monitor and release it before projecting or linking Runs.
-  (let [basis (or (get (::bases host) (get-in desk [:delivery :closed?]))
-                  (journal/read-basis desk)
-                  (locking (:state desk)
-                    (require! (can? desk actor :read) :denied)
-                    (journal/read-basis desk)))
-        _ (require! basis :unavailable)
-        input (merge desk basis)
+  (let [input (if (::defer desk)
+                desk
+                (let [basis (or (journal/read-basis desk)
+                                (locking (:state desk)
+                                  (require! (can? desk actor :read) :denied)
+                                  (journal/read-basis desk)))]
+                  (require! basis :unavailable)
+                  (merge desk basis)))
         result (if (:compact cmd)
                  (do (require! (and (:anchor cmd) (not (or (:thread cmd) (:conversations cmd)))) :invalid)
                      (select-keys (conversation/window input (assoc cmd :actor actor :limit 1)) [:chat]))
@@ -1707,9 +1709,8 @@
               wiki-grant (partial wiki-destination host actor room)
               context (cond-> (assoc target ::submission (::submission host))
                         (= op :post) (assoc :after-admission! after-admission!)
-                        (= op :workspace) (assoc ::capture-latest (::capture-latest host)
-                                                 :workspace-view (partial workspace-view host actor))
-                        (and basis (= op :calendar)) (merge basis {::defer-calendar true})
+                        (= op :workspace) (assoc :workspace-view (partial workspace-view host actor))
+                        basis (merge basis {::defer true})
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
                                               :room-events (:room-events host))
                         (#{:set-room-model :set-monitor :wiki-note :ask-model :model-context} op) (assoc :wiki-grant wiki-grant :wiki-room room)
@@ -1922,12 +1923,6 @@
       {:error :invalid})
     (and (= op :post) (not (collecting?))) (with-completions! #(invoke-room! host actor op args))
     :else (invoke-room! host actor op args)))
-
-(defn capture-workspace
-  "Only for the desktop's latest page under admission. The host must call
-   render-view outside admission and check the cut before delivery."
-  [host actor room]
-  (invoke! (assoc host ::capture-latest true) actor :workspace {:room room}))
 
 (defn render-view
   "Finish a captured calendar or workspace before compaction and the final delivery check."

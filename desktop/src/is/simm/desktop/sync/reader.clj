@@ -43,19 +43,31 @@
     (timeline-rooms data)
     (constantly true)))
 
-(defn- render-snapshot [host actor snapshot]
-  ;; Receipt lookup needs the viewer's rendered cards, before compaction.
-  (let [{:keys [loaded pages] :as view} (update snapshot :loaded update-vals ops/render-view)
+(defn- render-snapshot [host actor snapshot room-pages]
+  ;; Discussion roots and receipt lookup need rendered windows, before compaction.
+  (let [{:keys [loaded pages] :as view}
+        (-> snapshot
+            (update :loaded update-vals ops/render-view)
+            (update :pages update-vals #(update % :data ops/render-view)))
+        shared (controlled-mail/visible-pages
+                (:controlled-mail host)
+                (select-keys room-pages
+                             (for [[pane {:keys [request data]}] pages
+                                   :when (or (nil? (:thread request))
+                                             (and (get-in data [:root :source-discussion?])
+                                                  (= (:thread request) (get-in data [:root :id]))))]
+                               pane)))
         copies (calendar-delivery/copies host actor
                  (concat loaded (for [[_ {:keys [request data]}] pages] [(:room request) data])))]
     (cond-> view
+      shared (assoc :room-mail shared)
       (= :calendar-overview (get-in view [:activity :request :op]))
       (update-in [:activity :data] #(% ops/render-view))
       (= :calendar (get-in view [:activity :request :op]))
       (update-in [:activity :data] ops/render-view)
       copies (assoc-in [:settings :personal :calendar-copies] copies))))
 
-(defn- snapshot [host actor data cursor {:keys [controlled room-pages external access]}]
+(defn- snapshot [host actor data cursor {:keys [controlled external access]}]
   (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
         roster (update roster :directory
                        #(mapv (fn [entry] (cond-> entry
@@ -102,22 +114,13 @@
         pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
                              :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
                          [pane {:request request :data (ops/invoke! host actor :workspace (dissoc request :selection))}]))
-        shared (controlled-mail/visible-pages
-                (:controlled-mail host)
-                (select-keys room-pages
-                             (for [[pane {:keys [request data]}] pages
-                                   :when (or (nil? (:thread request))
-                                             (and (get-in data [:root :source-discussion?])
-                                                  (= (:thread request) (get-in data [:root :id]))))]
-                               pane)))
         requested (set (requested-rooms data))
         loaded (into {} (for [room rooms :when (contains? requested room)]
-                          [room (ops/capture-workspace host actor room)]))]
+                          [room (ops/invoke! host actor :workspace {:room room})]))]
     (cond-> (merge roster
                    (hash-map :documents documents :browsers browsers :pages pages
                    :cursor cursor :loaded loaded :membership-revision access)
                    (ops/actions host actor))
-      shared (assoc :room-mail shared)
       external (assoc :external (connections/response host external))
       connection (assoc-in [:settings :connections] connection)
       (:build host) (assoc :build (:build host))
@@ -209,7 +212,7 @@
   (let [{:keys [cut view contacts organization] :as attempt} (capture host actor data cursor session)]
     (if-not view
       attempt
-      (let [reply (-> (channel/compact actor (:view-heads data) (render-snapshot host actor view) contacts)
+      (let [reply (-> (channel/compact actor (:view-heads data) (render-snapshot host actor view (:room-pages cut)) contacts)
                       (room-calendar/at-delivery schedule-path (System/currentTimeMillis)))
             observed (get-in reply (conj schedule-path :observed))]
         {:packet (encode reply)

@@ -128,6 +128,12 @@ added there.
   original ceiling for every path, including those outside the prompt.
   Withdrawal or replacement closes that path. An agent can read all or part of a large file by
   its path at a published revision. Its rights are checked again before returning the bytes.
+  Opening a query source selects a published Memory commit. Each use
+  rechecks the grant and resolves that exact commit, without taking the
+  file writer's lock. Opening two sources separately does not guarantee a
+  simultaneous snapshot across independent Memories.
+  `files_test/a-pinned-query-does-not-wait-for-publication`,
+  `files_test/interrupted-preparation-does-not-leak-to-the-next-edit`
   An idle workspace may attach a newly authorized Memory before its next Run.
   A revoked or missing attachment cannot resolve to scratch or to a host path.
   A new Run can omit a withdrawn attachment. The change cannot drop a guard
@@ -1433,8 +1439,12 @@ What makes a simulation something that others can build on:
   journal, viewer and current cache slot. After leaving admission the reader decodes the
   public page and renders the viewer's rows, including Run summaries. A later edit
   retires that slot even if decoding has yet to start. Unfinished call captions depend
-  on a live speech file, so those rooms still render under admission. Explicit history
-  windows render synchronously. A room's latest chat, explicit windows and calendar
+  on a live speech file, so those rooms still render under admission.
+  The desktop renders history and thread windows from the same pinned inputs
+  outside admission. A cursor, thread or explicit limit bypasses the latest-page
+  cache. Compact lookups and conversation lists remain synchronous.
+  `server_test/history-windows-use-the-pinned-room-outside-admission`
+  A room's latest chat, explicit windows and calendar
   timeline in one observation use the same pinned journal and room database pair.
   Calendar message scans and the merge across rooms run after leaving admission.
   Calendar sources, appointments and planned activities are captured under admission.

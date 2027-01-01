@@ -483,7 +483,7 @@
     (is (nil? @slot))))
 
 (defn- capture [desk actor]
-  (conversation/capture-latest (merge desk (journal/read-basis desk)) {:actor actor}))
+  (conversation/capture-window (merge desk (journal/read-basis desk)) {:actor actor}))
 
 (deftest an-edit-retires-even-a-late-preparation
   (c/with-rooms {}

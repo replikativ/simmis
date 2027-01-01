@@ -797,8 +797,8 @@
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
                        (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) items)}))
 
-(defn capture-latest
-  "Capture the admitted newest page for rendering outside the fence. The
+(defn capture-window
+  "Capture an admitted chat window for rendering outside the fence. The
    caller supplies the paired journal and room DB from journal/read-basis.
    Capture the slot itself so an edit can retire even an unstarted read.
    A call with live captions still needs the mutable speech file."
@@ -807,7 +807,9 @@
     (let [org @organization
           input (assoc (select-keys desk [:people :members :owner])
                        :state state :conn conn :organization (delay org)
-                       :control (select-keys control [:id]) ::latest @latest-page)]
+                       :control (select-keys control [:id])
+                       ::latest (when-not (some viewer [:before :anchor :thread :limit])
+                                  @latest-page))]
       #(window input viewer))))
 
 (defn history [host request]

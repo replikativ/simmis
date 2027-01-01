@@ -418,6 +418,49 @@
           (is (= ["edited" "after"] (texts (read!))))))
       {:test-host hosted})))
 
+(deftest history-windows-use-the-pinned-room-outside-admission
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              write! #(operations/invoke! @hosted actor %1 (assoc %2 :command (str (random-uuid))))
+              room (get-in (write! :create-room {:title "Windows"}) [:receipt :id])
+              say #(get-in (write! :post {:room room :text %}) [:receipt :message])
+              a (say "first") b (say "second")
+              desk ((:lookup @hosted) room)
+              requests {"older" {:room room :before b} "one" {:room room :limit 1}
+                        "thread" {:room room :thread a}}
+              read! #(post "/observe" token {:rooms [room] :windows requests})
+              data #(get-in %1 [:pages %2 :data])
+              texts #(mapv :text (:chat %))
+              pin journal/read-basis
+              reads (atom 0)]
+          ;; The latest-page cache may already contain both messages.
+          (is (= ["first" "second"] (texts (get-in (read!) [:loaded room]))))
+          (with-redefs [journal/read-basis (fn [h] (swap! reads inc) (pin h))]
+            (let [result (read!)]
+              (is (= 1 @reads))
+              (is (= ["first"] (texts (data result "older"))))
+              (is (= ["second"] (texts (data result "one"))))
+              (is (= a (get-in (data result "thread") [:root :id])))))
+          (doseq [[pane request] requests]
+            (let [held (atom nil)
+                  result (while-paused #'conversation/window
+                           (fn [[input args]]
+                             (when (= (dissoc request :room) (select-keys args [:before :limit :thread]))
+                               (is (nil? (::conversation/latest input)))
+                               (reset! held (or (Thread/holdsLock (:fence @hosted))
+                                                (Thread/holdsLock (:state desk))))
+                               true))
+                           read!
+                           #(when (false? @held)
+                              (is (:receipt (write! :change-message {:room room :message a :text pane})))))]
+              (is (false? @held))
+              (is (= {:status 200 :error :changed} result))))
+          (let [bad (post "/observe" token {:windows {"bad" {:room room :anchor (str (random-uuid))}}})]
+            (is (= {:error :invalid} (data bad "bad"))))))
+      {:test-host hosted})))
+
 (deftest observations-during-a-post-and-deletion
   (with-server
     (fn [post _]
@@ -444,7 +487,7 @@
             (is (= (get-in full path) (get-in restored path))))
           (is (= (select-keys full [:directory :loaded]) (select-keys restored [:directory :loaded])))
           (is (nil? (:view-heads (read! a))))
-          (with-redefs [conversation/capture-latest (fn [& _] (throw (ex-info "inactive pane" {})))]
+          (with-redefs [conversation/capture-window (fn [& _] (throw (ex-info "inactive pane" {})))]
             (is (= {} (:loaded (post "/observe" token {:rooms [] :view-heads (:view-heads full)}))))))
         (is (= ["before"] (text (slow (fn []
                                         (is (say b "independent"))
