@@ -24,6 +24,16 @@
 (defn- slot-id [workflow position]
   (hasch/uuid [:is.simm.intake.process/slot workflow position]))
 
+(defn publications
+  "One replaceable wake per owner. Arm before read-basis. Neither a
+   successful installation nor a lost acknowledgement can strand a waiter."
+  [state delivery]
+  (let [signal (atom (promise))
+        wake (fn [_ _ _ _] (deliver (first (reset-vals! signal (promise))) true))]
+    (add-watch state ::publication wake)
+    (add-watch (:closed? delivery) ::publication wake)
+    signal))
+
 (defn read-basis
   "Pin the published fold first, then the database. A fold is installed
    only after its slot commits. If the next slot already exists, the

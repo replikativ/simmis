@@ -6,7 +6,7 @@
 
 (deftest updates-between-subscription-and-snapshot-are-visible
   (let [stream (channel/stream)
-        read! #(channel/observe! stream %1 0 %2)
+        read! #(let [cursor (channel/cursor! stream %1 0 (constantly true))] (assoc (%2) :cursor cursor))
         snapshot (read! nil (fn [] (channel/invalidate! stream) {:position 1}))
         caught-up (read! (:cursor snapshot) (constantly {:position 2}))]
     (is (= 1 (:position snapshot)))
@@ -17,10 +17,10 @@
 (deftest one-change-wakes-all-previous-observers
   (let [stream (channel/stream)
         cursor (:cursor @stream)
-        observers (repeatedly 3 #(future (channel/observe! stream cursor 1000 (constantly {:position 2}))))]
+        observers (repeatedly 3 #(future (channel/cursor! stream cursor 1000 (constantly true))))]
     (doall observers)
     (channel/invalidate! stream)
-    (is (= [2 2 2] (mapv #(:position (deref % 2000 nil)) observers)))))
+    (is (= (repeat 3 (:cursor @stream)) (mapv #(deref % 2000 nil) observers)))))
 
 (deftest subscription-pages
   (let [page (fn [rows] {:directory [{:id "r" :title "Room"}] :membership-revision 7
@@ -78,3 +78,28 @@
       (add-watch slot :count (fn [& _] (swap! writes inc)))
       (is (= :new (projection/at slot current (constantly :wrong))))
       (is (zero? @writes)))))
+
+(deftest a-reader-only-skips-a-proven-unrelated-append
+  ;; Deliver after each stream read. Missing even one successor must
+  ;; reconcile immediately, even if the latest wake looks unrelated.
+  (doseq [coalesced? [true false]]
+    (let [stream (channel/stream)
+          cursor (:cursor @stream)
+          seen (atom [])
+          reads (atom 0)
+          source (reify clojure.lang.IDeref
+                   (deref [_]
+                     (let [prior @stream]
+                       (case (swap! reads inc)
+                         1 (do (channel/invalidate! stream "other")
+                               (when coalesced?
+                                 (channel/invalidate! stream "mine")
+                                 (channel/invalidate! stream "other")))
+                         2 (when-not coalesced? (channel/invalidate! stream "mine"))
+                         nil)
+                       prior)))
+          end (channel/cursor! source cursor 1000
+                               (fn [room] (swap! seen conj room) (= room "mine")))]
+      (is (= end (:cursor @stream)))
+      (is (not= cursor end))
+      (is (= (if coalesced? ["other"] ["other" "mine"]) @seen)))))

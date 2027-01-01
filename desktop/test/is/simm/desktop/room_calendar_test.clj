@@ -86,6 +86,9 @@
     (is (:partial? result))
     (is (= 200 (count (:events result))))))
 
+(defn- overview [read-room allowed request]
+  ((calendar/capture-overview read-room allowed request) identity))
+
 (deftest only-selected-readable-rooms-compose
   (let [calls (atom [])
         read-room (fn [{:keys [room]}]
@@ -95,7 +98,7 @@
                                  {:unavailable? true}
                                  {:observed 100 :remaining-ms (if (= room "a") 12 30)
                                   :events [{:id "same" :from 2 :until 3}]})})
-        view #(calendar/overview read-room ["a" "b" "lost"] {:rooms % :date "2026-04-01"})]
+        view #(overview read-room ["a" "b" "lost"] {:rooms % :date "2026-04-01"})]
     (is (:error (view ["a" "hidden"])))
     (is (:error (view ["a" "a"])))
     (is (empty? @calls))
@@ -128,7 +131,7 @@
                     (when (= room "b") (swap! now + 900))
                     {:schedule {:observed (if (= room "a") 1000 @now)
                                 :remaining-ms (if (= room "a") 1000 600000) :events []}})
-        result {:activity {:data (calendar/overview read-room ["a" "b"] {:rooms ["a" "b"]})}}
+        result {:activity {:data (overview read-room ["a" "b"] {:rooms ["a" "b"]})}}
         path [:activity :data :schedule]]
     (is (= 100 (get-in (calendar/at-delivery result path @now) (conj path :remaining-ms))))
     (is (= {:error :changed} (calendar/at-delivery result path (swap! now + 100))))))
@@ -215,7 +218,7 @@
 (deftest local-dates-and-clock-changes
   (let [ms #(.toEpochMilli (java.time.Instant/parse %))
         read-room (fn [cmd] (is (= "Asia/Tokyo" (:zone cmd))) {})
-        view (calendar/overview read-room ["a"] {:rooms ["a"] :date "2027-03-14" :level "day" :zone "Asia/Tokyo"})
+        view (overview read-room ["a"] {:rooms ["a"] :date "2027-03-14" :level "day" :zone "Asia/Tokyo"})
         now (:from view)
         snapshot {:observed now :from (- now week/day) :until (+ now (* 2 week/day))
                   :events [{:id "previous" :all-day? true :from (- (:civil-from view) week/day) :until (:civil-from view)}
@@ -225,7 +228,7 @@
     (is (= (ms "2027-03-13T15:00:00Z") now))
     (is (= ["early" "today"] (mapv :id (:events (calendar/project snapshot view now)))))
     (is (:partial? (calendar/project (assoc snapshot :until (:until view)) view now)))
-    (is (= :invalid (:error (calendar/overview read-room ["a"] {:rooms ["a"] :zone "Bad/Zone"}))))
+    (is (= :invalid (:error (overview read-room ["a"] {:rooms ["a"] :zone "Bad/Zone"}))))
     (let [sunday (fn [date from until]
                    (let [{:keys [segments civil-from]} (period/coordinates {:date date :level "week" :zone "America/New_York"})
                          event {:id "meeting" :from (ms from) :until (ms until)}
@@ -255,7 +258,7 @@
         entries (into (sorted-map) [(slot 1 -3600000) (slot 2 -60000) (slot 3 86400000)])
         unavailable {:unavailable? true :sources [{:calendar-label "Shared" :unavailable? true}]}
         mixed (period/room-schedule entries interval unavailable)
-        displayed (calendar/overview (constantly {:schedule mixed}) ["r"] {:date "2027-01-04" :rooms ["r"] :level "day"})
+        displayed (overview (constantly {:schedule mixed}) ["r"] {:date "2027-01-04" :rooms ["r"] :level "day"})
         dense (into (sorted-map) (map #(slot % 0) (range 201)))
         limited (period/room-schedule dense interval nil)]
     (is (= ["2"] (mapv :uid (:events mixed))))

@@ -7,18 +7,30 @@
 
 (defn stream [] (atom (wakeup)))
 
-(defn invalidate! [stream]
-  (let [[prior _] (reset-vals! stream (wakeup))]
-    (deliver (:changed prior) true)))
+(defn invalidate!
+  "Only a plain append can name a room. A nil reason means reconcile
+   everything. Never link the old wake to the next promise."
+  ([stream] (invalidate! stream nil))
+  ([stream room]
+   (let [next (wakeup)
+         prior (first (reset-vals! stream next))]
+     (deliver (:changed prior) [(:cursor next) room]))))
 
-(defn observe! [stream cursor timeout-ms read-view]
-  (let [{:keys [changed] :as previous} @stream]
-    (when (= cursor (:cursor previous))
-      (deref changed timeout-ms false))
-    ;; A supervisor may stop without appending another event. Reconcile its
-    ;; status on timeout as well as after a signal notification.
-    (let [next-cursor (:cursor @stream)]
-      (assoc (read-view) :cursor next-cursor))))
+(defn cursor!
+  "An already waiting reader may skip a known unrelated append. A lost
+   successor, broad wake or timeout always reconciles. Keep one deadline
+   even during a continuous sequence of unrelated posts."
+  [stream cursor timeout-ms interested?]
+  (let [until (+ (System/nanoTime) (* 1000000 timeout-ms))]
+    (loop [expected cursor]
+      (let [{:keys [cursor changed]} @stream
+            ms (quot (- until (System/nanoTime)) 1000000)]
+        (if (and (= cursor expected) (pos? ms))
+          (let [[next room] (deref changed ms nil)]
+            (if (and room (not (interested? room)))
+              (recur next)
+              (:cursor @stream)))
+          cursor)))))
 
 (defn- stamp [scope value]
   (binding [*print-length* nil *print-level* nil]

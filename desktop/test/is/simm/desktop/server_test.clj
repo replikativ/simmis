@@ -51,6 +51,7 @@
             [is.simm.desktop.telegram-bridge :as telegram-bridge]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.sync.channel :as channel]
+            [is.simm.desktop.sync.reader :as reader]
             [is.simm.desktop.sync.observation :as observation]
             [replikativ.logging :as log]
             [taoensso.trove :as trove])
@@ -96,7 +97,8 @@
           (is (nil? (accounts/ensure-admin! conn {:email "Ada@example.invalid" :name "Ada" :password "correct horse"})))
           (is (nil? (accounts/ensure-admin! conn {:email "other@example.invalid" :name "Eve" :password "second admin"})))
           (instance/with-instance root
-            (merge {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
+            (merge {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)
+                    :wake-post! #(some-> (get @streams %1) (channel/invalidate! %2))}
                    (select-keys extra [:credit :allowance]))
             (fn [host]
               (with-open [mailbox (mail/service host (when-let [sources (:mail-sources extra)] (sources conn))
@@ -202,6 +204,181 @@
             (is (nil? (journal/read-basis desk)))
             (is (nil? (:chat (read!)))))))
       {:test-host hosted})))
+
+(deftest post-demand-includes-timeline-only-rooms
+  (let [interest #'reader/post-interest
+        data {:independent-wait? true :rooms ["open"] :windows {"pane" {:room "thread"}}
+              :activity {:op :calendar-overview :rooms ["calendar"]}}]
+    (is (= #{"open" "thread" "calendar"} (interest data)))
+    (is ((interest (dissoc data :independent-wait?)) "other-tab"))
+    (is ((interest (assoc data :independent-wait? false)) "other-tab"))
+    (is (= #{"one"} (interest {:independent-wait? true :activity {:op :calendar :room "one"}})))
+    (doseq [broad [{:briefing {}} {:search {}} {:unknown true} {:activity {:op :message-history}}]]
+      (is ((interest (merge data broad)) "other")))))
+
+(deftest shared-and-independent-waits
+  (with-server
+    (fn [post _]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+            create #(get-in (command :create-room {:title %}) [:receipt :id])
+            a (create "First tab") b (create "Second tab")
+            say #(get-in (command :post {:room % :text "A plain post"}) [:receipt :message])
+            read! #(post "/observe" token %)
+            wait! channel/cursor!]
+        (doseq [independent? [true false]]
+          (let [cursor (:cursor (read! {:rooms [a]}))
+                start (promise) inspected (promise)]
+            (with-redefs [channel/cursor!
+                          (fn [stream before ms interested?]
+                            (let [armed (reify clojure.lang.IDeref
+                                          (deref [_] (let [prior @stream] (deliver start true) prior)))]
+                              (wait! armed before ms
+                                     (fn [room]
+                                       (let [accept? (boolean (interested? room))]
+                                         (deliver inspected [room accept?])
+                                         accept?)))))]
+              (let [job (future (read! (cond-> {:rooms [a] :cursor cursor}
+                                         independent? (assoc :independent-wait? true))))]
+                (is (true? (deref start 5000 false)))
+                (is (some? (say b)))
+                (is (= [b (not independent?)] (deref inspected 5000 nil)))
+                (when independent?
+                  (is (not (realized? job)))
+                  (is (some? (say a))))
+                (let [answer (deref job 10000 nil)]
+                  (is (= 200 (:status answer)))
+                  (is (not= cursor (:cursor answer)))
+                  (is (= #{a} (set (keys (:loaded answer))))))))))))))
+
+(deftest revalidate-at-handoff
+  ;; An adapter may queue a packet after encoding. Keep only its final
+  ;; check, then cross each invalidation without recapturing any data.
+  (let [session (atom {:actor "viewer"})
+        version (atom 1)
+        now (System/currentTimeMillis)
+        view {:loaded {} :activity {:data {:schedule {:observed now}}}}
+        host {:fence (Object.)}]
+    (with-redefs-fn {#'reader/capture (constantly {:cut 1 :view view})
+                     #'reader/basis (fn [& _] @version)}
+      (fn []
+        (let [{:keys [check! packet]} (#'reader/prepare host "viewer" {} nil #(deref session) identity)]
+          (is (pos? (get-in packet [:activity :data :schedule :remaining-ms])))
+          (is (= :ok (check!)))
+          (let [expired? calendar/expired?]
+            (with-redefs [calendar/expired? (fn [schedule _] (expired? schedule (+ now 600000)))]
+              (is (= :changed (check!)))))
+          (reset! version 2)
+          (is (= :changed (check!)))
+          (reset! session nil)
+          (is (= :expired (check!))))))))
+
+(deftest a-publication-retry-has-one-deadline
+  (let [slots (java.util.concurrent.Semaphore. 1)
+        retry! #'reader/refresh
+        attempts (atom 0)
+        signal (deliver (promise) true)
+        next! #(case (swap! attempts inc)
+                 1 {:pending signal}
+                 2 {:packet :fresh})]
+    (is (= {:error :busy} (retry! slots (System/nanoTime) next!)))
+    (is (= {:packet :fresh} (retry! slots (+ (System/nanoTime) 5000000000) next!)))
+    (is (= 2 @attempts))
+    (is (= 1 (.availablePermits slots)))))
+
+(deftest publication-wait-yields-to-other-rooms
+  (let [host (atom nil) pool (reader/pool) stats (:stats pool)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [actor token]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+              create #(get-in (command :create-room {:title %}) [:receipt :id])
+              a (create "Publishing") b (create "Independent")
+              invitation (:invitation (command :add-person {:name "Kim" :email "kim@example.invalid"}))
+              member (post "/join" nil {:invitation invitation :password "second member"})
+              scope {:room a :person (:actor member)}
+              {:keys [state] :as desk} ((:lookup @host) a)
+              read! #(post "/observe" %1 {:rooms %2})
+              toggle! #(locking state
+                         (journal/record! desk @#'operations/fold
+                           {:op :set-guide :actor actor :enabled (not (:guide-enabled @state))
+                            :command (str (random-uuid))}))]
+          (is (:receipt (command :add-member scope)))
+          (doseq [lost? [false true]]
+            (let [committed (promise) resume (promise)
+                  append journal/append! pin journal/read-basis
+                  ;; More waiters than there are rendering slots.
+                  arrived (java.util.concurrent.CountDownLatch. 10)]
+              (with-redefs [journal/append!
+                            (fn [target row]
+                              (let [result (append target row)]
+                                (when (identical? state (:state target))
+                                  (deliver committed true)
+                                  (deref resume 30000 false)
+                                  (when lost? (throw (ex-info "reply lost" {:lost true}))))
+                                result))
+                            journal/read-basis
+                            (fn [target]
+                              (let [basis (pin target)]
+                                (when (and (nil? basis) (identical? state (:state target)))
+                                  (.countDown arrived))
+                                basis))]
+                (let [writer (future (try (toggle!) :installed
+                                          (catch Exception e (if (:lost (ex-data e)) :lost (throw e)))))]
+                  (try
+                    (is (true? (deref committed 10000 false)))
+                    (let [jobs (mapv (fn [_] (future (read! token [b a]))) (range 9))
+                          other (future (read! (if lost? token (:token member)) [a]))]
+                      (is (.await arrived 10 java.util.concurrent.TimeUnit/SECONDS))
+                      (is (not-any? realized? (conj jobs other)))
+                      (is (get-in (deref (future (read! token [b])) 5000 nil) [:loaded b :journal-position]))
+                      (is (zero? (:active (stats))))
+                      (when-not lost?
+                        (is (:receipt (deref (future (command :remove-member scope)) 5000 nil))))
+                      (deliver resume true)
+                      (is (= (if lost? :lost :installed) (deref writer 10000 nil)))
+                      (doseq [job jobs]
+                        (let [reply (deref job 10000 nil) view (get-in reply [:loaded a])]
+                          (is (get-in reply [:loaded b :journal-position]))
+                          (if lost?
+                            (is (= {:error :denied} view))
+                            (is (= [(:position @state) false] [(:journal-position view) (:guide-enabled view)])))))
+                      (let [reply (deref other 10000 nil)]
+                        (is (= 200 (:status reply)))
+                        (is (nil? (get-in reply [:loaded a :chat])))))
+                    (finally (deliver resume true) @writer))))))))
+      {:test-host host :observation-pool pool})
+    (is (= {:active 0 :queued 0 :occupied 0 :refused 0} (stats)))))
+
+(deftest calendar-and-chat-pin-one-room-value
+  (let [host (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+              room (get-in (command :create-room {:title "Shared read"}) [:receipt :id])
+              desk ((:lookup @host) room)
+              say #(get-in (command :post {:room room :text %}) [:receipt :message])
+              id (say "First post")
+              read! #(post "/observe" token {:rooms [room] :activity %})
+              request {:op :calendar-overview :rooms [room]}
+              reads (atom 0) pin journal/read-basis]
+          (with-redefs [journal/read-basis (fn [h] (swap! reads inc) (pin h))]
+            (let [answer (locking (:state desk) (deref (future (read! request)) 10000 nil))]
+              (is (= [id] (mapv :id (get-in answer [:activity :data :rows]))))
+              (is (= [id] (mapv :id (get-in answer [:loaded room :chat]))))
+              (is (= 1 @reads))))
+          (doseq [activity [request {:op :calendar :room room}]]
+            (let [answer (while-paused #'conversation/calendar
+                           (fn [_]
+                             (is (not (Thread/holdsLock (:fence @host))))
+                             (is (not (Thread/holdsLock (:state desk))))
+                             true)
+                           #(read! activity)
+                           #(is (:receipt (command :change-message
+                                                    {:room room :message id :text (str (random-uuid))}))))]
+              (is (= {:status 200 :error :changed} answer))))))
+      {:test-host host})))
 
 (deftest latest-page-outside-admission
   (let [hosted (atom nil)]
@@ -432,9 +609,9 @@
 (deftest bounded-observation
   (let [waiting (promise) queued (promise)
         readers (proxy [java.util.concurrent.Semaphore] [1 true]
-                  (acquire []
+                  (tryAcquire [timeout unit]
                     (when (zero? (.availablePermits this)) (deliver waiting true))
-                    (proxy-super acquire)))
+                    (proxy-super tryAcquire timeout unit)))
         slots (java.util.concurrent.Semaphore. 2)
         refused (atom 0)]
     (with-server

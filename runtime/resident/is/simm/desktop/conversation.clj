@@ -295,7 +295,7 @@
                     (catch Throwable t (.release slots) (throw t)))]
     (after-admission! #(finish-post! ticket slots notify!))))
 
-(defn post! [{:keys [control notify! guide state members decide-attention post-slots after-admission!]}
+(defn post! [{:keys [control notify! notify-post! guide state members decide-attention post-slots after-admission!]}
               actor {:keys [command text reply]}]
   (let [id (post-id command)
         prior (message control command)
@@ -324,7 +324,7 @@
                  post)]
       (if (and after-admission! post-slots (nil? prior) (nil? reply) (= :team to)
                (empty? targets) (empty? mentions) (empty? audience))
-        (admit-plain! control post post-slots after-admission! notify!)
+        (admit-plain! control post post-slots after-admission! (or notify-post! notify!))
         (try
           (when-not prior (d/post! control post))
           ;; Sending again what has been changed since does not start anything.

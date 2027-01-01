@@ -55,7 +55,11 @@
                       (post! token path (if (> (- (js/performance.now) start) 1000)
                                           (dissoc data :cursor) data) abort)))
           (.catch (fn [_] {:error :unavailable}))))
-    (post! token path data abort)))
+    ;; A holder of a Web Lock may also be waiting for rooms in other
+    ;; tabs. Only an independent poll can narrow wakes to its own rooms.
+    (post! token path (cond-> data
+                        (and (= path "/observe") (:cursor data))
+                        (assoc :independent-wait? true)) abort)))
 
 (defn- send-file!
   "Send a file as it is on the disk, without reading it into the page. `register!`

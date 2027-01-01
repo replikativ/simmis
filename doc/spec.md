@@ -103,6 +103,9 @@ added there.
   success only after publication. A retry while the outcome is unknown keeps
   the same command id. At most 64 plain posts per desk can await publication
   outside admission. A full desk refuses new plain posts without queuing.
+  Run launch and withdrawal share the organization fence. A withdrawal skips
+  idle rooms, rechecks active Runs under the room monitor and cancels those
+  that lost authority. A handover also resets the transferred room.
   `server_test/withdrawal-while-a-plain-post-commits`,
   `scenarios_test/interrupting-the-waiter-keeps-the-booked-slot`
   A simulation that somebody watches checks every two seconds.
@@ -1411,7 +1414,12 @@ What makes a simulation something that others can build on:
   public page and renders the viewer's rows, including Run summaries. A later edit
   retires that slot even if decoding has yet to start. Unfinished call captions depend
   on a live speech file, so those rooms still render under admission. Explicit history
-  windows and direct operations keep their synchronous path. Readers can use an open
+  windows render synchronously. A room's latest chat, explicit windows and calendar
+  timeline in one observation use the same pinned journal and room database pair.
+  Calendar message scans and the merge across rooms run after leaving admission.
+  Calendar sources, appointments and planned activities are captured under admission.
+  Private calendar delivery receipts are joined to the viewer's rendered cards before
+  compaction. Direct operations keep their synchronous path. Readers can use an open
   Memory while another opens. Preparation reads book titles once per visible open Memory.
   A cold open or changed organization requires a read at admission. A newly created book
   can appear on the next refresh. The desktop requests at most three visible rooms.
@@ -1419,8 +1427,11 @@ What makes a simulation something that others can build on:
   A workspace reads the published room journal position before taking the room database
   value. Slots are contiguous and the writer publishes each position only after commit.
   When the next slot is absent at that value, the workspace can read the two together
-  without taking the room monitor. A commit ahead of publication requires waiting for
-  the writer and checking the owner again. A lost acknowledgement closes that owner.
+  without taking the room monitor. The desktop reader takes a publication wake before
+  checking the pair. If any commit is ahead of publication, it drops the whole capture,
+  leaves admission and returns its rendering slot. On installation or closure it retries
+  with current authority and the original wake cursor. A lost acknowledgement closes
+  that owner. A direct workspace read can still wait on the room monitor.
   This orders the journal with the room value only. A post can precede its Run's
   publication receipt, and live controls and balances can advance independently.
   Rights, names on messages, Run details and live controls are applied for the current
@@ -1428,7 +1439,11 @@ What makes a simulation something that others can build on:
   Memory at most once for this viewer at one organization value. Those decisions expire
   with the page. A new post can arrive on the next refresh.
   Before sending, a changed session, access revision, room delivery owner or edit marker
-  invalidates a pending answer. This is a final check before writing, not a transaction across stores.
+  invalidates a pending answer, including a calendar-only read. The adapter checks after
+  encoding and any revocable queue, at the last controlled handoff. It also checks the
+  calendar grant and expiry at that point. This does not synchronize independent stores.
+  `server_test/calendar-and-chat-pin-one-room-value`, `server_test/revalidate-at-handoff`,
+  `server_test/publication-wait-yields-to-other-rooms`,
   `files_test/published-stores-are-readable-during-an-open`, `server_test/book-titles-follow-room-access`,
   `conversation_test/recent-commands-follow-the-journal`, `conversation_test/shared-page-keeps-only-timeline-facts`,
   `conversation_test/an-edit-retires-even-a-late-preparation`, `conversation_test/only-public-references-are-shared`,
@@ -1440,13 +1455,22 @@ What makes a simulation something that others can build on:
   A missing room disappears. A missing predecessor requires a fresh view. An answer to an old
   subscription cannot advance the cursor. Private mail, calendar and external status keep their
   own freshness checks. Clients that do not send view heads get full pages.
-  `channel_test/subscription-pages`
+  A tab holding a shared wait represents every other tab on that cursor and wakes on
+  every post. An independent reader may skip a plain append only if it can follow an unbroken sequence
+  of wakes and its visible rooms, windows and calendars exclude the affected room.
+  Unknown interests, searches, briefings, a missing successor and general wakes require
+  reconciliation. Skips never extend the original idle deadline.
+  `channel_test/subscription-pages`, `channel_test/a-reader-only-skips-a-proven-unrelated-append`,
+  `server_test/post-demand-includes-timeline-only-rooms`, `server_test/shared-and-independent-waits`
 * **V9** A waiting subscription takes no rendering slot. After wake, up to 128 refreshes
   can be in progress through the end of the write, including up to eight assembling and
-  encoding replies. A full queue returns HTTP 503. The desktop reconnects with a fresh
+  encoding replies. A publication wait counts toward the 128. The 20-second idle poll,
+  rendering admission and publication retries share a 28-second wait budget. Already
+  running work and socket writes can take longer. A full queue or exhausted wait budget
+  returns HTTP 503. The desktop reconnects with a fresh
   view. A slow socket never holds a rendering slot or the admission lock. These bounds
   apply to refresh work, not to idle connections or all HTTP requests.
-  `server_test/bounded-observation`
+  `server_test/bounded-observation`, `server_test/a-publication-retry-has-one-deadline`
 
 ## Operating an instance
 
@@ -1554,7 +1578,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Simulation inputs | Ordinary events for `step` (S1, S13). Optional field descriptions in `simmis-interface`. The desktop uses the same fields as page actions. | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |
-| State in the browser | `/observe`, and Kabel for a running simulation | |
+| State in the browser | `sync.reader/observe!` assembles one authorized response. HTTP `/observe` carries it. `sync.channel` and the desktop check the predecessor (V7–V9). Kabel carries live simulation frames. | A second subscription loop for the same views. |
 
 ## How it is tested
 
@@ -1660,7 +1684,7 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 | R4 | `dispatch-requires-authority` | `server_test/withdrawal-while-a-plain-post-commits` covers admission and later publication. |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
-| V7 | `same-prefix` | `server_test/workspace-reads-an-acknowledged-prefix` tests the read order and the gap at publication |
+| V7 | `same-prefix` | `server_test/workspace-reads-an-acknowledged-prefix` tests read order. The model covers prefix agreement only. HTTP tests cover wake-up, cancellation of access and permit release. |
 | D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |
 
 The next model is the decision rule (D5 to D7). It extends the function of D4, `is.simm.decision/missing`, and is

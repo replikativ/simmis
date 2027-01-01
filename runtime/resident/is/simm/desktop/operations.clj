@@ -312,13 +312,19 @@
   "What only the owner of a room does there."
   #{:admin :manage-agents})
 
+(def ^:private action-lists
+  ;; Only the catalog is static. Select the viewer's list at every admission.
+  (let [names (fn [wanted?] (into [] (for [[op [_ action]] (catalog) :when (wanted? action)]
+                                       (str "simmis_" (name op)))))
+        owner (names managing)]
+    (into {} (for [admin? [false true]]
+               [admin? {:actions (names #(and (not (managing %)) (or admin? (not= :manage-people %))))
+                        :manage-actions owner}]))))
+
 (defn actions
-  "Command names a desktop may offer this person: everywhere, and additionally
-   in rooms they own. A hint for the display. Every call is checked again."
+  "Display hints only. Every command checks authority again."
   [host actor]
-  (let [names (fn [wanted?] (into [] (for [[op [_ action]] (catalog) :when (wanted? action)] (str "simmis_" (name op)))))]
-    {:actions (names #(and (not (managing %)) (or (not= :manage-people %) (can? host actor %))))
-     :manage-actions (names managing)}))
+  (action-lists (boolean (can? host actor :manage-people))))
 
 (defn- room-host
   "The open room with its current people, or nil."
@@ -953,7 +959,11 @@
                               external (when-let [read (:room-events host)] (read (:room-id host) interval))
                               events (period/room-schedule (:appointments @(:state host)) interval external)]
                           (require! (= (some? (:memory cmd)) (some? (:generation cmd))) :invalid)
-                          (cond-> (conversation/calendar host interval (:after cmd))
+                          (cond-> (if (::defer-calendar host)
+                                    (let [input (assoc (select-keys host [:state :conn :people])
+                                                       :control (select-keys (:control host) [:id]))]
+                                      {::render #(conversation/calendar input interval (:after cmd))})
+                                    (conversation/calendar host interval (:after cmd)))
                             events (assoc :schedule events)
                             (can? host actor :admin)
                             (assoc :planned (period/planned interval (:activities (automation/view host))))
@@ -1385,11 +1395,47 @@
       (= op :file-history) (update result :history #(mapv enrich %))
       :else (update result :rows #(mapv enrich %)))))
 
+(defn room-versions
+  "Check under admission, including after encoding. Appends wake the next
+   poll. Edits, removal and a fenced or replaced delivery invalidate this one."
+  [{:keys [lookup]} actor rooms]
+  (into {}
+        (for [id rooms
+              :when (access/id id)
+              :let [{:keys [state delivery] :as desk} (lookup id)]
+              :when (and delivery (access/can? desk actor :read))]
+          ;; Edits and access changes are serialized by the host fence.
+          ;; A worker can independently retire this owner. Sample its
+          ;; monotone closed flag last, without waiting on its journal.
+          (let [edit (:last-message-change @state)
+                closed? (:closed? delivery)]
+            [id [closed? @closed? edit]]))))
+
+(defn capture-bases
+  "Pin the readable rooms of a desktop observation under admission. Key
+   each pair by the delivery owner's identity. A gap discards the entire
+   attempt. Wait outside admission, then begin again with fresh authority."
+  [{:keys [lookup]} versions]
+  (reduce-kv
+    (fn [result id [closed?]]
+      (let [desk (lookup id)]
+        (if-not (identical? closed? (get-in desk [:delivery :closed?]))
+          result
+          (let [changed @(::publications desk)]
+            ;; Retirement before arming has already issued its final wake.
+            (if @closed?
+              result
+              (if-let [basis (journal/read-basis desk)]
+                (assoc-in result [:bases closed?] basis)
+                (reduced {:pending changed})))))))
+    {:bases {}} versions))
+
 (defn- workspace-view [host actor desk cmd]
   ;; A worker may still be publishing or settling a Run. Wait only if
   ;; the journal commit overtook the fold. Even then, take just the pair
   ;; under the monitor and release it before projecting or linking Runs.
-  (let [basis (or (journal/read-basis desk)
+  (let [basis (or (get (::bases host) (get-in desk [:delivery :closed?]))
+                  (journal/read-basis desk)
                   (locking (:state desk)
                     (require! (can? desk actor :read) :denied)
                     (journal/read-basis desk)))
@@ -1532,7 +1578,10 @@
                            (and token (= :create-token op)) (merge (access-token token (:days args)))
                            (and token (not= :create-token op)) (assoc :invite (invitation token))))]
                 (when (#{:set-status :remove-member :transfer} op)
-                  (run! turn/stop-unentitled! (vals ((:desks host)))))
+                  ;; This fence also orders launch!. A Run may finish while
+                  ;; we inspect it, so recheck any candidate under its monitor.
+                  (doseq [desk (vals ((:desks host))) :when (busy? desk)]
+                    (turn/stop-unentitled! desk)))
                 (when (and (= :transfer op) (:room args))
                   (some-> ((:lookup host) (:room args)) turn/change-hands!))
                 {:id id :token token :had had})))]
@@ -1588,9 +1637,11 @@
   ;; selected room owns its journal, receipts, policy and Dvergr message log.
   (locking (:fence host)
     (let [path-op? (or (contract/file-ops op) (= :document op))
-          target (if (host-ops op) host (room-host host (:room args)))]
+          target (if (host-ops op) host (room-host host (:room args)))
+          capture? (and (::bases host) (#{:workspace :calendar} op))
+          basis (when capture? (get (::bases host) (get-in target [:delivery :closed?])))]
       (cond
-        (or (nil? target) (and (contains? args :room) (not (contract/room-ops op)))) {:error :denied}
+        (or (nil? target) (and capture? (nil? basis)) (and (contains? args :room) (not (contract/room-ops op)))) {:error :denied}
         :else
         (let [room (:room args)
               wiki-grant (partial wiki-destination host actor room)
@@ -1598,6 +1649,7 @@
                         (= op :post) (assoc :after-admission! after-admission!)
                         (= op :workspace) (assoc ::capture-latest (::capture-latest host)
                                                  :workspace-view (partial workspace-view host actor))
+                        (and basis (= op :calendar)) (merge basis {::defer-calendar true})
                         (= op :calendar) (assoc :calendar-journal (partial calendar-journal host actor room)
                                               :room-events (:room-events host))
                         (#{:set-room-model :set-monitor :wiki-note :ask-model :model-context} op) (assoc :wiki-grant wiki-grant :wiki-room room)
@@ -1646,7 +1698,7 @@
                         (#{:post :ask-model :model-context} op)
                         (assoc :proposal #(git-server/in-room host actor room %)
                                :discuss! #(git-server/discuss! host (git-server/in-room host actor room %))))
-              reply (if (= op :workspace)
+              reply (if (or (= op :workspace) basis)
                       (execute! context actor op args)
                       (locking (or (:state target) (:fence host))
                         (execute! context actor op args)))]
@@ -1790,12 +1842,12 @@
 
 (defn capture-workspace
   "Only for the desktop's latest page under admission. The host must call
-   render-workspace outside admission and check the cut before delivery."
+   render-view outside admission and check the cut before delivery."
   [host actor room]
   (invoke! (assoc host ::capture-latest true) actor :workspace {:room room}))
 
-(defn render-workspace
-  "Finish a captured workspace before compaction and the final delivery check."
+(defn render-view
+  "Finish a captured calendar or workspace before compaction and the final delivery check."
   [view]
   (if-let [render (::render view)]
     (try (merge (dissoc view ::render) (render))
@@ -2051,7 +2103,8 @@
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe
-                {:screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
+                {::publications (journal/publications state delivery)
+                 :screens (:screens config) :fence (:fence config) :drive-wiki! drive-wiki! :monitor-service (atom nil) :organization organization
                  :post-slots (java.util.concurrent.Semaphore. 64)
                  :room-id room-id :native-id memory :history-pages (atom []) :latest-page (volatile! (atom nil)) :member-list (atom nil) :delivery delivery
                  :projection (fn [s row] (concat (agents/projection s row) (conversation/change-tx conn s row))) :ticket ticket :workflow workflow :conn conn

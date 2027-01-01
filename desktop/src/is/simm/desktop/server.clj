@@ -16,6 +16,7 @@
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
             [is.simm.desktop.sync.channel :as channel]
+            [is.simm.desktop.sync.reader :as reader]
             [is.simm.desktop.github-credentials :as credentials]
             [is.simm.desktop.google-connection :as google]
             [is.simm.desktop.google-calendar :as google-calendar]
@@ -64,7 +65,7 @@
            [java.net InetSocketAddress]
            [java.nio.charset StandardCharsets]
            [java.nio.file Files]
-           [java.util.concurrent Executors Semaphore]))
+           [java.util.concurrent Executors]))
 
 (defn- asset [uri]
   (case uri
@@ -351,126 +352,6 @@
       (tell-of-change! host (parse-uuid actor)))
     reply))
 
-(defn- requested-rooms [data]
-  (when (vector? (:rooms data)) (:rooms data)))
-
-(defn- chat-versions
-  "Check under admission, including after encoding. Appends wake the next
-   poll. Edits, removal and a fenced or replaced delivery invalidate this one."
-  [{:keys [lookup]} actor data]
-  (let [windows (when (map? (:windows data)) (take 3 (vals (:windows data))))]
-    (into {}
-          (for [id (distinct (concat (requested-rooms data) (map :room windows)))
-                :when (and (string? id) (access/id id))
-                :let [{:keys [state delivery] :as desk} (lookup id)]
-                :when (and delivery (access/can? desk actor :read))]
-            ;; Edits and access changes are serialized by the host fence.
-            ;; A worker can independently retire this owner. Sample its
-            ;; monotone closed flag last, without waiting on its journal.
-            (let [edit (:last-message-change @state)
-                  closed? (:closed? delivery)]
-              [id [closed? @closed? edit]])))))
-
-(defn- render-snapshot [host actor snapshot]
-  ;; Receipt lookup needs the viewer's rendered cards, before compaction.
-  (let [{:keys [loaded pages] :as view} (update snapshot :loaded update-vals ops/render-workspace)
-        copies (calendar-delivery/copies host actor
-                 (concat loaded (for [[_ {:keys [request data]}] pages] [(:room request) data])))]
-    (cond-> view copies (assoc-in [:settings :personal :calendar-copies] copies))))
-
-(defn- snapshot [host actor data cursor {:keys [controlled room-pages external access]}]
-  (let [{:keys [rooms] :as roster} (ops/invoke! host actor :rooms {})
-        roster (update roster :directory
-                       #(mapv (fn [entry] (cond-> entry
-                                            (:meeting host) (assoc :meeting? true)
-                                            (:captions? host) (assoc :captions? true)
-                                            (:records-calls? host) (assoc :records-calls? true)
-                                            (:hear! host) (assoc :live-speech? true)
-                                            (:narrate host) (assoc :narration? true))) %))
-        mailbox (mail/settings host actor)
-        calendars (when-let [settings (get-in host [:calendars :settings])] (settings actor))
-        ;; Only authenticated desktop observations add the owner's private schedule.
-        calendar-host (if-let [events (get-in host [:calendars :desktop-events])]
-                        (assoc host :room-events (partial events actor)) host)
-        accounts (when-let [settings (get-in host [:external-accounts :settings])] (settings actor))
-        room-mirrors (when-let [rooms (get-in host [:mirrors :rooms])] (rooms actor))
-        mirrors (when-let [settings (get-in host [:mirrors :settings])] (settings actor))
-        imports (when-let [settings (get-in host [:imports :settings])] (settings actor))
-        connection (connections/settings host actor (:directory roster))
-        requested-docs (set (take 32 (when (vector? (:documents data)) (:documents data))))
-        documents (into {} (for [{room :id :keys [memories]} (:directory roster)
-                                 {:keys [id generation native?]} memories
-                                 :let [key [room id generation]]
-                                 :when (and (not native?) (requested-docs key))]
-                             [key (ops/invoke! host actor :document
-                                               {:room room :memory id :generation generation})]))
-        browsers (into {} (for [[pane request] (concat (take 3 (when (map? (:browsers data)) (:browsers data)))
-                                                     (take 16 (when (map? (:rail data)) (:rail data))))
-                                 :when (and (string? pane) (map? request)
-                                            (or (not (contains? (:rail data) pane))
-                                                (and (or (:folder request) (:search request))
-                                                     (not (:path request)))))]
-                             (let [cmd (cond-> request
-                                         (:path request) (assoc :focused true)
-                                         (get (:heads data) pane) (assoc :if-head (get (:heads data) pane)))]
-                               [pane {:request request
-                                      :data (cond
-                                              (and (:conversations? request) (contains? request :room))
-                                              (if (contains? (:rail data) pane) {:error :denied}
-                                                  (get controlled pane {:error :denied}))
-                                              (:conversations? request)
-                                              (mail/observe host actor request (get (:heads data) pane))
-                                              (:git? request) (ops/invoke! host actor :git-status (dissoc request :git?))
-                                              :else (ops/invoke! host actor :files cmd))}])))
-        pages (into {} (for [[pane request] (take 3 (when (map? (:windows data)) (:windows data)))
-                             :when (and (string? pane) (map? request) (some #{(:room request)} rooms))]
-                         [pane {:request request :data (ops/invoke! host actor :workspace (dissoc request :selection))}]))
-        shared (controlled-mail/visible-pages
-                (:controlled-mail host)
-                (select-keys room-pages
-                             (for [[pane {:keys [request data]}] pages
-                                   :when (or (nil? (:thread request))
-                                             (and (get-in data [:root :source-discussion?])
-                                                  (= (:thread request) (get-in data [:root :id]))))]
-                               pane)))
-        requested (set (requested-rooms data))
-        loaded (into {} (for [room rooms :when (contains? requested room)]
-                          [room (ops/capture-workspace host actor room)]))]
-    (cond-> (merge roster
-                   (hash-map :documents documents :browsers browsers :pages pages
-                   :cursor cursor :loaded loaded :membership-revision access)
-                   (ops/actions host actor))
-      shared (assoc :room-mail shared)
-      external (assoc :external (connections/response host external))
-      connection (assoc-in [:settings :connections] connection)
-      (:build host) (assoc :build (:build host))
-      calendars (assoc-in [:settings :calendars] calendars)
-      accounts (assoc-in [:settings :personal :external-accounts] accounts)
-      room-mirrors (assoc-in [:settings :room-mirrors] room-mirrors)
-      mirrors (assoc-in [:settings :personal :file-mirrors] mirrors)
-      mirrors (assoc-in [:settings :personal :mirror-memories]
-                        (into [] (keep (fn [{:keys [id title]}]
-                                        (when (organization/private-file-destination @(:organization host)
-                                                (parse-uuid actor) (parse-uuid id))
-                                          {:id id :title title}))) (:owned roster)))
-      imports (assoc-in [:settings :personal :file-imports] imports)
-      mailbox (assoc-in [:settings :personal :mail] mailbox)
-      mailbox (update :owned into (mail/memories mailbox))
-      (map? (:accounting data))
-      (assoc :accounting {:request (:accounting data) :data (ops/invoke! host actor :book-report (:accounting data))})
-      (map? (:briefing data))
-      (assoc :briefing {:request (:briefing data) :data (ops/invoke! host actor :briefing (:briefing data))})
-      (map? (:issues data)) (assoc :issues (ops/invoke! host actor :issues {}))
-      (map? (:search data))
-      (assoc :search {:request (:search data) :data (ops/invoke! host actor :search (:search data))})
-      (= :calendar-overview (get-in data [:activity :op]))
-      (assoc :activity {:request (:activity data)
-                        :data (room-calendar/overview #(ops/invoke! calendar-host actor :calendar %) rooms (:activity data))})
-      (and (map? (:activity data))
-           (#{:calendar :wiki-history :message-history :run-history :file-history} (get-in data [:activity :op])))
-      (assoc :activity (let [{:keys [op] :as request} (:activity data)]
-                         {:request request :data (ops/invoke! (if (= op :calendar) calendar-host host) actor op (dissoc request :op))})))))
-
 (def ^:private ticket-ms 60000)
 
 (def ^:private playable
@@ -575,42 +456,13 @@
       (.set "Location" (str "/" prefix (if ok? "/connected" "/failed"))))
     (respond! exchange 303 "text/plain" (byte-array 0))))
 
-(defn- observation-pool []
-  (let [workers 8 capacity 128
-        readers (Semaphore. workers true)
-        observers (Semaphore. capacity)
-        refused (atom 0)]
-    {:readers readers :observers observers :refused refused
-     :stats (fn [] {:active (- workers (.availablePermits readers))
-                    :queued (.getQueueLength readers)
-                    :occupied (- capacity (.availablePermits observers))
-                    :refused @refused})}))
-
 (defn- api! [{:keys [organization fence sessions] :as host} ^HttpExchange exchange uri]
   (let [token (.getFirst (.getRequestHeaders exchange) "Authorization")
         limited? (and (= "/mcp" uri) (contains? @(:clients host) token))
         signed-in (:actor (get @sessions token))
         data (payload exchange (and (#{"/command" "/mcp" "/file-mirror"} uri) (active host token)))
-        calendar-request (case uri "/observe" (:activity data) "/command" data nil)
-        overview? (and (= uri "/observe") (= :calendar-overview (:op calendar-request)))
-        calendar? (and (:calendars host) (or overview? (= :calendar (:op calendar-request))))
-        version #(cond-> {:directory (ops/directory-version host)
-                           :access (some->> signed-in parse-uuid (organization/access-revision @organization))}
-                   calendar?
-                   (assoc :schedule (let [version! (get-in host [:calendars :version])]
-                                      (if overview?
-                                        (mapv version! (when (vector? (:rooms calendar-request))
-                                                         (:rooms calendar-request)))
-                                        (version! (:room calendar-request)))))
-                   (= uri "/observe")
-                   (assoc :chats (chat-versions host signed-in data)
-                          :mirror-grants (when-let [items (get-in host [:external-accounts :selections])]
-                                           (mapv (juxt :id :revision) (items signed-in)))
-                          :controlled (controlled-mail/observations host signed-in data)
-                          :room-pages (controlled-mail/room-pages host signed-in data)
-                          :external (connections/projections host signed-in data)
-                          :private (when (:mail host)
-                                     (mail/snapshot-revisions host signed-in (:browsers data)))))
+        calendar? (and (:calendars host) (= uri "/command") (= :calendar (:op data)))
+        version #(reader/version host signed-in (when calendar? data))
         cut (volatile! nil)
         run (fn [actor mcp]
               (case uri
@@ -638,7 +490,7 @@
                ;; admission monitor during a potentially blocking socket write.
                (let [result (if calendar?
                               (room-calendar/at-delivery result
-                                (if (= uri "/observe") [:activity :data :schedule] [:schedule])
+                                [:schedule]
                                 (System/currentTimeMillis))
                               result)
                      [mime body] (if (and (= uri "/file-mirror") (bytes? (:download result)))
@@ -656,6 +508,7 @@
                                  (and (= uri "/file-mirror") (or (:page result) (:head result) (:shared-view result))
                                       (not ((get-in host [:mirrors :current?]) signed-in data result))) :changed
                                  (and @cut (not= @cut (version))) :changed
+                                 (and calendar? (room-calendar/expired? (:schedule result) (System/currentTimeMillis))) :changed
                                  :else :ok)))
                    :ok (respond! exchange 200 mime body)
                    :changed (reply! exchange 200
@@ -667,9 +520,6 @@
         respond (comp send! pack)]
     (cond
       (not (map? data)) (reply! exchange 400 {:error :invalid})
-      ;; Same limit as the layout. Apply it to external sources as well.
-      (and (= uri "/observe") (> (count (requested-rooms data)) 3))
-      (reply! exchange 400 {:error :invalid})
       (#{"/login" "/join" "/reset"} uri)
       (let [{:keys [error] :as result} (if (and (= uri "/login") (not (json? exchange)) (remember? host exchange))
                                          (browser-login! host exchange data)
@@ -733,32 +583,15 @@
       (let [{:keys [error] :as result} (change-password! host (client-address host exchange) token signed-in data)]
         (reply! exchange (if error 400 200) result))
       (= uri "/observe")
-      ;; Idle subscriptions do not occupy the ready queue. Bound that queue
-      ;; through the write. Only the smaller pool may assemble and encode a
-      ;; view, and it never waits for a socket or holds admission during I/O.
-      (let [cursor (:cursor (channel/observe! (stream-of host signed-in) (:cursor data) 20000 (constantly {})))
-            {:keys [^Semaphore observers ^Semaphore readers refused]} (:observation-pool host)]
-        (if-not (.tryAcquire observers)
-          (do (swap! refused inc) (reply! exchange 503 {:error :busy}))
-          (try
-            (ops/prepare-views! host signed-in (concat (take 3 (when (map? (:browsers data)) (vals (:browsers data))))
-                                                     (take 16 (when (map? (:rail data)) (vals (:rail data))))))
-            (connections/prepare! host signed-in data)
-            (when-let [prepare! (get-in host [:mirrors :prepare!])] (prepare! signed-in))
-            (.acquire readers)
-            (send!
-              (try
-                (pack (when-let [session (active host token)]
-                        (let [directory (ops/prepare-directory (assoc host ::ops/roster (:roster session)) signed-in)
-                              prepared (assoc host ::ops/prepared directory)
-                              result (locking fence
-                                       (when-let [{:keys [actor]} (active host token)]
-                                         (vreset! cut (version))
-                                         (snapshot prepared actor data cursor @cut)))]
-                          (channel/compact signed-in (:view-heads data)
-                                           (when result (render-snapshot host signed-in result))))))
-                (finally (.release readers))))
-            (finally (.release observers)))))
+      (reader/observe! host signed-in data (stream-of host signed-in) #(active host token)
+                       #(encode exchange %)
+                       (fn [check! packet]
+                         (case (check!)
+                           :ok (apply respond! exchange 200 packet)
+                           :expired (reply! exchange 401 {:error :signed-out})
+                           :invalid (reply! exchange 400 {:error :invalid})
+                           :busy (reply! exchange 503 {:error :busy})
+                           :changed (reply! exchange 200 {:error :changed}))))
       (= uri "/transcribe")
       (respond
         (writing-down/write! host
@@ -1046,7 +879,7 @@
                  (:account-mail host)
                  (assoc-in [:account-mail :origin] (or (:origin host) (str "http://127.0.0.1:" (.getPort (.getAddress server))))))
           host (cond-> (assoc host :live live ::ops/people (atom nil)
-                              :observation-pool (or (:observation-pool host) (observation-pool)))
+                              :observation-pool (or (:observation-pool host) (reader/pool)))
                  (:google host) (assoc :gmail-connector (google/service host (:google host)))
                  (and (:google host) (some :share (mapcat val (get-in host [:mail :sources]))))
                  (assoc :controlled-mail {:registry? true :approvals (atom {}) :now (get-in host [:google :now])}))]
@@ -1182,7 +1015,8 @@
         (fn [git]
           (instance/with-instance path
             (assoc options :organization organization
-                   :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!)))
+                   :wake! (fn [actor] (some-> (get @streams actor) channel/invalidate!))
+                   :wake-post! (fn [actor room] (some-> (get @streams actor) (channel/invalidate! room))))
             (fn [instance]
               (let [instance (assoc instance :git-sync (assoc git :credential-key credential-key))
                     inbox (when issue (not-empty (System/getenv "SIMMIS_TRANSCRIPTS_DIR")))
@@ -1191,7 +1025,7 @@
                     speech (speech/address (System/getenv "SIMMIS_SPEECH_URL"))
                     narrate (local-narrator speech)
                     sessions (atom {})
-                    observations (observation-pool)
+                    observations (reader/pool)
                     signal! (partial ops/call-presence! instance)
                     session-host (assoc instance :sessions sessions)
                     attending? (fn [{:keys [actor room session membership]}]
