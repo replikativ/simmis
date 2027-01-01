@@ -533,6 +533,16 @@
               (is (zero? @held))
               (is (nil? (get-in @state [:receipts id])))
               (is (nil? @(get-in desk [:models :active])))))
+          ;; Exercise logout before starting any worker. A worker can read
+          ;; the same conversation, and a busy desk skips preparation.
+          (testing "session loss during preparation also prevents launch"
+            (let [session (:token (post "/login" nil {:email "kim@example.invalid" :password "second member"}))
+                  id (str (random-uuid))
+                  send! #(post "/command" session (assoc request :op :ask-model :command id))
+                  reply (while-paused #'conversation/reading unlocked? send!
+                          #(is (= 200 (:status (post "/logout" session {})))))]
+              (is (= 401 (:status reply)))
+              (is (nil? (get-in @state [:receipts id])))))
           (testing "another request can win the same command while the first one reads"
             (let [second-reply (atom nil)
                   launch @#'turn/launch!
@@ -544,16 +554,7 @@
                             #(reset! second-reply (start))))]
               (is (some? (get-in reply [:receipt :run])))
               (is (= (:receipt @second-reply) (:receipt reply)))
-              (is (= [false] @launches) "one launch, retaining no prepared snapshots")
-              (when-let [worker (:worker @(get-in desk [:models :active]))]
-                (is (not= :timeout (deref worker 60000 :timeout))))))
-          (testing "session loss during preparation also prevents launch"
-            (let [id (str (random-uuid))
-                  send! #(post "/command" token (assoc request :op :ask-model :command id))
-                  reply (while-paused #'conversation/reading unlocked? send!
-                          #(is (= 200 (:status (post "/logout" token {})))))]
-              (is (= 401 (:status reply)))
-              (is (nil? (get-in @state [:receipts id])))))))
+              (is (= [false] @launches) "one launch, retaining no prepared snapshots")))))
       {:test-host hosted :credit 10000000 :allowance 10000000})))
 
 (deftest withdrawal-while-a-plain-post-commits
