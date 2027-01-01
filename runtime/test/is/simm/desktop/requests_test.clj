@@ -44,8 +44,7 @@
                              :ask! (fn [actor & calls]
                                      (reset! script (vec calls)) (reset! results [])
                                      (do! host actor :ask-model {:room room :agent agent :text "Lend it"})
-                                     (when-let [w (:worker @(get-in ((:lookup host) room) [:models :active]))]
-                                       (is (not= :late (deref w 60000 :late))))
+                                     (scripted/join! ((:lookup host) room))
                                      (vec (:requests (last (:chat (ops/invoke! host sam :workspace {:room room}))))))))))))))))))
 
 (defn- loans [host memory]
@@ -125,6 +124,31 @@
              (is (= [:open] (mapv :status (:requests (last (:chat (view sam)))))))
              (do! host sam :answer-request {:room room :request @open-request :answer "do"})
              (is (= 1 (loans host memory))))))))))
+
+(deftest automatic-action-rechecks-its-authority
+  (doseq [change [:withdraw :transfer-back]]
+    (with-team
+      (fn [serve]
+        (serve
+         (fn [{:keys [host sam kim room memory drill ladder ana ask! view]}]
+           (let [lend-it #(hash-map :memory memory :action lend :inputs {:tool % :to ana :until until})
+                 [{:keys [id]}] (ask! sam (lend-it drill))
+                 invoke! ops/invoke! attempts (atom 0)]
+             (do! host sam :answer-request {:room room :request id :answer "always"})
+             ;; Intervene between choosing an automatic action and admitting it.
+             (with-redefs [ops/invoke!
+                           (fn [instance actor op args]
+                             (when (and (= :answer-request op) (::ops/allowed instance))
+                               (swap! attempts inc)
+                               (case change
+                                 :withdraw (do! host sam :withdraw-permission {:room room :memory memory :action lend})
+                                 :transfer-back (do (do! host sam :transfer {:room room :person kim})
+                                                    (do! host kim :transfer {:room room :person sam}))))
+                             (invoke! instance actor op args))]
+               (is (= [:open] (mapv :status (ask! kim (lend-it ladder)))))
+               (is (= 1 @attempts))
+               (is (empty? (:allowed (view sam))))
+               (is (= 1 (loans host memory)))))))))))
 
 (deftest the-owner-can-allow-an-action-in-a-room
   (with-team

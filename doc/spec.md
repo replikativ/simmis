@@ -600,7 +600,10 @@ file would be exported from, so every part of the tree has a place in the text:
   server checks them against the types and makes all of them or none. `actions_test/lending-a-tool`
 * **C3** An agent asks before each action, unless the owner of the room allowed that
   action there. This ends when the action or the owner changes, and never allows more than D2 does.
-  `requests_test/the-owner-can-allow-an-action-in-a-room`
+  Check again when admitting the action. Giving the room back does not reinstate
+  the permission or let an old Run start an automatic repair.
+  `requests_test/the-owner-can-allow-an-action-in-a-room`,
+  `requests_test/automatic-action-rechecks-its-authority`
 * **C4 Planned** What costs money or leaves Simmis always asks, unless a person allowed it with a
   limit, which the server counts.
 * **C5** A yes holds for what was shown. If the same action would now do something else, it
@@ -973,6 +976,11 @@ the others follow. An organization is such a room together with the rooms that f
 
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
   It is recorded before it starts. `runs_test/crash-cuts`
+  Stop marks that attempt before looking up the live Run. After registration Dvergr
+  checks the mark before deciding to spawn. A prior stop prevents entry and returns
+  the unused grant. A later stop requests cancellation and waits for settlement before
+  reusing the slot. Transferring a room away and back still ends the old workspaces.
+  `runs_test/transfer-before-native-registration`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
   The asker can recover the Run ID from the original command even after a restart, without
   dispatching work. `runs_test/recover-the-run-id-from-its-command`,
@@ -982,7 +990,13 @@ the others follow. An organization is such a room together with the rooms that f
   `run_tools_test/a-hired-run-gets-the-memories-it-is-handed`
   Owners see a bounded tree of same-room descendants on recent Runs. The Run ledger
   supplies each outcome independently of the coordinator's answer. Notifications only
-  signal a refresh. `runs_test/helper-events-invalidate-only-the-active-family`
+  signal a refresh. One refresh can run and one can wait per active family. The room
+  processes parent links in order even when refreshes combine. The worker drains
+  notifications before recording its result. Closing the room also waits for any
+  follow-up work after the active slot clears.
+  `runs_test/helper-events-invalidate-only-the-active-family`,
+  `runs_test/helper-wake-after-refusal-and-world-release`,
+  `runs_test/close-joins-the-follow-up-after-the-admission-slot-clears`
   For a failed helper the tree can also name a known failure reason and explain
   it in fixed words. Raw errors and unknown reasons stay out of the tree.
   `runs_test/helper-failures-use-only-known-reasons`
@@ -1588,7 +1602,7 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 
 | Rule | Theorem | Tied to the code by |
 |---|---|---|
-| R4 | `dispatch-requires-authority` | No test |
+| R4 | `dispatch-requires-authority`, `stopped-hire` | `runs_test/transfer-before-native-registration` |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
 | D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |

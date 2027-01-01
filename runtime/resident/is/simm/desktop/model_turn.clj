@@ -11,6 +11,8 @@
             [dvergr.agent.run :as run]
             [dvergr.room.operation :as operation]
             [dvergr.resource.statement :as statement]
+            [dvergr.rooms.completion :as completion]
+            [dvergr.runtime.host-scope :as host-scope]
             [dvergr.agent.workspace :as ws]
             [dvergr.agent.harness :as harness]
             [dvergr.discourse :as d]
@@ -93,7 +95,7 @@
       {:preferences *preferences* :personal? personal?
        :aliases routes
        :routes (offered *live?* *extra-models*)
-       :families (atom {}) :active active :blocked? (atom false) :recovery-since (atom nil)})))
+       :families (atom {}) :workers (atom {}) :active active :blocked? (atom false) :recovery-since (atom nil)})))
 
 (defn route-spec [models route]
   (when (some #{route} (:routes models))
@@ -324,7 +326,7 @@
 (defn- changed-hands?
   "Whether a Run worked for an earlier owner of the room."
   [host turn]
-  (not= (:room-owner turn) (access/owner host)))
+  (not= (:room-ownership turn) (access/ownership host)))
 
 (defn- block! [models]
   (reset! (:blocked? models) true)
@@ -556,7 +558,7 @@
                         control control definition endpoint
                         {:task (if workflow system (context/task-text (butlast conversation) (last conversation)))
                          :op-id id :from (keyword (:actor turn)) :workspace (:workspace/id w)}
-                        nil nil {:id id :allocation (allowance/draw-policy control)
+                        nil nil {:id id :pending-stop? stop? :allocation (allowance/draw-policy control)
                                  :guidance-ready? (:guidance-ready? @(:active (:models host)))
                                  :on-stage (operation/named ::stage (partial stage! host (:run turn)))
                                  :on-wait (operation/named ::wait (partial waiting! host (:run turn)))
@@ -566,31 +568,29 @@
           ;; Without the journaled answer we cannot reconstruct a proposal.
           (if (map? handle)
             {:status :interrupted :usage-incomplete? true}
-            (do
-              (when @stop? (program/cancel! control id))
-              (let [result (sp/with-world (:ctx control) @handle)]
-                (when (= :review (:run/settlement-status result))
-                  (harness/abandon-automatic! control id))
-                ;; Like its files and its REPL session, what it left running is there for the next Run.
-                (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
-                  (enter! :handover)
-                  (programs/hand-over! host id w endpoint)
-                  (enter! :execute))
-                (let [reply (merge (outcome result (get @suggestions id))
-                                   {:presented presented :workspace (str (:workspace/id w))}
-                                   (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
-                                   (submit! host w turn result seed))
-                      asked (requests/of-run id)
-                      reply (cond-> reply
-                              (and (seq asked) (= :completed (:status reply)) (not (:silent? reply))) (assoc :asked asked))]
-                  (if (and (:maintenance turn) (= :completed (:status reply)))
-                    (assoc reply :silent? (boolean (and (:wiki-cursor turn)
-                                                        (not (:submitted reply))
-                                                        (not (:review-unavailable reply))
-                                                        (= :merged (:run/settlement-status result))))
-                                 :answer (if (= :merged (:run/settlement-status result))
-                                                         (:answer reply) "Wiki work could not settle. No changes submitted."))
-                    reply))))))
+            (let [result (sp/with-world (:ctx control) @handle)]
+              (when (= :review (:run/settlement-status result))
+                (harness/abandon-automatic! control id))
+              ;; Like its files and its REPL session, what it left running is there for the next Run.
+              (when (and (= :completed (:run/status result)) (= :merged (:run/settlement-status result)) (not (context/separate? turn)))
+                (enter! :handover)
+                (programs/hand-over! host id w endpoint)
+                (enter! :execute))
+              (let [reply (merge (outcome result (get @suggestions id))
+                                 {:presented presented :workspace (str (:workspace/id w))}
+                                 (when-let [tried (seq (world-tools/tried id))] {:tried (vec tried)})
+                                 (submit! host w turn result seed))
+                    asked (requests/of-run id)
+                    reply (cond-> reply
+                            (and (seq asked) (= :completed (:status reply)) (not (:silent? reply))) (assoc :asked asked))]
+                (if (and (:maintenance turn) (= :completed (:status reply)))
+                  (assoc reply :silent? (boolean (and (:wiki-cursor turn)
+                                                      (not (:submitted reply))
+                                                      (not (:review-unavailable reply))
+                                                      (= :merged (:run/settlement-status result))))
+                               :answer (if (= :merged (:run/settlement-status result))
+                                                       (:answer reply) "Wiki work could not settle. No changes submitted."))
+                  reply)))))
         (finally
           (swap! suggestions dissoc id)
           (requests/forget! id)
@@ -640,41 +640,52 @@
       (notify!))
     result))
 
-(defn- launch! [{:keys [state models notify!] :as host} {:keys [run] :as turn}]
+(defn- run-worker! [{:keys [state models notify!] :as host} {:keys [run] :as turn} stop?]
+  (let [active (:active models)
+        outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))
+                     (catch Throwable e
+                       (incident/report! (:phase @active) run e)
+                       {:status :interrupted :usage-incomplete? true}))]
+    (metrics/inc! :simmis_runs_total {:status (:status outcome)})
+    (try
+      (locking state
+        (when (= :interrupted (:status outcome)) (block! models))
+        (result! host run outcome)
+        (when (get-in @state [:turns run :settled?])
+          (phase! host run :settle)
+          (allowance/try-settle! host)))
+      ;; Direct checks belong to this worker. The instance follows
+      ;; verified batches from publication, even after a reopen.
+      (when (and (:evaluation turn) (not (:batch-basis turn)))
+        (phase! host run :evaluate)
+        (incident/at! :evaluate run #(do (notify!) (record-measurement! host turn))))
+      (catch Throwable failure
+        ;; A lost journal acknowledgement requires recovery before another hire.
+        (block! models)
+        (throw failure))
+      (finally
+        (locking state
+          (when (changed-hands? host turn) (start-afresh! host))
+          (reset! active nil) (notify!))))
+    ;; Outside the room monitor. Each follow-up enters through a new command.
+    (when-not @stop?
+      (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run))
+      (request-repair! host turn outcome))))
+
+(defn- launch! [{:keys [state models] :as host} {:keys [run] :as turn}]
   (let [active (:active models) stop? (atom false)]
     (reset! active {:run run :phase :prepare :since-ns (System/nanoTime) :progress-ns (System/nanoTime) :stop? stop?
                     :guidance-ready? (atom false) :recent-tools []
                     :turn (select-keys turn [:run :endpoint :context])})
-    (swap! active assoc :worker
-           (future
-             (let [outcome (try (family/during! (:control host) run notify! #(perform! host turn stop?))
-                                (catch Throwable e
-                                  (incident/report! (:phase @active) run e)
-                                  {:status :interrupted :usage-incomplete? true}))]
-               (metrics/inc! :simmis_runs_total {:status (:status outcome)})
-               (try
-                 (locking state
-                   (when (= :interrupted (:status outcome)) (block! models))
-                   (result! host run outcome)
-                   (when (get-in @state [:turns run :settled?])
-                     (phase! host run :settle)
-                     (allowance/try-settle! host)))
-                 ;; Direct checks belong to this worker. The instance follows
-                 ;; verified batches from publication, even after a reopen.
-                 (when (and (:evaluation turn) (not (:batch-basis turn)))
-                   (phase! host run :evaluate)
-                   (incident/at! :evaluate run #(do (notify!) (record-measurement! host turn))))
-                 (catch Throwable failure
-                   ;; A lost journal acknowledgement requires recovery before another hire.
-                   (block! models)
-                   (throw failure))
-                 (finally
-                   (locking state
-                     (when (changed-hands? host turn) (start-afresh! host))
-                     (reset! active nil) (notify!))))
-               ;; Outside the lock of the room, as it commits to a Memory.
-               (when-let [do-allowed! (:do-allowed! host)] (do-allowed! run))
-               (when-not @stop? (request-repair! host turn outcome)))))))
+    ;; Admission holds state. Keep custody after clearing :active, since a
+    ;; follow-up can be committing or starting the next Run during shutdown.
+    (let [workers (:workers models)
+          worker (host-scope/submit!
+                  (fn []
+                    (try (run-worker! host turn stop?)
+                         (finally (locking state (swap! workers dissoc run))))))]
+      (swap! workers assoc run worker)
+      nil)))
 
 (defn- cancel! [control {:keys [stop? run]}]
   (reset! stop? true)
@@ -710,14 +721,19 @@
 
 (defn close! [{:keys [models state control]}]
   (when models
-    (when-let [worker (locking state
-                        (reset! (:blocked? models) true)
-                        (when-let [active @(:active models)]
-                          (cancel! control active)
-                          (:worker active)))]
-      @worker)
-    ;; Workspaces are process-local and end with their room's desk.
-    (run! ws/discard! (ws/workspaces control))))
+    (let [workers (locking state
+                    (reset! (:blocked? models) true)
+                    (when-let [active @(:active models)] (cancel! control active))
+                    (vals @(:workers models)))]
+      ;; A failed worker must not strand its peers or skip workspace cleanup.
+      (completion/call!
+       (fn []
+         (let [errors (doall (keep (fn [worker]
+                                     (try (completion/wait! worker) nil
+                                          (catch java.util.concurrent.ExecutionException e e)))
+                                   workers))]
+           (run! ws/discard! (ws/workspaces control))
+           (when (seq errors) (throw (first errors)))))))))
 
 (defn- direct-context [state a {:keys [actor agent route text message citation continue-from direct]}]
   (check (and (= "contextual" (:policy a)) (= (:session a) direct) (= route (:route a))
@@ -750,13 +766,13 @@
 (defn- repair-plan
   "The parent and tip come from the worker, never from command arguments.
    Check them under the admission locks before reserving any more credit."
-  [s {:keys [run tip]} {:keys [actor agent route revision-plan] :as request}]
+  [host s {:keys [run tip]} {:keys [actor agent route revision-plan] :as request}]
   (let [parent (get-in s [:turns run])
         limit (min (or (:repair-limit parent) (:repair parent) 0) (or (get-in revision-plan [:check-failure :attempts]) 0))
         attempt (inc (or (:repair-attempt parent) 0))]
     (check (and (:repair parent) (= run (first (:run-order s)))
                 (:settled? parent) (:published? parent) (= :completed (:status parent))
-                (= actor (:actor parent) (:room-owner parent))
+                (= actor (:actor parent) (:room-owner parent)) (not (changed-hands? host parent))
                 (= agent (:agent parent)) (= route (:route parent))
                 (= (:agent-version s) (:assignment-version parent))
                 (= tip (:tip revision-plan)) (<= attempt limit)) :stale)
@@ -820,7 +836,7 @@
                     (= :team (:to post)) (some #{(:actor a)} (get-in post [:metadata :audience]))) :denied)
         (check (nil? (get-in @state [:trigger-run message])) :conflict))
       (context/prepare
-       host (merge (if-let [from (:repair-from host)] (repair-plan s from request) request)
+       host (merge (if-let [from (:repair-from host)] (repair-plan host s from request) request)
                    (when direct (direct-context @state a request))
                    ;; Bind the same policy for direct, threaded and one-off
                    ;; requests. Wiki upkeep and reviewed programs run separately.
@@ -871,7 +887,8 @@
                 _ (check (nil? unfunded) unfunded)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
                 limit (:max-microdollars request)
-                row (assoc plan :run (str id) :room-owner (access/owner host) :budget-at-start (min balance (or limit balance)) :intent request
+                row (assoc plan :run (str id) :room-owner (access/owner host) :room-ownership (access/ownership host)
+                           :budget-at-start (min balance (or limit balance)) :intent request
                            :trigger (or message (when (:wiki-cursor plan)
                                                   (:id (peek (get-in plan [:maintenance :posts]))))
                                         (str (hasch/uuid [::request id])))

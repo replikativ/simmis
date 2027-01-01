@@ -18,7 +18,7 @@
         start (System/nanoTime)
         run (get-in (do! host kim :ask-model {:room room :agent agent :text task}) [:receipt :run])
         args {:room room :run run}
-        worker (:worker @(get-in ((:lookup host) room) [:models :active]))]
+        worker (get @(get-in ((:lookup host) room) [:models :workers]) run)]
     (when (and worker (= :late (deref worker 300000 :late)))
       (do! host kim :stop-model args)
       (deref worker 30000 nil))

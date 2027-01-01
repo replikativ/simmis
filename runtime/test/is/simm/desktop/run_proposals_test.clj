@@ -774,7 +774,7 @@
                   (tool-call "write_file" {:path "src/shop.clj" :content (str "(ns shop) (def total " n ")")} 0))
                 "Ready"))
             (let [run (get-in (call :ask-model (assoc req :repair 2)) [:receipt :run])]
-              (dotimes [_ 3] (join! host))
+              (join! host)
               (is (= 2 (count @seen)))
               (is (str/includes? (str (second @seen)) "expected: (= 42 shop/total)"))
               (let [p (proposed host run)]

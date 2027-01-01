@@ -129,3 +129,26 @@
   (cases o)
   (all_goals (cases a))
   (all_goals (simp [accept-cut])))
+
+(a/theorem stopped-step [s :- Hire, e :- Startup]
+  (=> (= (:stopped s) true)
+      (And (= (:stopped (startup-step s e)) true)
+           (= (:spawn (startup-step s e)) (:spawn s))))
+  (intro stop)
+  (cases e)
+  (case mark (simp [startup-step]))
+  (case lookup (simp [startup-step stop]))
+  (case register (simp [startup-step stop]))
+  (case check
+    (cases h (:registered s))
+    (all_goals (simp [startup-step stop h]))))
+
+(a/theorem stopped-hire [s :- Hire, events :- (List Startup)]
+  (=> (= (:stopped s) true)
+      (= (:spawn (startup-trace s events)) (:spawn s)))
+  (induction events generalizing s)
+  (case nil (intro stop) (simp [startup-trace]))
+  (case (cons e es ih)
+    (intro stop)
+    (have step := (stopped-step s e stop))
+    (exact (Eq.trans (ih (startup-step s e) (And.left step)) (And.right step)))))

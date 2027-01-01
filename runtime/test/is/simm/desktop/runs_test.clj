@@ -3,11 +3,13 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as dh]
+            [dvergr.agent.program :as program]
             [dvergr.agent.run :as native-run]
             [dvergr.agent.workspace :as ws]
             [dvergr.chat.agent :as harness]
             [dvergr.discourse :as d]
             [dvergr.resource :as resource]
+            [dvergr.rooms.completion :as completion]
             [dvergr.room.operation :as operation]
             [is.simm.desktop.allowance :as allowance]
             [is.simm.desktop.company :as c]
@@ -15,6 +17,7 @@
             [is.simm.desktop.incident :as incident]
             [is.simm.desktop.model-context :as context]
             [is.simm.desktop.model-turn :as turn]
+            [is.simm.desktop.operations :as ops]
             [is.simm.desktop.programs :as programs]
             [is.simm.desktop.rehearsal :as rehearsal]
             [is.simm.desktop.run-family :as family]
@@ -24,6 +27,7 @@
             [is.simm.room-query :as room-query]
             [is.simm.rooms.journal :as journal]
             [jsonista.core :as json]
+            [org.replikativ.spindel.core :as sp]
             [taoensso.trove :as trove]))
 
 (deftest context-preview-is-passive-and-can-bind-dispatch
@@ -149,6 +153,38 @@
           (is (= 2 (count (:chat (call :workspace {})))))
           (is (= budget (:microdollars (turn/view host (:owner host)))))))))))
 
+(deftest transfer-before-native-registration
+  (c/with-rooms {:peers ["Kim"]}
+    (fn [{:keys [owner open] [kim] :peers}]
+      (open
+       (fn [host]
+         (let [agent (uuid) command (uuid) call (c/as host owner)
+               before (promise) proceed (promise) events (atom [])
+               hire program/hire-prepared-in! spawn d/spawn-run-in!
+               request {:command command :agent agent :route "rehearsal" :text "Check draft"}]
+           (is (:receipt (call :add-agent {:command agent :basis 0 :name "Ada"
+                                           :handle "ada" :persona "reviewer" :policy "manual"})))
+           (with-model (fn [_] (swap! events conj :provider) "late")
+             (with-redefs [program/hire-prepared-in!
+                           (fn [& args]
+                             (deliver before true)
+                             (when (deref proceed 30000 false) (apply hire args)))
+                           d/spawn-run-in! (fn [& args] (swap! events conj :spawn) (apply spawn args))]
+               (let [id (get-in (call :ask-model request) [:receipt :run])
+                     worker (get @(:workers (:models host)) id)]
+                 (try
+                   (is (true? (deref before 30000 false)))
+                   (c/do! host owner :transfer {:room c/room :person kim})
+                   (c/do! host kim :transfer {:room c/room :person owner})
+                   (finally
+                     (deliver proceed true)
+                     (is (not= :timeout (deref worker 60000 :timeout)))))
+                 (is (= [:cancelled true 0] ((juxt :status :settled? :charged) (turn/receipt host id))))
+                 (is (= :cancelled (:run/status (native host id))))
+                 (is (empty? (ws/workspaces (:control host))))
+                 (is (= id (get-in (call :ask-model request) [:receipt :run])))
+                 (is (empty? @events)))))))))))
+
 (deftest stop-before-physical-join
   (fixture
    (fn [open request]
@@ -178,6 +214,31 @@
               (is (:usage-incomplete? (turn/receipt host id)))
               (is (= (- budget 4096) (:microdollars (turn/view host (:owner host)))))))))))))
 
+(deftest close-joins-the-follow-up-after-the-admission-slot-clears
+  (fixture
+   (fn [open request]
+     (open
+      (fn [{:keys [models] :as host} call]
+        (let [entered (promise) proceed (promise) waiting (promise)
+              follow! (fn [& _] (deliver entered true) (deref proceed 30000 false))]
+          (with-redefs [ops/do-allowed! follow!]
+            (let [id (get-in (call :ask-model request) [:receipt :run])]
+              (is (true? (deref entered 30000 false)))
+              (is (nil? @(:active models)))
+              (let [worker (get @(:workers models) id)
+                    wait! completion/wait!]
+                (is (some? worker))
+                (with-redefs [completion/wait! (fn [job]
+                                                 (when (identical? worker job) (deliver waiting true))
+                                                 (wait! job))]
+                  (let [closing (future (turn/close! host) :closed)]
+                    (try
+                      (is (true? (deref waiting 5000 false)))
+                      (is (not (realized? closing)))
+                      (finally (deliver proceed true)))
+                    (is (= :closed (deref closing 30000 :timeout)))
+                    (is (empty? @(:workers models))))))))))))))
+
 (deftest crash-cuts
   (fixture
    (fn [open request]
@@ -187,8 +248,7 @@
           (with-redefs [d/post! (fn [room m]
                                   (if (= :team (:to m)) (throw (ex-info "before reply" {})) (post! room m)))]
             (is (:receipt (call :ask-model request)))
-            (when-let [worker (:worker @(:active (:models host)))]
-              (try @worker (catch Exception _ nil))))
+            (try (join! host) (catch java.util.concurrent.ExecutionException _ nil)))
           (is (= 1 (count (:chat (call :workspace {})))))
           (journal/record! host turn/fold {:op :ask-model :run lost :command (uuid) :route "rehearsal"})))
        (open
@@ -217,8 +277,7 @@
                                                 (throw (ex-info "crash before result" {}))
                                                 (original desk project row)))]
                 (reset! ack (call :ask-model request))
-                (when-let [worker (:worker @(:active (:models host)))]
-                  (try @worker (catch java.util.concurrent.ExecutionException _ nil)))
+                (try (join! host) (catch java.util.concurrent.ExecutionException _ nil))
                 (is (:blocked? (turn/view host (:owner host))))
                 (is (= :busy (:error (call :ask-model (assoc request :command (uuid)))))))))
            (open
@@ -654,23 +713,69 @@
 
 (deftest helper-events-invalidate-only-the-active-family
   (let [root (random-uuid) child (random-uuid) grandchild (random-uuid)
-        listener (atom nil) seen (atom 0) done (promise)
+        world (sp/world) listener (atom nil) seen (atom 0) failures (atom [])
+        entered (promise) proceed (promise) second-wake (promise) finish (promise)
+        notify! (fn []
+                  (case (swap! seen inc)
+                    1 (do (deliver entered true)
+                          (deref proceed 5000 false)
+                          (throw (ex-info "one failed refresh" {})))
+                    2 (do (deliver second-wake true) (deref finish 5000 false))
+                    nil))
         event (fn [type room id parent]
                 ((second @listener) {:type type :run {:run/id id :run/room room :run/parent parent}}))]
-    (with-redefs [native-run/watch-runs! (fn [key f] (reset! listener [key f]))
-                  native-run/unwatch-runs! (fn [key] (is (= key (first @listener))) (reset! listener nil))]
-      (is (thrown? Exception
-            (family/during! {:id :here} (str root) #(when (= 3 (swap! seen inc)) (deliver done true))
-              (fn []
-                (is (nil? (event :run/started :elsewhere child root)))
-                (is (nil? (event :run/started :here child (random-uuid))))
-                (event :run/started :here child root)
-                (event :run/started :here grandchild child)
-                (event :run/finished :here grandchild child)
-                (is (= true (deref done 3000 :timeout)))
-                (throw (ex-info "interrupted" {}))))))
-      (is (nil? @listener))
-      (is (= 3 @seen)))))
+    (try
+      (with-redefs [native-run/watch-runs! (fn [key f] (reset! listener [key f]))
+                    native-run/unwatch-runs! (fn [key] (is (= key (first @listener))) (reset! listener nil))
+                    incident/report! (fn [phase id _] (swap! failures conj [phase id]))]
+        (is (thrown-with-msg? Exception #"interrupted"
+              (family/during! {:id :here :ctx world} (str root) notify!
+                (fn []
+                  (is (nil? (event :run/started :elsewhere child root)))
+                  (is (nil? (event :run/started :here child (random-uuid))))
+                  (event :run/started :here child root)
+                  (is (true? (deref entered 5000 false)))
+                  (event :run/started :here (random-uuid) root)
+                  (event :run/started :here grandchild child)
+                  (dotimes [_ 1000] (event :run/finished :here (random-uuid) grandchild))
+                  (is (= 1 @seen))
+                  (deliver proceed true)
+                  (is (true? (deref second-wake 5000 false)))
+                  ;; This edge was learned while a wake was already pending.
+                  (event :run/finished :here (random-uuid) grandchild)
+                  (deliver finish true)
+                  (throw (ex-info "interrupted" {}))))))
+        (is (nil? @listener))
+        (is (= [[:notify (str root)]] @failures))
+        (is (= 3 @seen)))
+      (finally (deliver proceed true) (deliver finish true) (sp/release-world! world)))))
+
+(deftest helper-wake-after-refusal-and-world-release
+  (let [world (sp/world) listener (atom nil) root (random-uuid)
+        enqueue! sp/send-world! attempts (atom 0) notified (promise)
+        send! (fn [] (@listener {:type :run/started
+                                 :run {:run/id (random-uuid) :run/room :here :run/parent root}}))]
+    (try
+      (with-redefs [native-run/watch-runs! (fn [_ f] (reset! listener f))
+                    native-run/unwatch-runs! (fn [_] (reset! listener nil))
+                    sp/send-world! (fn [w f]
+                                     (if (= 1 (swap! attempts inc))
+                                       (throw (ex-info "refused" {}))
+                                       (enqueue! w f)))]
+        (is (= :result
+               (family/during! {:id :here :ctx world} (str root) #(deliver notified true)
+                 (fn []
+                   (is (thrown-with-msg? Exception #"refused" (send!)))
+                   (let [other (sp/world)]
+                     (try
+                       (sp/value (sp/with-world other (sp/task (send!))) 5000 :timeout)
+                       (is (true? (deref notified 5000 false)))
+                       (finally (sp/release-world! other))))
+                   (sp/release-world! world)
+                   (is (true? (sp/await-complete world 5000 false)))
+                   :result))))
+        (is (nil? @listener)))
+      (finally (when-not (sp/released? world) (sp/release-world! world))))))
 
 (deftest failed-boundaries-preserve-the-error-without-logging-its-contents
   (let [id (uuid)
@@ -719,7 +824,7 @@
                                                 (throw lost)
                                                 (record! desk project row)))]
                 (let [id (get-in (call :ask-model request) [:receipt :run])]
-                  (when-let [worker (:worker @(:active (:models host)))]
+                  (when-let [worker (get @(:workers (:models host)) id)]
                     (is (identical? lost (try (deref worker 60000 :timeout)
                                               (catch java.util.concurrent.ExecutionException e (.getCause e))))))
                   (is (= [[:acknowledge id]] @failures))

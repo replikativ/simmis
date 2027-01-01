@@ -97,8 +97,12 @@
 (defn join!
   ([host] (join! host 60000))
   ([host timeout]
-   (when-let [worker (:worker @(:active (:models host)))]
-     (is (not= :timeout (deref worker timeout :timeout))))))
+   (let [deadline (+ (System/nanoTime) (* 1000000 timeout))]
+     (loop []
+       (when-let [worker (first (vals @(:workers (:models host))))]
+         (let [left (quot (- deadline (System/nanoTime)) 1000000)
+               result (if (pos? left) (deref worker left :timeout) :timeout)]
+           (when (is (not= :timeout result)) (recur))))))))
 
 (defn native [host id]
   (let [control (:control host)]

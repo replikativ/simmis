@@ -15,8 +15,7 @@
 (defn- desk [host room] ((:lookup host) room))
 (defn- run-of [host room run] (get-in @(:state (desk host room)) [:turns run]))
 (defn- finish! [host room]
-  (when-let [worker (:worker @(get-in (desk host room) [:models :active]))]
-    (is (not= :late (deref worker 60000 :late)))))
+  (scripted/join! (desk host room)))
 (defn- money [host actor] (get-in (ops/invoke! host actor :rooms {}) [:settings :personal :credit]))
 
 (defn- held [host room] (credit/open-holds @(:organization host) (parse-uuid room)))
