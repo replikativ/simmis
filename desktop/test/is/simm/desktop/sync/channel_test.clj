@@ -155,3 +155,23 @@
       (is (= end (:cursor @stream)))
       (is (not= cursor end))
       (is (= (if coalesced? ["other"] ["other" "mine"]) @seen)))))
+
+(deftest only-a-completed-page-crosses-snapshots
+  (let [slot (atom nil)
+        token (Object.)
+        read! #(projection/at slot (Object.) % nil token)
+        entered (promise) finish (promise)
+        slow (future (read! (fn [_] (deliver entered true) (deref finish 10000 nil) :old)))]
+    (try
+      (is (true? (deref entered 5000 nil)))
+      (is (= :new (deref (future (read! (constantly :new))) 5000 :blocked)))
+      (finally (deliver finish true)))
+    (is (= :old (deref slow 5000 :blocked)))
+    (let [entry @slot]
+      (is (= :new (read! (constantly :wrong))))
+      (is (identical? entry @slot)))
+    (reset! slot nil)
+    (is (thrown? Exception (read! (fn [_] (throw (ex-info "failed" {}))))))
+    (is (nil? @slot))
+    (is (= :large (projection/at slot (Object.) (constantly :large) (constantly false) token)))
+    (is (nil? @slot))))

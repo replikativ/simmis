@@ -534,3 +534,60 @@
                  (dotimes [_ 3]
                    (is (= full ((capture desk owner)))))
                  (is (= [(:id hidden)] @calls)))))))))))
+
+(deftest latest-page-follows-the-tracked-room-value
+  (c/with-rooms {:peers ["Colleague"]}
+    (fn [{:keys [open owner peers]}]
+      (open
+       (fn [{:keys [conn control latest-page] :as host}]
+         (let [root (d/message (keyword owner) :team "original")
+               viewer (first peers)
+               check! (fn [actor reuse?]
+                        (let [prior @@latest-page
+                              result ((capture host actor))]
+                          (is (= (conversation/window host {:actor actor}) result))
+                          (is (= reuse? (identical? prior @@latest-page)))
+                          (:chat result)))
+               admin (c/as host owner)
+               set-guide! #(admin :set-guide {:command (c/id) :enabled %
+                                              :basis (:guide-version @(:state host))})]
+           (d/post! control root)
+           (is (:own-post? (first (check! owner false))))
+           (let [before @conn]
+             (is (:receipt (set-guide! false)))
+             (is (not (identical? before @conn)))
+             (is (not (:own-post? (first (check! viewer true))))))
+           (d/post! control (d/reply (keyword viewer) :team "reply" root))
+           (is (= 1 (get-in (check! owner false) [0 :discussion :replies])))
+           ;; Direct store changes bypass the desktop's explicit retirement.
+           (dh/transact conn [[:db/add [:message/id (:id root)] :message/content "edited"]])
+           (is (= "edited" (:text (first (check! viewer false)))))
+           (d/post! control (d/message :agent :team "working" nil
+                                       {:role :assistant
+                                        :activities [{:activity/id (random-uuid) :activity/kind :tool
+                                                      :activity/verb :invoke :activity/tool-name "lookup"}]}))
+           (is (= "lookup" (get-in (check! owner false) [2 :work 0 :tool])))
+           (let [activity (dh/q '[:find ?e . :where [?e :activity/tool-name "lookup"]] @conn)]
+             (dh/transact conn [[:db/add activity :activity/tool-name "search"]]))
+           (is (= "search" (get-in (check! owner false) [2 :work 0 :tool])))
+           ;; A replacement policy must not certify a later edit, even if
+           ;; the new policy's token itself remains identical.
+           (dh/transact conn {:tx-data [] :tx-options {:track-dependencies
+                                                       {::conversation/latest {:namespaces #{"room"}}}}})
+           (check! owner false)
+           (dh/transact conn [[:db/add [:message/id (:id root)] :message/content "again"]])
+           (is (= "again" (:text (first (check! owner false)))))
+           (dh/transact conn {:tx-data [] :tx-options {:track-dependencies {::conversation/latest nil}}})
+           (check! owner false)
+           (is (:receipt (set-guide! true)))
+           (check! owner false)
+           (check! viewer true))))
+      ;; Opening an existing room enrolls again without a separate write.
+      (open
+       (fn [{:keys [conn control latest-page] :as host}]
+         (let [before ((capture host owner))
+               entry @@latest-page]
+           (dh/transact conn [[:db/add (#'conversation/chat-id @conn (:id control))
+                               :chat/updated-at (java.util.Date. 3)]])
+           (is (= before ((capture host owner))))
+           (is (identical? entry @@latest-page))))))))

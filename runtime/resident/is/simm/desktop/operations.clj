@@ -2113,7 +2113,8 @@
     (conversation/install-time-index! conn)
     (agents/install! conn)
     (own/install! conn)
-    (let [ticket (own/acquire! conn workflow (hasch/uuid [::workspace 1]) (own/active @conn workflow))
+    (let [ticket (own/acquire! conn workflow (hasch/uuid [::workspace 1]) (own/active @conn workflow)
+                               {:track-dependencies conversation/page-tracking})
           state (atom initial)
           delivery (delivery/owner state)
           desk (access/describe

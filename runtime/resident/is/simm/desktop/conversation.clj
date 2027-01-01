@@ -4,6 +4,7 @@
             [clojure.edn :as edn]
             [clojure.string :as str]
             [datahike.api :as dh]
+            [datahike.dependency-tracking :as deps]
             [datahike.index.entity-set :as es]
             [dvergr.search.secondary :as secondary]
             [is.simm.desktop.screens :as screens]
@@ -687,6 +688,13 @@
 
 (def ^:private heard-limit "How many sentences of a call people see before its transcript is there." 200)
 
+;; Covers selection, off-page references, thread summaries and public
+;; activity labels. Journal and viewer overlays are applied after this read.
+(def ^:private page-selector
+  {:attributes #{:room/slug} :namespaces #{"message" "activity" "tool-use"}})
+
+(def page-tracking {::latest page-selector})
+
 (defn- read-page [db room-id chat thread-id cursor anchor limit]
   (let [rows (page db chat thread-id
                    (cond anchor (inc (:db/id cursor)) cursor (:db/id cursor) :else Long/MAX_VALUE)
@@ -736,7 +744,8 @@
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
         {:keys [items references discussions older newer]}
         (if-let [slot (::latest host)]
-          (projection/at slot db #(read-page % (:id control) chat nil nil nil 50) retain-page?)
+          (projection/at slot db #(read-page % (:id control) chat nil nil nil 50) retain-page?
+                         (deps/token db ::latest page-selector))
           (read-page db (:id control) chat thread-id cursor anchor limit))
         snapshot @state
         people (participants people snapshot)

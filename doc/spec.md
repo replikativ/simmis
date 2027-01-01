@@ -1400,7 +1400,12 @@ What makes a simulation something that others can build on:
   `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
 
 * **V7** A desktop refresh takes its wake cursor before reading. The server may share the latest
-  public page at one room database value. It retains only timeline fields, public activity
+  public page at one room database value. Across values of the same open desk it may
+  reuse only a completed, retained page with the same Datahike dependency token.
+  Acquiring the workflow enrolls the room slug and all message, activity and tool-use
+  attributes in that transaction. A missing or changed selector or token requires
+  a fresh read at the new value. The token never certifies access, the journal or
+  viewer-specific fields. The page retains only timeline fields, public activity
   labels and visible reply and thread references. It drops raw tool data and reasoning.
   A page over 524,288 UTF-16 units of message text is served without retention. An edit,
   deletion or desk close retires the slot even when preparation is late or the commit
@@ -1454,7 +1459,8 @@ What makes a simulation something that others can build on:
   `files_test/published-stores-are-readable-during-an-open`, `server_test/book-titles-follow-room-access`,
   `conversation_test/recent-commands-follow-the-journal`, `conversation_test/shared-page-keeps-only-timeline-facts`,
   `conversation_test/an-edit-retires-even-a-late-preparation`, `conversation_test/only-public-references-are-shared`,
-  `channel_test/independent-projection-bases`, `server_test/latest-page-outside-admission`,
+  `channel_test/independent-projection-bases`, `channel_test/only-a-completed-page-crosses-snapshots`,
+  `conversation_test/latest-page-follows-the-tracked-room-value`, `server_test/latest-page-outside-admission`,
   `runs_test/an-answer-keeps-the-steps-behind-it`, `server_test/workspace-reads-an-acknowledged-prefix`,
   `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`
 * **V8** The desktop can keep its directory, public contacts, room members, attribution
