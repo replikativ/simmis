@@ -250,7 +250,7 @@
               room-id (:id control)
               cache (:families models)]
           (delay
-            (let [{:keys [available unfunded budget]} (allowance/funds account)]
+            (let [{:keys [available unfunded budget]} (allowance/funds account admin?)]
               (cond-> (assoc view :unfunded unfunded)
                 admin? (assoc :microdollars available :budget budget
                               :runs (family/recent db room-id cache (:runs view)))))))))))
@@ -336,7 +336,7 @@
                  #(let [r (reconcile control run-id result)]
                     (cond-> r
                       (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events)
-                      (and (= :credit (steps/failure r)) (:limited? (allowance/funds host)))
+                      (and (= :credit (steps/failure r)) (:limited? (allowance/funds host false)))
                       (assoc :room-limit? true))))]
     (incident/at! :record-result id
                   #(journal/record! host fold {:op :model-result :run id
@@ -894,7 +894,7 @@
                 ;; prepared read at the independent pre-dispatch check.
                 host (dissoc host :model-inputs)
                 id (random-uuid)
-                {balance :available :keys [unfunded]} (allowance/funds host)
+                {balance :available :keys [unfunded]} (allowance/funds host false)
                 _ (check (nil? unfunded) unfunded)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
                 limit (:max-microdollars request)

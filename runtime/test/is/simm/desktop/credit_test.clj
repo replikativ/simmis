@@ -110,3 +110,52 @@
                   (#'allowance/pay-back! (:control host) (first (credit/open-holds @organization (parse-uuid c/room))))))
           (is (= 1000 (:held (now))))
           (open (fn [_] (is (= [0 0] ((juxt :held :used) (now)))))))))))
+
+(deftest admission-rechecks-spending
+  (with-people
+    (fn [{:keys [conn admin sam change! now]}]
+      (let [room! #(change! sam {:op :create-room :id (random-uuid) :memory (random-uuid) :title %})
+            a (room! "A") b (room! "B")
+            limit! #(change! sam {:op :set-room-limit :room a :microdollars %})
+            desk {:organization conn :room-id (str a)}
+            quote! #(allowance/funds desk false)
+            reserve! (fn [room n]
+                       (let [id (random-uuid)]
+                         [id (credit/hold! conn {:id id :person sam :room room :most n})]))]
+        (change! admin {:op :set-allowance :person sam :microdollars 100})
+        (credit/top-up! conn {:id (random-uuid) :person sam :microdollars 50})
+        (limit! 120)
+        (is (= {:available 120 :limited? true} (quote!)))
+        (testing "a competing room can consume an allowance after the quote"
+          (let [[other held] (reserve! b 90)
+                [id amount] (reserve! a 120)]
+            (is (= [90 60] [held amount]))
+            (is (= :no-credit (:unfunded (quote!))))
+            (is (= :no-credit (reason #(reserve! a 1))))
+            (credit/settle! conn id 30)
+            (credit/settle! conn other 0)
+            (is (= [10 30 120] ((juxt :used :own :available) (now sam))))
+            (is (= {:spent 30 :held 0 :limit 120} (:budget (allowance/funds desk))))))
+        (testing "the writer also sees a new room limit"
+          (is (= 90 (:available (quote!))))
+          (limit! 40)
+          (let [[id amount] (reserve! a 90)]
+            (is (= 10 amount))
+            (is (= :room-spent (:unfunded (quote!))))
+            (is (= :room-spent (reason #(reserve! a 1))))
+            (is (= [{:id id :person sam :amount 10}] (credit/open-holds @conn a)))
+            (credit/settle! conn id 10)))
+        (testing "one UTC month per calculation, sampled again by the writer"
+          (change! admin {:op :set-allowance :person sam :microdollars 40})
+          (let [month (credit/this-month)
+                calls (atom 0)]
+            (with-redefs [credit/this-month #(if (= 1 (swap! calls inc)) month "2999-01")]
+              (is (= :room-spent (:unfunded (quote!))))
+              (is (= 1 @calls))
+              (let [[id amount] (reserve! a 120)]
+                (is (= 40 amount))
+                (is (= 2 @calls))
+                (is (= ["2999-01" 40 0]
+                       ((juxt :simmis.hold/month :simmis.hold/company :simmis.hold/own)
+                        (d/entity @conn [:simmis.hold/id id]))))
+                (credit/settle! conn id 0)))))))))

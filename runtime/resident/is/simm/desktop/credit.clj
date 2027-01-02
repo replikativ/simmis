@@ -83,21 +83,25 @@
   (or (:simmis.party/allowance (d/entity db [:party/id person]))
       (:simmis.organization/allowance (d/entity db [:simmis.organization/key :self])) 0))
 
+(defn- personal [db person rows]
+  (let [limit (limit db person)
+        used (reduce + (map from-company rows))
+        left (max 0 (min (- limit used) (balance db company)))
+        own (balance db (own person))]
+    {:allowance limit :used used :own own :available (+ left own)}))
+
 (defn statement
   "One person's money this month. Only they may see all of it."
   [db person]
   (let [month (this-month)
-        rows (holds db person month)
-        limit (limit db person)
-        used (reduce + (map from-company rows))
-        left (max 0 (min (- limit used) (balance db company)))
-        own (balance db (own person))]
-    {:month month :allowance limit :used used :own own :available (+ left own)
-     :held (reduce + (map #(+ (:simmis.hold/company %) (:simmis.hold/own %)) (filter :simmis.hold/open? rows)))
-     :rooms (->> (remove :simmis.hold/open? rows)
-                 (reduce (fn [m h] (update m (:simmis.hold/room h) (fnil + 0) (:simmis.hold/spent h))) {})
-                 (filter (comp pos? val)) (sort-by (juxt (comp - val) (comp str key)))
-                 (mapv (fn [[room spent]] {:room room :spent spent})))}))
+        rows (holds db person month)]
+    (assoc (personal db person rows)
+           :month month
+           :held (reduce + (map #(+ (:simmis.hold/company %) (:simmis.hold/own %)) (filter :simmis.hold/open? rows)))
+           :rooms (->> (remove :simmis.hold/open? rows)
+                       (reduce (fn [m h] (update m (:simmis.hold/room h) (fnil + 0) (:simmis.hold/spent h))) {})
+                       (filter (comp pos? val)) (sort-by (juxt (comp - val) (comp str key)))
+                       (mapv (fn [[room spent]] {:room room :spent spent}))))))
 
 (defn usage
   "What an admin may know about one person: their limit and how much of it is
@@ -107,19 +111,37 @@
    :used (reduce + (map from-company (holds db person (this-month))))
    :own-limit? (some? (:simmis.party/allowance (d/entity db [:party/id person])))})
 
-(defn room-budget
-  "What agents spent in a room this month, what is held for them now, and how
-   much its owner's limit leaves of both. Without a limit there is no `:left`."
-  [db room]
-  (let [limit (:simmis.room/monthly-limit (d/entity db [:room/id room]))
-        rows (->> (d/q '[:find [?h ...] :in $ ?room ?month
+(defn- room-limit [db room]
+  (:simmis.room/monthly-limit (d/entity db [:room/id room])))
+
+(defn- room-totals [db room month limit]
+  (let [rows (->> (d/q '[:find [?h ...] :in $ ?room ?month
                           :where [?h :simmis.hold/room ?room] [?h :simmis.hold/month ?month]]
-                        db room (this-month))
+                        db room month)
                   (map #(d/entity db %)))
         held (reduce + (map #(+ (:simmis.hold/company %) (:simmis.hold/own %)) (filter :simmis.hold/open? rows)))
         spent (reduce + (map :simmis.hold/spent (remove :simmis.hold/open? rows)))]
     (cond-> {:spent spent :held held}
       limit (assoc :limit limit :left (max 0 (- limit spent held))))))
+
+(defn room-budget [db room]
+  (room-totals db room (this-month) (room-limit db room)))
+
+(defn spending
+  "Room spending power on one database value and UTC month. Only the
+   display needs room totals when the owner has set no limit."
+  [db person room include-budget?]
+  (let [month (this-month)
+        {:keys [available own]} (personal db person (holds db person month))
+        limit (room-limit db room)
+        {:keys [left] :as budget} (when (or limit include-budget?)
+                                    (room-totals db room month limit))]
+    (cond-> {:month month :company (- available own)
+             :available (min available (or left available))
+             :limited? (boolean (and left (< left available)))}
+      include-budget? (assoc :budget (dissoc budget :left))
+      (not (pos? available)) (assoc :unfunded :no-credit)
+      (and (pos? available) left (zero? left)) (assoc :unfunded :room-spent))))
 
 (defn overview [db]
   {:month (this-month) :company (balance db company)
@@ -153,11 +175,10 @@
 ;; Holds
 
 (defn- hold-tx [db {:keys [id person room most]}]
-  (let [{own-left :own :keys [month available]} (statement db person)
-        left (:left (room-budget db room))
-        amount (min most available (or left most))
-        shared (min amount (- available own-left))]
-    (when-not (pos? available) (refuse! :no-credit))
+  (let [{:keys [month available unfunded] shared-left :company} (spending db person room false)
+        amount (min most available)
+        shared (min amount shared-left)]
+    (when unfunded (refuse! unfunded))
     (when-not (pos? amount) (refuse! :room-spent))
     (into [{:simmis.hold/id id :simmis.hold/person [:party/id person] :simmis.hold/room room
             :simmis.hold/month month :simmis.hold/at (Date.) :simmis.hold/open? true
@@ -169,10 +190,9 @@
 (defn hold!
   "Set aside up to `:most` for one room and return how much it was."
   [conn {:keys [id] :as request}]
-  ;; Refuse here first, before the writer would log it as a failed transaction.
-  (hold-tx @conn request)
-  (d/transact conn [[:db.fn/call hold-tx request]])
-  (let [h (d/entity @conn [:simmis.hold/id id])]
+  ;; Only the writer decides. A concurrent hold may have used up a quote.
+  (let [{:keys [db-after]} (d/transact conn [[:db.fn/call hold-tx request]])
+        h (d/entity db-after [:simmis.hold/id id])]
     (+ (:simmis.hold/company h) (:simmis.hold/own h))))
 
 (defn open-holds

@@ -14,6 +14,7 @@
             [is.simm.rooms.journal :as journal]
             [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.organization :as organization]
             [is.simm.desktop.credit :as credit]
             [kontor.resource :as kontor]
             [is.simm.desktop.incident :as incident]))
@@ -50,15 +51,12 @@
 (defn funds
   "What agents of this room can spend now: what its owner has left, within the
    room's own monthly limit. `:unfunded` says why nothing is left."
-  [{:keys [organization room-id] :as host}]
-  (let [db @organization
-        {:keys [available]} (credit/statement db (access/id (access/owner host)))
-        {:keys [left] :as budget} (credit/room-budget db (access/id room-id))]
-    (cond-> {:available (min available (or left available)) :budget (dissoc budget :left)
-             ;; Which of the two ends first.
-             :limited? (boolean (and left (< left available)))}
-      (not (pos? available)) (assoc :unfunded :no-credit)
-      (and (pos? available) left (zero? left)) (assoc :unfunded :room-spent))))
+  ([host] (funds host true))
+  ([{:keys [organization room-id]} include-budget?]
+   (let [db @organization
+         room (access/id room-id)]
+     (select-keys (credit/spending db (organization/room-owner db room) room include-budget?)
+                  [:available :limited? :unfunded :budget]))))
 
 (defn- hold! [{:keys [organization room-id]} person amount]
   (let [id (random-uuid)
@@ -90,8 +88,10 @@
   [{:keys [organization control room-id] :as host} model]
   (let [target (reserve-for model)
         left (long (balance control))
-        person (:person (first (credit/open-holds @organization (access/id room-id))))]
-    (when (and person (< left (if (> target reserve) target (quot reserve 2))))
+        db @organization
+        person (:person (first (credit/open-holds db (access/id room-id))))]
+    (when (and person (< left (if (> target reserve) target (quot reserve 2)))
+               (not (:unfunded (credit/spending db person (access/id room-id) false))))
       (try (r/pay-in! control (hold! host person (- target left)))
            (catch clojure.lang.ExceptionInfo e
              (when-not (#{:no-credit :room-spent} (:reason (ex-data e))) (throw e)))))))

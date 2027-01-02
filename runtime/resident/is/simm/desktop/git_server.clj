@@ -488,7 +488,7 @@
                                  :when (and active (access/asks? desk actor id))]
                              {:id id :handle handle :route (:route (agents/effective s a))})]
              (cond-> {:manage-agents? owner?
-                      :funded? (nil? (:unfunded (allowance/funds desk)))
+                      :funded? (nil? (:unfunded (allowance/funds desk false)))
                       ;; Others can ask only as the owner configured the agent.
                       :agents (vec (for [{:keys [route] :as a} available
                                          model (cond (some #{route} routes) [route] owner? (sort routes))]

@@ -4,6 +4,7 @@
             [clojure.test :refer [deftest is testing]]
             [dvergr.resource :as resource]
             [is.simm.desktop.allowance :as allowance]
+            [is.simm.desktop.access :as access]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.credit :as credit]
             [is.simm.rooms.journal :as journal]
@@ -445,3 +446,42 @@
                             (resource/top-ups control)))))
              (is (zero? (allowance/balance control)))
              (is (= budget (:available (allowance/funds host)))))))))))
+
+(deftest a-refused-hold-keeps-the-room-open
+  (fixture
+   (fn [open request]
+     (open
+      (fn [{:keys [state control organization room-id delivery] :as host} call]
+        (let [reserve! credit/hold!
+              before @state
+              room (parse-uuid room-id)
+              person (access/id (access/owner host))
+              race! (fn [f]
+                      (let [competing (random-uuid)]
+                        ;; Between the quote and the write another room takes the rest.
+                        (with-redefs [credit/hold!
+                                      (fn [conn req]
+                                        (reserve! conn {:id competing :room (random-uuid) :person person :most budget})
+                                        (reserve! conn req))]
+                          (f))
+                        (is (zero? (:available (allowance/funds host))))
+                        (credit/settle! organization competing 0)))]
+          (race! #(is (= :no-credit (:error (call :ask-model request)))))
+          (is (not @(:closed? delivery)))
+          (is (= before @state))
+          (is (empty? (credit/open-holds @organization room)))
+          (is (zero? (allowance/balance control)))
+          (testing "a refused refill leaves the original payment alone"
+            (let [id (random-uuid)]
+              (reserve! organization {:id id :room room :person person :most 100})
+              (resource/pay-in! control {:id id :who "Owner" :why "Test refill" :microdollars 100})
+              (race! #(allowance/refill! host nil))
+              (is (== 100 (allowance/balance control)))
+              (is (= [id] (mapv :id (credit/open-holds @organization room))))
+              (allowance/settle! host)))
+          (is (= budget (:available (allowance/funds host))))
+          (with-model (constantly "done")
+            (let [run (get-in (call :ask-model request) [:receipt :run])]
+              (is (string? run))
+              (join! host)
+              (is (= :completed (:status (turn/receipt host run))))))))))))

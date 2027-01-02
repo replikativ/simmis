@@ -1176,6 +1176,11 @@ the others follow. An organization is such a room together with the rooms that f
   available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
+  Admission quotes the owner's available credit within that room's limit. Only the
+  organization writer reserves it. The writer recalculates both limits on its current
+  database value for one UTC month, including open holds. It can reserve less than
+  quoted or refuse. A definite refusal leaves the room available.
+  `credit_test/admission-rechecks-spending`, `run_money_test/a-refused-hold-keeps-the-room-open`
   For a settled Run with helpers, the owner sees the total including helpers and the coordinator's
   own charge separately. The total comes from the ledger even when the helper list is shortened.
   `asking_test/a-room-has-its-own-limit`, `run_money_test/the-room-pays-for-the-coordinator-and-its-helpers`
