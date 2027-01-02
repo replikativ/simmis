@@ -21,7 +21,7 @@
                                                :exclusions [is.simm/partial-cps]}
                       org.replikativ/konserve {:mvn/version "0.9.431"}
                       ;; The standalone mail importer does not load the server's runtime pins.
-                      org.replikativ/scriptum {:mvn/version "0.1.40" :exclusions [org.replikativ/yggdrasil]}
+                      org.replikativ/scriptum {:mvn/version "0.1.41" :exclusions [org.replikativ/yggdrasil]}
                       org.replikativ/yggdrasil {:mvn/version "0.5.80"}
                       org.jsoup/jsoup {:mvn/version "1.24.1"}
                       metosin/jsonista {:mvn/version "1.1.1"}

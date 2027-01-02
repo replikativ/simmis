@@ -16,7 +16,7 @@
         org.replikativ/datahike {:mvn/version "0.8.2089"
                                  :exclusions [is.simm/partial-cps]}
         org.replikativ/geschichte {:mvn/version "0.1.108" :exclusions [org.replikativ/datahike]}
-        org.replikativ/scriptum {:mvn/version "0.1.40" :exclusions [org.replikativ/yggdrasil]}
+        org.replikativ/scriptum {:mvn/version "0.1.41" :exclusions [org.replikativ/yggdrasil]}
         org.replikativ/lesart {:mvn/version "0.1.9"}
         org.apache.poi/poi-ooxml {:mvn/version "5.5.1"}
         org.apache.poi/poi-ooxml-full {:mvn/version "5.5.1"}
