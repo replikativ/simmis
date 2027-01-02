@@ -6,5 +6,5 @@
                                     org.replikativ/spindel {:mvn/version "0.2.214"}}
                        :jvm-opts ["-Xss16m" "-Xmx1g"]
                        :main-opts ["-m" "simmis.transport"]}
-           :check {:jvm-opts ["-Xss16m" "-Xmx1g"]
+           :check {:extra-paths ["../desktop/src"] :jvm-opts ["-Xss16m" "-Xmx1g"]
                    :main-opts ["-m" "simmis.check"]}}}

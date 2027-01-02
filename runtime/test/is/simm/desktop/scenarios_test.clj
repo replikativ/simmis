@@ -2,6 +2,7 @@
   "What people do with an instance, from its first admin on."
   (:require [clojure.test :refer [deftest is testing]]
             [datahike.api :as d]
+            [dvergr.chat.persist :as persist]
             [is.simm.desktop.company :as c :refer [do! refused]]
             [is.simm.desktop.contract :as contract]
             [is.simm.desktop.credit :as credit]
@@ -324,7 +325,7 @@
                                                       (deref resume 30000 nil)
                                                       (open! room))))
                create (fn [service]
-                        (ops/with-room-openings!
+                        (ops/with-completions!
                           #(locking fence
                              (ops/invoke! service admin :create-room {:command command :title "Launch"}))))
                change! organization/change!
@@ -350,10 +351,51 @@
          (let [command (c/id)
                broken (assoc host :open! (fn [_] (throw (ex-info "Private admission failure" {}))))
                call (fn [service op args]
-                      (ops/with-room-openings!
+                      (ops/with-completions!
                         #(locking fence (ops/invoke! service admin op (assoc args :command command)))))]
            (is (= {:error :unavailable} (call broken :create-room {:title "Recover"})))
            (is (nil? ((:lookup host) command)))
            (with-redefs [organization/change! (fn [& _] (throw (AssertionError. "Repeated a committed change")))]
              (is (= {:recorded true} (call host :recover {})))
              (is (some? ((:lookup host) command))))))))))
+
+(deftest interrupting-the-waiter-keeps-the-booked-slot
+  (c/with-company
+    (fn [{:keys [admin open]}]
+      (open
+       (fn [host]
+         (let [room (c/room! host admin "Busy")
+               desk ((:lookup host) room)
+               ^java.util.concurrent.Semaphore slots (:post-slots desk)
+               capacity (.availablePermits slots)
+               cmd {:room room :text "In flight" :command (c/id)}
+               entered (promise) resume (promise) thread (promise)
+               append persist/persist-tx-result!]
+           ;; Leave one permit to exercise backpressure without flooding the host.
+           (.acquire slots (dec capacity))
+           (try
+             (with-redefs-fn
+               {#'persist/persist-tx-result!
+                (fn [conn tx & ctx]
+                  (when (and (identical? (:conn desk) conn) (deliver entered true))
+                    (is (true? (deref resume 30000 false))))
+                  (apply append conn tx ctx))}
+               (fn []
+                 (let [writer (future
+                                (deliver thread (Thread/currentThread))
+                                (let [result (ops/invoke! host admin :post cmd)]
+                                  [result (Thread/interrupted)]))]
+                   (try
+                     (is (true? (deref entered 10000 false)))
+                     (.interrupt ^Thread @thread)
+                     (is (= :busy (refused host admin :post {:room room :text "Over capacity"})))
+                     (is (zero? (.availablePermits slots)))
+                     (is (not (realized? writer)))
+                     (finally (deliver resume true)))
+                   (let [[reply interrupted?] (deref writer 10000 nil)]
+                     (is interrupted?)
+                     (is (= reply (ops/invoke! host admin :post cmd)))
+                     (is (:receipt reply))))))
+             (is (= 1 (.availablePermits slots)))
+             (is (= ["In flight"] (texts host admin room)))
+             (finally (.release slots (dec capacity))))))))))

@@ -1,8 +1,10 @@
 (ns is.simm.desktop.conversation
   "Bounded views and addressed delivery on the canonical Dvergr message log."
-  (:require [clojure.edn :as edn]
+  (:require [is.simm.desktop.projection :as projection]
+            [clojure.edn :as edn]
             [clojure.string :as str]
             [datahike.api :as dh]
+            [datahike.dependency-tracking :as deps]
             [datahike.index.entity-set :as es]
             [dvergr.search.secondary :as secondary]
             [is.simm.desktop.screens :as screens]
@@ -10,6 +12,7 @@
             [dvergr.discourse :as d]
             [dvergr.activity :as activity]
             [dvergr.room.store :as store]
+            [dvergr.room.store.datahike :as messages]
             [hasch.core :as hasch]
             [is.simm.desktop.agents :as agents]
             [is.simm.desktop.issues :as issues]
@@ -25,8 +28,14 @@
 
 (defn- post-id [command] (hasch/uuid [:is.simm.desktop.operations/post command]))
 
+(defn- settled-id [control command]
+  (let [id (post-id command)]
+    ;; Until publication, absence from the durable store proves nothing.
+    (require! (not (d/pending-post? control id)) :unavailable)
+    id))
+
 (defn message [control command]
-  (speaker/lookup-message control (post-id command)))
+  (speaker/lookup-message control (settled-id control command)))
 
 (defn- pinned-checklist [state id]
   (let [install (get-in state [:receipts (str id)])]
@@ -202,7 +211,7 @@
 (defn comment!
   "A room-visible review comment never dispatches an agent, even with @mentions."
   [{:keys [control notify! discuss!]} actor command {review :id} text]
-  (let [id (post-id command)
+  (let [id (settled-id control command)
         thread (discuss! review)
         parent (speaker/lookup-message control (parse-uuid thread))]
     (speaker/ensure-post! control
@@ -262,7 +271,33 @@
         (into [first-post] (map-indexed #(post (inc %1) %2 root) (next parts))))
       [first-post])))
 
-(defn post! [{:keys [control notify! guide state members decide-attention]} actor {:keys [command text reply]}]
+(defn- finish-post! [ticket ^java.util.concurrent.Semaphore slots notify!]
+  ;; A disconnected waiter cannot cancel the physical write. Keep its slot
+  ;; until the outcome is known and wake observers only then.
+  (let [interrupted? (volatile! false)]
+    (try
+      (loop []
+        (when (try @ticket false
+                   (catch InterruptedException _
+                     (vreset! interrupted? true)
+                     true))
+          ;; Distinguish an interrupted wait from a stored exception.
+          (if (realized? ticket) @ticket (recur))))
+      (finally
+        (.release slots)
+        ;; Waking current members reads the organization and can block.
+        ;; Restore a cancelled wait only after that read has finished.
+        (try (notify!)
+             (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))))
+
+(defn- admit-plain! [control post ^java.util.concurrent.Semaphore slots after-admission! notify!]
+  (require! (.tryAcquire slots) :busy)
+  (let [ticket (try (d/admit-post! control post)
+                    (catch Throwable t (.release slots) (throw t)))]
+    (after-admission! #(finish-post! ticket slots notify!))))
+
+(defn post! [{:keys [control notify! notify-post! guide state members decide-attention post-slots after-admission!]}
+              actor {:keys [command text reply]}]
   (let [id (post-id command)
         prior (message control command)
         sender (keyword actor)
@@ -288,12 +323,15 @@
           post (if (seq targets)
                  (d/with-recipients post (cond-> (conj targets :team) (= to :guide) (conj :guide)))
                  post)]
-      (try
-        (when-not prior (d/post! control post))
-        ;; Sending again what has been changed since does not start anything.
-        (when-not (get-in @state [:changed (str id)]) (deliver! control guide @state post))
-        {:receipt {:command command :message (str id)}}
-        (finally (notify!))))))
+      (if (and after-admission! post-slots (nil? prior) (nil? reply) (= :team to)
+               (empty? targets) (empty? mentions) (empty? audience))
+        (admit-plain! control post post-slots after-admission! (or notify-post! notify!))
+        (try
+          (when-not prior (d/post! control post))
+          ;; Sending again what has been changed since does not start anything.
+          (when-not (get-in @state [:changed (str id)]) (deliver! control guide @state post))
+          (finally (notify!))))
+      {:receipt {:command command :message (str id)}})))
 
 (defn- timeline-row? [chat row]
   (and (:message/id row) (= chat (:db/id (:message/chat row)))
@@ -336,14 +374,39 @@
             (:activity/tool-name a) (assoc :tool (snippet (:activity/tool-name a)))))
         (take 32 (activity/message-activities message))))
 
-(defn- project [control people state visible loaded {:keys [id from content ts thread-root-id in-reply-to] :as msg}]
-  ;; Imported envelopes may refer to another audience. Only publish links and
-  ;; previews for targets that would themselves pass this window's policy.
+(defn- page-item [{:keys [metadata] :as message}]
+  ;; Drop raw reasoning, tool data and arbitrary metadata before sharing.
+  ;; Retain recipient facts for the per-viewer ownership and rights checks.
+  (let [work (public-work message)]
+    (cond-> (assoc (select-keys message [:id :from :to :content :ts :thread-root-id :in-reply-to])
+                   :metadata (cond-> (select-keys metadata [:run-id :audience :mentions :dvergr/recipients])
+                               (:object metadata) (assoc :object (select-keys (:object metadata) [:kind :id]))))
+      (seq work) (assoc :work work)
+      (seq (drop 32 (activity/message-activities message))) (assoc :work-truncated? true))))
+
+(defn- references [db chat thread-id items]
+  ;; An imported envelope can point outside the public timeline. On-page
+  ;; targets already passed selection. Look up each other target once.
+  (let [loaded (into {} (map (juxt :id identity)) items)
+        targets (into #{} (comp (mapcat (juxt :in-reply-to :thread-root-id))
+                                (remove nil?)) items)]
+    (into {}
+          (for [id targets
+                :let [item (loaded id)
+                      row (when-not item (public-message db chat id))]
+                :when (or item row)]
+            [id (if item
+                  {:object (get-in item [:metadata :object])}
+                  (cond-> {:object {:kind (:message/object-kind row) :id (:message/object-id row)}}
+                    (not= thread-id id)
+                    (assoc :preview {:from (:message/from row) :text (snippet (:message/content row))})))]))))
+
+(defn- project [control people state visible {:keys [id from content ts thread-root-id in-reply-to] :as msg}]
   (let [parent (visible in-reply-to)
         thread (or thread-root-id id)
         activity (when parent (speaker/activity control msg))
-        checklist (when (and activity (= ::checklist (:message/object-kind parent)))
-                    (pinned-checklist state (:message/object-id parent)))
+        checklist (when (and activity (= ::checklist (get-in parent [:object :kind])))
+                    (pinned-checklist state (get-in parent [:object :id])))
         run-id (some-> (or (get-in msg [:metadata :run-id]) (get-in msg [:metadata :object :id])) str)
         turn (get-in state [:turns (or (get-in state [:trigger-run (str id)]) run-id)])
         invitations (when (and (= :team (:to msg)) (not turn))
@@ -352,7 +415,7 @@
                                          (when (= "contextual" (get-in state [:roster (:assignment a) :policy]))
                                            (:assignment a)))))
                             (get-in msg [:metadata :audience])))
-        work (public-work msg)]
+        work (:work msg)]
     (cond-> (assoc (author people from) :id (str id) :text content :time ts
              :thread (when (or (= id thread) (visible thread)) (str thread))
              :reply (when parent (str in-reply-to)))
@@ -373,11 +436,11 @@
       (assoc :audience (mapv (fn [actor] (assoc (author people actor) :actor (name actor)))
                              (sort (get-in msg [:metadata :audience]))))
       (seq (get-in msg [:metadata :mentions])) (assoc :mentions (vec (sort (get-in msg [:metadata :mentions]))))
-      (and parent (not (loaded in-reply-to)))
-      (assoc :parent (assoc (author people (:message/from parent))
-                            :text (snippet (:message/content parent))))
+      (:preview parent)
+      (assoc :parent (assoc (author people (get-in parent [:preview :from]))
+                            :text (get-in parent [:preview :text])))
       (seq work) (assoc :work work)
-      (seq (drop 32 (activity/message-activities msg))) (assoc :work-truncated? true)
+      (:work-truncated? msg) (assoc :work-truncated? true)
       activity (assoc :guide-activity (cond-> activity checklist (assoc :checklist checklist))))))
 
 (defn- participants [people snapshot]
@@ -559,11 +622,11 @@
     (into {} (for [id ids :let [m (public-message db chat (parse-uuid id))]]
                [id (when (and m (not (deleted? snapshot m))) (:message/content m))]))))
 
-(defn- thread-summary [db chat people id]
+(defn- thread-summary [db chat id]
   (let [tail (thread-tail db chat id 51)]
     (when-let [last-post (first tail)]
       {:replies (min 50 (count tail)) :more? (> (count tail) 50)
-       :author (:author (author people (:message/from last-post)))
+       :from (:message/from last-post)
        :time (some-> (:message/created-at last-post) inst-ms)})))
 
 (defn- group-id [row] (or (:message/thread-root-id row) (:message/id row)))
@@ -625,55 +688,102 @@
 
 (def ^:private heard-limit "How many sentences of a call people see before its transcript is there." 200)
 
+;; Covers selection, off-page references, thread summaries and public
+;; activity labels. Journal and viewer overlays are applied after this read.
+(def ^:private page-selector
+  {:attributes #{:room/slug} :namespaces #{"message" "activity" "tool-use"}})
+
+(def page-tracking {::latest page-selector})
+
+(defn- read-page [db room-id chat thread-id cursor anchor limit]
+  (let [rows (page db chat thread-id
+                   (cond anchor (inc (:db/id cursor)) cursor (:db/id cursor) :else Long/MAX_VALUE)
+                   :older (inc limit))
+        selected (vec (reverse (take limit rows)))
+        items (mapv page-item (messages/messages-at db room-id selected))
+        ;; The last partial page can overlap its predecessor.
+        ahead (when (and cursor (seq rows)) (page db chat thread-id (ffirst rows) :newer (inc limit)))]
+    {:items items
+     :references (references db chat thread-id items)
+     :older (when (> (count rows) limit) (str (:id (first items))))
+     :newer (when (seq ahead) (str (second (last (take limit ahead)))))
+     :discussions (when-not thread-id
+                    (into {} (for [{:keys [id thread-root-id]} items
+                                   :when (= id thread-root-id)
+                                   :let [summary (thread-summary db chat id)]
+                                   :when summary]
+                               [id summary])))}))
+
+(defn- chat-id [db room-id]
+  (:db/id (dh/entity db [:room/slug (store/room-id->slug room-id)])))
+
+(defn- retain-page? [{:keys [items]}]
+  ;; A page has at most 50 posts and 32 activity labels per post. Bound
+  ;; variable message text separately, including large imported posts.
+  (<= (reduce + 0 (map #(count (:content %)) items)) 524288))
+
+(defn invalidate-latest! [{:keys [latest-page]}]
+  ;; Detach even a reader paused between capturing its DB and claiming
+  ;; the slot. Only the current desk owns the replacement.
+  (vreset! latest-page (atom nil)))
+
+(defn- public-rows [control names snapshot {:keys [items references discussions]}]
+  (let [people (participants names snapshot)]
+    (mapv (fn [{:keys [id] :as msg}]
+            (let [summary (get discussions id)
+                  changed (get-in snapshot [:changed (str id)])]
+              (cond-> (project control people snapshot references msg)
+                changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
+                summary (assoc :discussion
+                               (assoc (dissoc summary :from)
+                                      :author (:author (author people (:from summary))))))))
+          items)))
+
+(defn- rows-at [control names snapshot page]
+  ;; The page belongs to one desk. A journal change or a rename replaces
+  ;; only its presentation. Neither weak key keeps an old snapshot alive.
+  (if-let [slot (::rows page)]
+    (let [by-names (projection/at slot snapshot (fn [_] (atom nil)))]
+      (projection/at by-names (or names {}) #(public-rows control % snapshot page)))
+    (public-rows control names snapshot page)))
+
 (defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
-        slug (store/room-id->slug (:id control))
-        chat (:db/id (dh/entity db [:room/slug slug]))
-        visible (memoize (partial public-message db chat))
+        chat (delay (chat-id db (:id control)))
         thread-id (some-> thread parse-uuid)
-        root (visible thread-id)
+        root (when thread-id (public-message db @chat thread-id))
         _ (when thread
             (require! (and root (= thread-id (or (:message/thread-root-id root) thread-id))) :denied))
         _ (require! (not (and anchor before)) :invalid)
         cursor-id (or anchor before)
-        cursor (some-> cursor-id parse-uuid visible)
+        cursor (some->> cursor-id parse-uuid (public-message db @chat))
         _ (when cursor-id
             (require! (and cursor (or (nil? thread) (= thread-id (:message/thread-root-id cursor)))) :invalid))
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
-        rows (page db chat thread-id
-                   (cond anchor (inc (:db/id cursor)) before (:db/id cursor) :else Long/MAX_VALUE)
-                   :older (inc limit))
-        ids (mapv second (reverse (take limit rows)))
-        ;; The final partial page overlaps the preceding window, so a client
-        ;; with an expanded window can still advance without dropping rows.
-        ahead (when (and cursor (seq rows)) (page db chat thread-id (ffirst rows) :newer (inc limit)))
-        by-id (when (seq ids) (into {} (map (juxt :id identity))
-                                    (d/messages control {:message-ids ids :limit limit})))
+        {:keys [items older newer] :as page}
+        (if-let [slot (::latest host)]
+          (projection/at slot db #(assoc (read-page % (:id control) @chat nil nil nil 50) ::rows (atom nil))
+                         retain-page? (deps/token db ::latest page-selector))
+          (read-page db (:id control) @chat thread-id cursor anchor limit))
         snapshot @state
-        people (participants people snapshot)
-        loaded (cond-> (set ids) root (conj thread-id))]
-    {:root (when root (cond-> (assoc (author people (:message/from root))
+        rows (rows-at control people snapshot page)
+        summarize (delay (steps/summaries db @(:organization host) actor))]
+    {:root (when root (cond-> (assoc (author (participants people snapshot) (:message/from root))
                                      :id thread :text (:message/content root))
                         (= ::discussion (:message/object-kind root)) (assoc :source-discussion? true)))
-     :older (when (> (count rows) limit) (str (first ids)))
-     :newer (when (seq ahead) (str (second (last (take limit ahead)))))
+     :older older :newer newer
      :anchor anchor :chat-limit limit :thread thread
-     :chat (mapv (fn [id]
-                   (let [msg (by-id id)
-                         summary (when (and (not thread) (= id (:thread-root-id msg)))
-                                   (thread-summary db chat people id))
-                         row (project control people snapshot visible loaded msg)
-                         turn (get-in snapshot [:turns (get-in row [:model-run :run])])
+     :chat (mapv (fn [{:keys [id] :as msg} row]
+                   (let [turn (get-in snapshot [:turns (get-in row [:model-run :run])])
                          changed (get-in snapshot [:changed (str id)])
                          may (rights snapshot actor admin? msg)]
                      (cond-> row
                        (seq may) (assoc :may may)
-                       changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
                        ;; Under the question while the agent works, then with its answer.
                        (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
-                       (update :model-run merge (cond-> (steps/summary host actor turn)
+                       (update :model-run merge (cond-> (@summarize turn)
                                                   ;; The figures under a deleted answer go with it.
                                                   (:deleted? changed) (dissoc :tried))
                                (when-let [reason (steps/failure turn)] {:failure reason})
@@ -682,7 +792,6 @@
                                  {:additions (mapv (fn [{:keys [command text step]}]
                                                      {:id command :text text :read? (some? step)})
                                                    notes)}))
-                       summary (assoc :discussion summary)
                        (and (:published? turn) (= (str id) (:response turn)) (seq (:requests turn)))
                        (assoc :requests (requests/view host snapshot (:run turn) actor))
                        (get-in snapshot [:issue-posts (str id)])
@@ -700,7 +809,22 @@
                        (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
                        (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
-                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) ids)}))
+                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) items rows)}))
+
+(defn capture-window
+  "Capture an admitted chat window for rendering outside the fence. The
+   caller supplies the paired journal and room DB from journal/read-basis.
+   Capture the slot itself so an edit can retire even an unstarted read.
+   A call with live captions still needs the mutable speech file."
+  [{:keys [state conn organization latest-page control screens] :as desk} viewer]
+  (when-not (and screens (some :heard? (vals (:calls @state))))
+    (let [org @organization
+          input (assoc (select-keys desk [:people :members :owner])
+                       :state state :conn conn :organization (delay org)
+                       :control (select-keys control [:id])
+                       ::latest (when-not (some viewer [:before :anchor :thread :limit])
+                                  @latest-page))]
+      #(window input viewer))))
 
 (defn history [host request]
   (let [{:keys [chat older newer]} (window host (assoc request :limit 30))]

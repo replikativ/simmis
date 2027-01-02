@@ -112,19 +112,27 @@
 
 (defn with-stores
   "Inside the host's exclusive profile lease, serve receives a lazy lookup
-   function. Finish all uses of the returned connections before leaving serve.
+   function. (lookup id) opens on demand. (lookup id :existing) only reads
+   the published connections, for speculative reads. Finish all uses
+   of the returned connections before leaving serve.
    `:name-of` gives a person's name by id, for the commits they make."
   ([root serve] (with-stores root nil serve))
   ([root {:keys [name-of]} serve]
    (let [stores (atom {})
-         lookup (fn [id]
-                  (locking stores
-                    (check @stores :unavailable)
-                    (or (get @stores id)
-                        (let [conn (open! root id)]
-                          (when name-of (swap! names assoc (store-id conn) name-of))
-                          (swap! stores assoc id conn)
-                          conn))))]
+         lookup (fn lookup
+                  ([id]
+                   (or (lookup id :existing)
+                       (locking stores
+                         (or (lookup id :existing)
+                             (let [conn (open! root id)]
+                               (when name-of (swap! names assoc (store-id conn) name-of))
+                               (swap! stores assoc id conn)
+                               conn)))))
+                  ([id mode]
+                   (check (= :existing mode) :invalid)
+                   (let [open @stores]
+                     (check open :unavailable)
+                     (get open id))))]
      (try (serve lookup)
           (finally
             (let [all (locking stores (vals (first (reset-vals! stores nil))))

@@ -77,7 +77,10 @@
             room (str (random-uuid))
             day "2026-04-02"
             now (:from (period/coordinates {:date day}))
-            refresh #(google-calendar/observe fetch selection now)
+            ;; Keep the fixture's event range fixed. Delivery checks how
+            ;; recently the response arrived against the real server clock.
+            refresh #(assoc (google-calendar/observe fetch selection now)
+                            :observed (System/currentTimeMillis))
             snapshot (atom (refresh))]
         (is (= [{:calendar id :name "Team"}] (google-calendar/calendars fetch)))
         (#'server/with-server
@@ -117,9 +120,10 @@
                 (is (false? (:room-call? (first events)))))))
           {:room-events (fn [requested interval]
                           (when (= room requested)
-                            (calendar/named-schedule room
-                              [["Team schedule" (calendar/project @snapshot interval now)]
-                               ["On call" (calendar/project (assoc @snapshot :events []) interval now)]])))})))))
+                            (let [at (System/currentTimeMillis)]
+                              (calendar/named-schedule room
+                                [["Team schedule" (calendar/project @snapshot interval at)]
+                                 ["On call" (calendar/project (assoc @snapshot :events []) interval at)]]))))})))))
 
 (deftest nested-drive-folder-import
   (with-provider "drive"

@@ -14,9 +14,10 @@
 (def ^:private shown 48)
 (def ^:private text-limit 16000)
 
-(defn- readable? [host actor {{:keys [memories truncated?]} :memory-authority}]
-  (and (not truncated?)
-       (every? #(access/memory-can? host actor :read (:id %)) memories)))
+(defn- readable?
+  ([host actor turn] (readable? (partial access/memory-can? host actor :read) turn))
+  ([may-read? {{:keys [memories truncated?]} :memory-authority}]
+   (and (not truncated?) (every? #(may-read? (:id %)) memories))))
 
 (defn open-to?
   "Whether this person may read every Memory any Run of the room could use, and
@@ -70,8 +71,8 @@
 (defn- trace
   "The recorded steps of a Run, oldest first. A thought stands before the
    calls of the same model response, although it is recorded after them."
-  [{:keys [conn]} turn]
-  (let [db @conn run (parse-uuid (:run turn))
+  [db turn]
+  (let [run (parse-uuid (:run turn))
         calls (entities db :tool-call/run-id run)
         started (into {} (map (juxt :tool-call/tool-use-id :tool-call/started-at)) calls)
         thoughts (filter #(not (str/blank? (:message/reasoning %))) (entities db :message/run-id run))]
@@ -83,11 +84,11 @@
          (sort-by (juxt first second (comp str :id peek)))
          (mapv peek))))
 
-(defn summary
+(defn- summary
   "One small entry per step for the room, the newest ones of a long Run."
-  [host actor turn]
-  (let [steps (trace host turn)
-        readable (readable? host actor turn)
+  [db may-read? turn]
+  (let [steps (trace db turn)
+        readable (readable? may-read? turn)
         offered (set (get-in turn [:context :tools]))]
     (when (seq steps)
       (cond-> {:steps (mapv (fn [{:keys [id thought call]}]
@@ -103,6 +104,12 @@
         (and readable (:tried turn)) (assoc :tried (:tried turn))
         (> (count steps) shown) (assoc :steps-omitted (- (count steps) shown))
         (not readable) (assoc :steps-private? true)))))
+
+(defn summaries
+  "One reader for this page only. All traces use the page's room value.
+   Check each Memory once for this viewer at one organization value."
+  [db organization-db actor]
+  (partial summary db (memoize (partial access/memory-can-at? organization-db actor :read))))
 
 (defn- bounded [s]
   {:text (clip s text-limit) :cut? (> (count s) text-limit)})
@@ -128,7 +135,7 @@
   [{:keys [state] :as host} actor {:keys [run step]}]
   (when-let [turn (get-in @state [:turns run])]
     (when (readable? host actor turn)
-      (when-let [{:keys [thought call]} (some #(when (= step (str (:id %))) %) (trace host turn))]
+      (when-let [{:keys [thought call]} (some #(when (= step (str (:id %))) %) (trace @(:conn host) turn))]
         (if thought
           {:thought (bounded thought)}
           (cond-> {:status (status turn call)

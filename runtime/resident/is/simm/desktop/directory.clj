@@ -6,14 +6,17 @@
             [is.simm.desktop.organization :as organization]
             [is.simm.memory :as memory]))
 
-(defn view
+(defn view-at
   "Catalog and scope to admit work against, with the rooms this person can open."
-  [{:keys [organization]} actor]
-  (let [{:keys [catalog] :as view} (some-> (access/id actor) (->> (organization/view @organization)))]
+  [db actor]
+  (let [{:keys [catalog] :as view} (some-> (access/id actor) (->> (organization/view db)))]
     (assoc (or view {:catalog {:rooms {} :memories {}} :scope {:grants {}}})
            :visible (->> (:rooms catalog)
                          (sort-by (fn [[id {:keys [personal? title]}]] [(not personal?) title id]))
                          (mapv key)))))
+
+(defn view [{:keys [organization]} actor]
+  (view-at @organization actor))
 
 (defn- permission [rights]
   (cond (:decide rights) "write" (:propose rights) "propose" :else "read"))

@@ -181,7 +181,11 @@
   (and (active? db id) (= :admin (:party/role (person db id)))))
 
 (defn- owns? [entity attr id] (= id (:party/id (attr entity))))
-(defn- member? [r id] (boolean (some #(= id (:party/id %)) (:room/parties r))))
+(defn- member? [db r id]
+  ;; Test the exact reference in this value. A partial EAVT key would
+  ;; match other members, so both entities must be present.
+  (let [rid (:db/id r) pid (:db/id (person db id))]
+    (boolean (and rid pid (seq (d/datoms db :eavt rid :room/parties pid))))))
 
 (defn- grants-of [db where id]
   (map #(d/entity db %)
@@ -196,9 +200,9 @@
   "A room's own Memory follows the room: its owner decides, also what is hidden
    from everybody, and members propose.
    Any other attachment gives every member the attached level."
-  [g id]
+  [db g id]
   (let [r (:grant/room g)]
-    (when (member? r id)
+    (when (member? db r id)
       (if (= :owner (:grant/permission g))
         (if (owns? r :room/owner id) (conj (levels :write) :hide) (levels :propose))
         (levels (permission->level (:grant/permission g)))))))
@@ -209,7 +213,7 @@
   (let [m (when (and (uuid? id) (active? db actor)) (d/entity db [:system/id id]))]
     (case (:system/type m)
       :repo (into (if (owns? m :system/owner actor) (conj (levels :write) :manage :hide) #{})
-                  (mapcat #(grant-rights % actor))
+                  (mapcat #(grant-rights db % actor))
                   (memory-grants db id))
       ;; No file rights, including for the owner. The service also checks the
       ;; configured offer and exact generation at the point of each read.
@@ -241,8 +245,8 @@
              (case kind
                :room (when-let [r (room db id)]
                        (case action
-                         (:read :contribute) (member? r actor)
-                         :manage (and (member? r actor) (owns? r :room/owner actor))
+                         (:read :contribute) (member? db r actor)
+                         :manage (and (member? db r actor) (owns? r :room/owner actor))
                          false))
                :memory (contains? (memory-rights db actor id) action)
                false))))))
@@ -640,7 +644,7 @@
   (check (not (home? db id)) :private)
   (check (active? db person) :invalid)
   (check (joined? db person) :not-joined)
-  {:result id :tx (if (member? (room db id) person)
+  {:result id :tx (if (member? db (room db id) person)
                     []
                     [[:db/add [:room/id id] :room/parties [:party/id person]]
                      (roster+ db id)])})
@@ -650,7 +654,7 @@
   (check (or (can? db actor :manage [:room id])
              (and (= actor person) (can? db actor :read [:room id]))) :denied)
   (check (not (owns? (room db id) :room/owner person)) :owner)
-  (check (member? (room db id) person) :invalid)
+  (check (member? db (room db id) person) :invalid)
   {:result id :tx [[:db/retract [:room/id id] :room/parties [:party/id person]]
                    (roster+ db id)
                    (membership+ db id person)]})
@@ -997,6 +1001,13 @@
   [conn id]
   (:party/display-name (person @conn (when (string? id) (parse-uuid id)))))
 
+(defn room-owner
+  "The active member who owns this room. Reading the owner should cost
+   the same for a private room and one with thousands of members."
+  [db id]
+  (when-let [owner (:party/id (:room/owner (room db id)))]
+    (when (can? db owner :manage [:room id]) owner)))
+
 (defn room-people
   "The people in one room, by name."
   [db id]
@@ -1047,7 +1058,7 @@
   (let [g (attachment db room selection)
         m (:grant/system g)
         target [(str selection) interface]
-        rights (grant-rights g reader)
+        rights (grant-rights db g reader)
         organization (str (id db))]
     (check (and (= kind (:system/type m))
                 (owns? m :system/owner owner) (= #{:read} rights)) :denied)
@@ -1082,20 +1093,27 @@
 ;; What a person may see. Built from `can?`, so a listing cannot reveal more
 ;; than opening the thing would.
 
+(defn- people-at [db admin?]
+  (->> (d/q '[:find [?e ...] :where [?e :party/type :human] [?e :party/id]] db)
+       (map #(d/entity db %))
+       (filter #(or admin? (= :active (:simmis.party/status %))))
+       (map #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
+               admin? (assoc :email (:party/email %) :role (:party/role %)
+                             :status (:simmis.party/status %)
+                             :credit (credit/usage db (:party/id %))
+                             :joined? (joined? db (:party/id %)))))
+       (sort-by (juxt :name :id)) vec))
+
 (defn people
   "The directory everyone signed in can see. Only admins see account details."
   [db actor]
   (when (can? db actor :signed-in :organization)
-    (let [admin (admin? db actor)]
-      (->> (d/q '[:find [?id ...] :where [?p :party/type :human] [?p :party/id ?id]] db)
-           (map #(person db %))
-           (filter #(or admin (= :active (:simmis.party/status %))))
-           (mapv #(cond-> {:id (:party/id %) :name (:party/display-name %) :handle (:simmis.party/handle %)}
-                    admin (assoc :email (:party/email %) :role (:party/role %)
-                                 :status (:simmis.party/status %)
-                                 :credit (credit/usage db (:party/id %))
-                                 :joined? (joined? db (:party/id %)))))
-           (sort-by (juxt :name :id)) vec))))
+    (people-at db (admin? db actor))))
+
+(defn contacts
+  "The shared part of the signed-in directory. Never include admin fields."
+  [db]
+  (people-at db false))
 
 (defn directory
   "Rooms and Memories `actor` can open, with what they may do in each."
@@ -1120,7 +1138,7 @@
                               :memory (:system/id (:simmis.room/memory r))
                               :memories (->> (files id)
                                              (mapv (fn [g] {:id (:system/id (:grant/system g)) :generation (:simmis.grant/generation g)
-                                                            :rights (grant-rights g actor)}))
+                                                            :rights (grant-rights db g actor)}))
                                              (sort-by :id) vec)})))
                    (sort-by (juxt (complement :personal?) :title :id)) vec)
        :memories (->> (distinct (concat owned reached))

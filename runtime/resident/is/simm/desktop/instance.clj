@@ -67,12 +67,13 @@
    `operations/invoke!` takes. Options:
    :organization  its database, by default the one of the Dvergr home
    :wake!         called with a person's id when something they see changed
+   :wake-post!    optional narrower wake with person and room for plain posts
    :room-dispatch?  share Spindel dispatch across rooms, one account per room
    :draft-checks  approved local checkers by [room-id memory-id path]
    :credit :allowance  what a new instance starts with, in microdollars: the
                   company's credit and what each person may spend of it a month
    :luna? :models :preferences  the models every room may use"
-  [path {:keys [organization wake! luna? models preferences] :or {wake! (constantly nil)} :as options} serve]
+  [path {:keys [organization wake! wake-post! luna? models preferences] :or {wake! (constantly nil)} :as options} serve]
   (let [organization (or organization (organization/open!))
         runtime (atom nil)
         drive! (fn [desk id clock] (when-let [host @runtime] (ops/drive-wiki! host desk id clock)))]
@@ -85,6 +86,8 @@
                     :batches (batches/service path)
                     :worlds (worlds/service (str path "/simulations")) :screens (str (java.io.File. (str path) "screens"))
                     :organization organization :fence (Object.) :file-conn file-conn :branches branches
+                    :existing-memory #(file-conn % :existing)
+                    :model-preparations (java.util.concurrent.Semaphore. 4)
                     :draft-checks (:draft-checks options)
                     :routes (turn/offered luna? models)
                     :template (bootstrap/prepare!) :history-pages (atom [])
@@ -94,14 +97,18 @@
                 ;; Bound on the thread that opens and owns this room.
                 (binding [turn/*live?* luna? turn/*extra-models* (vec models)
                           turn/*preferences* (or preferences {})]
-                  (ops/with-workspace control
-                    {:screens (:screens base) :organization organization :branches branches :file-conn file-conn :room room :drive-wiki! drive! :fence (:fence base)
-                     :notify! #(run! (comp wake! :actor) (access/members {:organization organization :room-id id}))}
-                    (fn [desk]
-                      (let [desk (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))]
-                        (add-assistant! base room desk)
-                        (start-model! base room desk)
-                        (ready! desk))))))]
+                  (let [wake-members! (fn [wake]
+                                        (run! (comp wake :actor) (access/members {:organization organization :room-id id})))]
+                    (ops/with-workspace control
+                      {:screens (:screens base) :organization organization :branches branches
+                       :file-conn file-conn :room room :drive-wiki! drive! :fence (:fence base)
+                       :notify! #(wake-members! wake!)}
+                      (fn [desk]
+                        (let [desk (cond-> (assoc desk :source (bootstrap/ensure! (file-conn memory) id nil))
+                                     wake-post! (assoc :notify-post! #(wake-members! (fn [actor] (wake-post! actor id)))))]
+                          (add-assistant! base room desk)
+                          (start-model! base room desk)
+                          (ready! desk)))))))]
           (rooms/with-registry path (assoc base :room-dispatch? (:room-dispatch? options)) with-desk
             (fn [registry]
               (let [host (merge base registry)]

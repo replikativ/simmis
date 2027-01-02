@@ -415,11 +415,14 @@
 
 (defn listing
   "The proposals that `actor` can read, for the directory. Never waits."
-  [{:keys [organization branches] :as host} actor]
-  (let [db @organization]
-    (vec (for [{:keys [id title]} (:memories (organization/directory db (access/id actor)))
-               :let [memory (str id) decide? (access/memory-can? host actor :decide memory)]
-               row (branches/listing branches memory) :when (may-read? host actor memory row)]
+  ([{:keys [organization] :as host} actor]
+   (listing host actor (:memories (organization/directory @organization (access/id actor)))))
+  ([{:keys [branches] :as host} actor memories]
+    (vec (for [{:keys [id title]} memories
+               :let [memory (str id) entries (seq (branches/listing branches memory))]
+               :when entries
+               :let [decide? (access/memory-can? host actor :decide memory)]
+               row entries :when (may-read? host actor memory row)]
            (assoc (placed host actor (named host (assoc row :memory memory)))
                   :memory-title title :decide? decide? :mine? (= actor (:author row)))))))
 

@@ -1,7 +1,8 @@
 (ns is.simm.rooms.evolution-host
   "The logical campaign survives its payer. Only the host can supply a
    live Run or select the replay-only interpreter."
-  (:require [dvergr.agent.run :as run]
+  (:require [dvergr.room.store :as room-store]
+            [dvergr.agent.run :as run]
             [dvergr.resource :as r]
             [dvergr.room.commit :as commit]
             [dvergr.room.effect :as effect]
@@ -20,7 +21,7 @@
 
 (defn- batch!
   [{:keys [control archive base ticket payer]} id amount retained evaluate]
-  (let [conn (get-in control [:store :conn])
+  (let [conn (room-store/room-connection control)
         resources {search/unit (bigdec amount)}
         operation {:id id :digest (hasch/uuid [id resources]) :resources resources}
         saved (meter/evidence @conn attrs id)]
@@ -95,7 +96,7 @@
         execution {:rules rules-revision :engine engine-revision :source (hasch/uuid source)}
         workflow (hasch/uuid [::campaign (:id control) run base])
         basis (hasch/uuid [execution seed scenarios objective campaign strategy])
-        conn (get-in control [:store :conn])
+        conn (room-store/room-connection control)
         _ (meter/install! conn attrs)
         ticket (own/acquire! conn workflow basis nil)
         grant (cond-> {:scope workflow :revision basis}

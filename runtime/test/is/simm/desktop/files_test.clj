@@ -31,6 +31,31 @@
 (defn- result [f]
   (try (f) (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
 
+(deftest published-stores-are-readable-during-an-open
+  (rehearsal
+   (fn [root]
+     (let [a (id) b (id) opening (promise) resume (promise) held (atom nil)]
+       (files/with-stores root
+         (fn [lookup]
+           (reset! held lookup)
+           (is (nil? (lookup a :existing)))
+           (is (empty? (.listFiles root)))
+           (let [conn (lookup a) open! @#'files/open!]
+             (with-redefs-fn
+               {#'files/open! (fn [root id]
+                                (deliver opening true)
+                                @resume
+                                (open! root id))}
+               (fn []
+                 (let [cold (future (lookup b))]
+                   (try
+                     (is (= true (deref opening 10000 :timeout)))
+                     (is (= [true nil] (deref (future [(identical? conn (lookup a)) (lookup b :existing)])
+                                               10000 :blocked)))
+                     (finally (deliver resume true)))
+                   (is (identical? @cold (lookup b :existing)))))))))
+       (is (= :unavailable (result #(@held a :existing))))))))
+
 (deftest exact-source-history-and-acknowledgement-recovery
   (rehearsal
    (fn [root]
@@ -79,6 +104,31 @@
            (is (= original (files/save! c "owner" first-save)))
            (is (= 2 (count (:history (files/history c)))))
            (is (= text (:text (files/document c {:path path :revision revision}))))))))))
+
+(deftest a-pinned-query-does-not-wait-for-publication
+  (rehearsal
+   (fn [root]
+     (files/with-store root c/memory
+       (fn [conn]
+         (files/save! conn "owner" (edit "empty" "A.md" "first"))
+         (let [source (mq/published conn :query-description {})
+               held (promise) resume (promise)
+               prepare repo/prepare-commit
+               save! #(files/save! conn "owner" (edit (:revision source) "A.md" "second"))]
+           (with-redefs [repo/prepare-commit
+                         (fn [& args]
+                           (deliver held (Thread/holdsLock conn))
+                           @resume
+                           (apply prepare args))]
+             (let [writer (future (save!))]
+               (try
+                 (is (true? (deref held 10000 :timeout)))
+                 (is (not= (:commit source) (d/commit-id @conn)))
+                 (let [read! (future (d/commit-id (mq/published conn :query-view source)))]
+                   (is (= (:commit source) (deref read! 5000 :blocked))))
+                 (finally (deliver resume true) @writer))))
+           (is (not= (:commit source) (:commit (mq/published conn :query-description {}))))
+           (is (= (:commit source) (d/commit-id (mq/published conn :query-view source))))))))))
 
 (deftest interrupted-preparation-does-not-leak-to-the-next-edit
   (rehearsal

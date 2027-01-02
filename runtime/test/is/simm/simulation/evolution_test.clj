@@ -28,8 +28,8 @@
             (try
               (is (:quorum @(:view (:network parent))))
               (is (false? (:quorum @(:view (:network child)))))
-              (is (contains? @(:participants (:room child)) :secretary))
-              (is (not (contains? @(:participants r) :secretary)))
+              (is (contains? (d/participant-ids (:room child)) :secretary))
+              (is (not (contains? (d/participant-ids r) :secretary)))
               (net/tick! (:network child) {:arrivals 1})
               (is (= 4 (:present @(:view (:network child)))))
               (is (= 3 (:present @(:view (:network parent)))))
@@ -41,7 +41,7 @@
     (try
       (let [next-team (room/bind! next-room (:room/schema migrated) host)]
         (room/recover! next-team migrated)
-        (is (= #{:secretary :chair :clerk} (set (keys @(:participants next-room)))))
+        (is (= #{:secretary :chair :clerk} (d/participant-ids next-room)))
         (is (= {:present 3 :quorum false} @(:view (:network next-team))))
         (net/tick! (:network next-team) {:arrivals 1})
         (net/tick! (:network next-team) {:arrivals 1})

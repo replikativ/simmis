@@ -2,13 +2,22 @@
   (:require [ansatz.core :as a]
             [clojure.test :refer [deftest is run-tests successful?]]
             [simmis.model :as m]
+            [is.simm.desktop.sync.observation :as observation]
             [simmis.proof]))
 
 (deftest kernel
-  (doseq [theorem '[observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once acceptance-requires-review]]
+  (doseq [theorem '[same-prefix observation-trace observed-progress dispatch-requires-authority fork-isolated claimed-stays-claimed slot-at-most-once acceptance-requires-review]]
     (is (some? (.lookup ^ansatz.kernel.Env @a/ansatz-env
                         (ansatz.kernel.Name/fromString (str theorem))))
         (str theorem))))
+
+(deftest publication-order
+  ;; Include commits already waiting for acknowledgement and commits
+  ;; between the two reads, including several complete publications.
+  (doseq [p (range 5) first-db (range p (+ p 2)) db (range first-db (+ first-db 5))]
+    (is (= (= p db) (m/no-successor p db))))
+  ;; Reversing the reads can pass the guard with a newer fold.
+  (is (m/no-successor 2 1)))
 
 ;; JVM constructors use positional tags in declaration order.
 (defn- replace-view [allowed] [0 allowed])
@@ -36,6 +45,25 @@
     (is (= 5 (:basis (m/observe fresh (delta 3 1 5)))))
     ;; A reused epoch would accept that delayed packet. The host must rotate it.
     (is (:shown (m/observe (assoc restored :epoch 1) (snapshot 1 99))))))
+
+(deftest desktop-observation
+  ;; A poll has one successor. Label two opaque content identities by
+  ;; their position in this trace, never by comparing the hashes.
+  (let [first (m/observe-all empty-view [(replace-view true) (snapshot 1 1)])
+        old (observation/remember {:directory [] :loaded {"r" {:chat [1]}}
+                                   :view-heads {:directory "d" :chats {"r" {:all "a"}}}})
+        next (m/observe first (delta 1 1 2))
+        rejoined (m/observe-all next [(replace-view false) (replace-view true)])]
+    (doseq [[state prior] [[first old] [rejoined nil]]
+            issued [1 2 3]
+            [base token] [[1 "a"] [2 "b"]]]
+      (let [expected (m/observe state (delta issued base 2))
+            received (observation/receive (:epoch state) issued prior
+                                          {:directory {:retain "d"}
+                                           :loaded {"r" {:chat {:retain token :append 2}}}})]
+        (is (= (not= state expected) (= [1 2] (get-in received [:loaded "r" :chat]))))))
+    (is (= (:shown (m/observe rejoined (snapshot 3 1)))
+           (some? (observation/receive 3 3 nil {:directory [] :loaded {}}))))))
 
 (deftest queued-dispatch
   (let [charged (m/admit live (dispatch 0))

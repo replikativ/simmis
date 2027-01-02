@@ -3,9 +3,12 @@
             [clojure.test :refer [deftest is]]
             [datahike.api :as dh]
             [is.simm.room-query :as room-query]
+            [dvergr.room.store :as room-store]
             [dvergr.discourse :as d]
             [is.simm.desktop.company :as c]
             [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.projection :as projection]
+            [is.simm.desktop.receipts :as receipts]
             [is.simm.desktop.maintenance :as maintenance]
             [is.simm.rooms.journal :as journal]
             [is.simm.desktop.conversation :as conversation]
@@ -244,7 +247,7 @@
           (let [view (invoke! :workspace {})
                 row (first (:chat view))]
             (is (empty? (dh/q '[:find ?child ?parent :in $ % :where (reply ?child ?parent)]
-                               @(get-in room [:store :conn]) room-query/rules)))
+                               @(room-store/room-connection room) room-query/rules)))
             (is (= {:kind :tool :verb :invoke :tool "lookup" :status :failed}
                    (dissoc (get-in view [:chat 1 :work 0]) :id)))
             (is (not (.contains (pr-str view) "private detail")))
@@ -286,7 +289,7 @@
       (with-desk open actor
         (fn [room invoke!]
           (doseq [m messages] (d/post! room m))
-          (let [db @(get-in room [:store :conn])
+          (let [db @(room-store/room-connection room)
                 expected #{"team" "guide" "shared"}]
             (is (= expected (set (map :text (:chat (invoke! :workspace {}))))))
             (is (= expected (set (for [m messages
@@ -444,3 +447,186 @@
              (is (= [root root] (mapv first results)))
              (is (= #{owner (first peers)} (set (map :text replies))))
              (is (= 1 (count (filter #(= :claim-discussion (:op %)) (journal/events host))))))))))))
+
+(deftest recent-commands-follow-the-journal
+  (let [rows (concat (for [i (range 25)] {:command i :op :set-guide :enabled (even? i)})
+                     [{:command 32 :op :claim-discussion :binding :b :root "id"}
+                      {:command 33 :op :ask-model :run "r" :trigger "t"}
+                      {:command 34 :op :steer-model :run "r"}
+                      {:op :guidance-taken :run "r" :step 2}
+                      {:command 32 :op :discuss-conversation}
+                      {:command 35 :op :stop-model :run "r"}
+                      {:command 36 :op :change-message :message "t" :text "edited"}
+                      {:command 37 :op :monitor-tick}
+                      {:command 38 :op :observation-result}
+                      {:command 36 :op :monitor-tick}])]
+    (doseq [s (reductions #'ops/fold ops/initial (map-indexed #(assoc %2 :position (inc %1)) rows))]
+      (is (= (->> (vals (:receipts s))
+                  (remove #(#{:monitor-tick :observation-result} (:op %)))
+                  (sort-by :position) (take-last 12)
+                  (mapv #(select-keys % [:op :position :actor :enabled :decision])))
+             (receipts/recent s))))))
+
+(deftest shared-page-keeps-only-timeline-facts
+  (let [a {:activity/id "a" :activity/kind :tool :activity/verb :start :activity/outcome "secret"}
+        msg {:id 1 :from :a :to :team :content "hello" :reasoning "secret"
+             :metadata {:object {:kind :card :id 2 :private "secret"}
+                        :dvergr/recipients #{:team} :activities (repeat 33 a)}
+             :tool-uses [{:input "secret"}]}
+        item (#'conversation/page-item msg)]
+    (is (= (assoc (select-keys msg [:id :from :to :content])
+                  :metadata {:object {:kind :card :id 2} :dvergr/recipients #{:team}}
+                  :work (vec (repeat 32 {:id "a" :kind :tool :verb :start}))
+                  :work-truncated? true) item)))
+  (let [large {:items [{:content (str (String. (char-array 524288)) "x")}]}
+        slot (atom nil)]
+    (is (identical? large (projection/at slot (Object.) (constantly large) #'conversation/retain-page?)))
+    (is (nil? @slot))))
+
+(defn- capture [desk actor]
+  (conversation/capture-window (merge desk (journal/read-basis desk)) {:actor actor}))
+
+(deftest an-edit-retires-even-a-late-preparation
+  (c/with-rooms {}
+    (fn [{owner :owner open :open}]
+      (let [cached (atom nil)]
+        (open
+         (fn [host]
+           (let [call (c/as host owner)
+                 id (get-in (call :post {:command (str (random-uuid)) :text "before"}) [:receipt :message])
+                 change! #(call :change-message (assoc % :command (str (random-uuid)) :message id))
+                 cache (:latest-page host)
+                 late (capture host owner)]
+             (reset! cached cache)
+             (is (string? id))
+             (is (:receipt (change! {:text "after"})))
+             (is (= "before" (get-in (late) [:chat 0 :text])))
+             (is (nil? @@cache))
+             (is (= "after" (get-in ((capture host owner)) [:chat 0 :text])))
+             (is (some? @@cache))
+             (is (:receipt (change! {:delete true})))
+             (is (nil? @@cache))
+             (is (= conversation/deleted (get-in ((capture host owner)) [:chat 0 :text]))))))
+        (is (nil? @@@cached))))))
+
+(deftest only-public-references-are-shared
+  (c/with-rooms {}
+    (fn [{owner :owner open :open}]
+      (open
+       (fn [{:keys [control] :as desk}]
+         (let [sender (keyword owner)
+               hidden (d/message :manager :_runs "private")
+               root (d/message sender :team "visible")
+               reply (d/reply sender :team "second" root)
+               imported (assoc (d/reply sender :team "third" hidden) :thread-root-id (:id hidden))
+               page #(conversation/window % {:actor owner})
+               lookup @#'conversation/public-message
+               calls (atom [])]
+           (doseq [msg [hidden root reply imported]] (d/post! control msg))
+           (let [full (page desk)
+                 [_ second-row third-row] (:chat full)]
+             (is (= (str (:id root)) (:reply second-row)))
+             (is (nil? (:parent second-row)))
+             (is (every? nil? (map third-row [:parent :reply :thread])))
+             (with-redefs-fn {#'conversation/public-message (fn [db chat id]
+                                                              (swap! calls conj id)
+                                                              (lookup db chat id))}
+               (fn []
+                 (dotimes [_ 3]
+                   (is (= full ((capture desk owner)))))
+                 (is (= [(:id hidden)] @calls)))))))))))
+
+(deftest latest-page-follows-the-tracked-room-value
+  (c/with-rooms {:peers ["Colleague"]}
+    (fn [{:keys [open owner peers]}]
+      (open
+       (fn [{:keys [conn control latest-page] :as host}]
+         (let [root (d/message (keyword owner) :team "original")
+               viewer (first peers)
+               check! (fn [actor reuse?]
+                        (let [prior @@latest-page
+                              result ((capture host actor))]
+                          (is (= (conversation/window host {:actor actor}) result))
+                          (is (= reuse? (identical? prior @@latest-page)))
+                          (:chat result)))
+               admin (c/as host owner)
+               set-guide! #(admin :set-guide {:command (c/id) :enabled %
+                                              :basis (:guide-version @(:state host))})]
+           (d/post! control root)
+           (is (:own-post? (first (check! owner false))))
+           (let [before @conn]
+             (is (:receipt (set-guide! false)))
+             (is (not (identical? before @conn)))
+             (is (not (:own-post? (first (check! viewer true))))))
+           (d/post! control (d/reply (keyword viewer) :team "reply" root))
+           (is (= 1 (get-in (check! owner false) [0 :discussion :replies])))
+           ;; Direct store changes bypass the desktop's explicit retirement.
+           (dh/transact conn [[:db/add [:message/id (:id root)] :message/content "edited"]])
+           (is (= "edited" (:text (first (check! viewer false)))))
+           (d/post! control (d/message :agent :team "working" nil
+                                       {:role :assistant
+                                        :activities [{:activity/id (random-uuid) :activity/kind :tool
+                                                      :activity/verb :invoke :activity/tool-name "lookup"}]}))
+           (is (= "lookup" (get-in (check! owner false) [2 :work 0 :tool])))
+           (let [activity (dh/q '[:find ?e . :where [?e :activity/tool-name "lookup"]] @conn)]
+             (dh/transact conn [[:db/add activity :activity/tool-name "search"]]))
+           (is (= "search" (get-in (check! owner false) [2 :work 0 :tool])))
+           ;; A replacement policy must not certify a later edit, even if
+           ;; the new policy's token itself remains identical.
+           (dh/transact conn {:tx-data [] :tx-options {:track-dependencies
+                                                       {::conversation/latest {:namespaces #{"room"}}}}})
+           (check! owner false)
+           (dh/transact conn [[:db/add [:message/id (:id root)] :message/content "again"]])
+           (is (= "again" (:text (first (check! owner false)))))
+           (dh/transact conn {:tx-data [] :tx-options {:track-dependencies {::conversation/latest nil}}})
+           (check! owner false)
+           (is (:receipt (set-guide! true)))
+           (check! owner false)
+           (check! viewer true))))
+      ;; Opening an existing room enrolls again without a separate write.
+      (open
+       (fn [{:keys [conn control latest-page] :as host}]
+         (let [before ((capture host owner))
+               entry @@latest-page]
+           (dh/transact conn [[:db/add (#'conversation/chat-id @conn (:id control))
+                               :chat/updated-at (java.util.Date. 3)]])
+           (is (= before ((capture host owner))))
+           (is (identical? entry @@latest-page))))))))
+
+(deftest latest-rows-follow-the-journal-and-directory-independently
+  (c/with-rooms {:peers ["Colleague"]}
+    (fn [{:keys [open owner peers]}]
+      (open
+       (fn [{:keys [control] :as desk}]
+         (let [post (d/message (keyword owner) :team "original")
+               _ (d/post! control post)
+               host (merge desk (journal/read-basis desk))
+               renamed (assoc-in host [:people owner] "Renamed")
+               changed (assoc renamed :state (delay (assoc-in @(:state host)
+                                                              [:changed (str (:id post)) :at] 12)))
+               reads (atom 0)
+               lookups (atom 0)
+               lookup @#'conversation/chat-id
+               build @#'conversation/public-rows
+               check! (fn [desk actor]
+                        (let [opts {:actor actor :admin? (= actor owner)}
+                              expected (conversation/window desk opts)
+                              result (with-redefs-fn
+                                       {#'conversation/chat-id
+                                        (fn [& args] (swap! lookups inc) (apply lookup args))
+                                        #'conversation/public-rows
+                                        (fn [& args] (swap! reads inc) (apply build args))}
+                                       (conversation/capture-window desk opts))]
+                          (is (= expected result))
+                          (first (:chat result))))]
+           (is (= #{:edit :delete} (:may (check! host owner))))
+           (is (nil? (:may (check! host (first peers)))))
+           (is (= 1 @reads))
+           (is (= "Renamed" (:author (check! renamed owner))))
+           (is (= 2 @reads))
+           (is (= 12 (:edited (check! changed (first peers)))))
+           (is (= 3 @reads))
+           ;; A late reader can replace the slot but cannot change its basis.
+           (is (nil? (:edited (check! host owner))))
+           (is (= 12 (:edited (check! changed owner))))
+           (is (= 1 @lookups))))))))

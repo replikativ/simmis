@@ -26,28 +26,30 @@
     snapshot))
 
 (defn published [conn op {:keys [memory grant commit]}]
-  (let [db (locking conn @conn)
-        current (d/commit-id db)]
-    (case op
-      :query-view (snapshot-at db commit)
-      :query-description
-      (let [snapshot (atom db)
-            head (files/head snapshot)
-            ;; Publication writes the cut in its final transaction. For a
-            ;; later auxiliary transaction or interrupted stage, verify the
-            ;; worktree before handing out a whole-database source.
-            cut (first (d/datoms db :avet :kg/cut head))
-            _ (when-not (or (and cut (= (:tx cut) (:max-tx db)))
-                            (:clean? (repo/status snapshot)))
-                (throw (ex-info "Unpublished workspace" {:reason :stale})))
-            {:keys [ids schema] :as definition} (managed/read-definition snapshot head)
-            plan (when definition (managed/compile-definition definition))]
-        (when-not current
-          (throw (ex-info "Snapshot unavailable" {:reason :stale})))
-        {:memory memory :revision head :commit current :grant grant
-         :fields (or (:bindings plan) {})
-         :properties (if plan (collections/fields definition plan) [])
-         :types (select-keys ids (:objects schema))}))))
+  (case op
+    ;; The Run rechecks the grant before each use. An exact commit
+    ;; remains readable while a later worktree is being prepared.
+    :query-view (snapshot-at @conn commit)
+    :query-description
+    (let [db (locking conn @conn)
+          current (d/commit-id db)
+          snapshot (atom db)
+          head (files/head snapshot)
+          ;; Publication writes the cut in its final transaction. For a
+          ;; later auxiliary transaction or interrupted stage, verify the
+          ;; worktree before handing out a whole-database source.
+          cut (first (d/datoms db :avet :kg/cut head))
+          _ (when-not (or (and cut (= (:tx cut) (:max-tx db)))
+                          (:clean? (repo/status snapshot)))
+              (throw (ex-info "Unpublished workspace" {:reason :stale})))
+          {:keys [ids schema] :as definition} (managed/read-definition snapshot head)
+          plan (when definition (managed/compile-definition definition))]
+      (when-not current
+        (throw (ex-info "Snapshot unavailable" {:reason :stale})))
+      {:memory memory :revision head :commit current :grant grant
+       :fields (or (:bindings plan) {})
+       :properties (if plan (collections/fields definition plan) [])
+       :types (select-keys ids (:objects schema))})))
 
 (defn- current-run []
   (when-let [world (sp/current-world)] (fs/run-of world)))

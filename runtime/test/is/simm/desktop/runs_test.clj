@@ -4,6 +4,7 @@
             [clojure.test :refer [deftest is testing]]
             [datahike.api :as dh]
             [dvergr.agent.run :as native-run]
+            [dvergr.room.store.datahike :as store]
             [dvergr.agent.workspace :as ws]
             [dvergr.chat.agent :as harness]
             [dvergr.discourse :as d]
@@ -120,14 +121,19 @@
                    (:family (call :model-run {:run id :family true}))))
             (let [root (parse-uuid id)
                   child (random-uuid) nested (random-uuid) other (random-uuid)
-                  row {:run/room (:id (:control host)) :run/status :completed :run/actor :ada}]
-              (with-redefs [native-run/runs
-                            (fn [_ opts]
-                              (is (= root (:root-run-id opts)))
-                              [(assoc row :run/id nested :run/parent child)
-                               (assoc row :run/id other :run/parent root :run/room :other)
-                               (assoc row :run/id child :run/parent root :run/error "private")
-                               (assoc row :run/id root)])]
+                  read-family store/run-family-at]
+              ;; Extend just the pinned value, preserving the real room
+              ;; scope and parent traversal without writing fictitious Runs.
+              (with-redefs [store/run-family-at
+                            (fn [db room-id run-id limit]
+                              (is (= root run-id))
+                              (let [chat (:db/id (:run/chat (dh/entity db [:run/id root])))
+                                    row {:run/chat chat :run/room room-id :run/started-at (java.util.Date.)
+                                         :run/status :completed :run/actor :ada}
+                                    db (dh/db-with db [(assoc row :run/id nested :run/parent child)
+                                                       (assoc row :run/id other :run/parent root :run/room :other)
+                                                       (assoc row :run/id child :run/parent root :run/error "private")])]
+                                (read-family db room-id run-id limit)))]
                 (let [family (:family (call :model-run {:run id :family true}))]
                   (is (= [(str child)] (mapv :run (:children family))))
                   (is (= (str nested) (get-in family [:children 0 :children 0 :run])))
@@ -572,6 +578,7 @@
   (c/with-rooms {:peers ["Kim"]}
     (fn [{owner :owner [kim] :peers open :open}]
       (let [agent (uuid) run (atom nil)
+            recent (atom nil)
             row (fn [call] (some #(when (get-in % [:model-run :steps]) %) (:chat (call :workspace {}))))]
         (open
          (fn [host]
@@ -588,6 +595,8 @@
                              "three"))
                (reset! run (get-in (call :ask-model {:command (uuid) :agent agent :route "rehearsal" :text "Add"}) [:receipt :run]))
                (join! host))
+             (reset! recent (:recent (call :workspace {})))
+             (is (some #(= :ask-model (:op %)) @recent))
              (let [{:keys [text model-run]} (row call) [thought sum broken] (:steps model-run)]
                (is (= "three" text) "the steps moved from the question to its answer")
                (is (= [[:thought nil "First I add."] [:call :ok "(+ 1 2)"] [:call :failed "(throw (ex-info \"broken\" {}))"]]
@@ -612,6 +621,7 @@
                  (is (= "(+ 1 2)" (:line (second (get-in (row call) [:model-run :steps])))) "the owner still reads it"))))))
         (open
          (fn [host]
+           (is (= @recent (:recent ((c/as host owner) :workspace {}))))
            (is (= 3 (count (get-in (row (c/as host owner)) [:model-run :steps]))) "after a restart")))))))
 
 (deftest a-failed-run-says-why
@@ -636,12 +646,12 @@
   (let [root (random-uuid) child (random-uuid) nested (random-uuid)
         row {:run/room :here :run/status :failed :run/error "private detail" :run/actor :worker}
         inspect (fn [reason status]
-                  (with-redefs [native-run/runs
-                                (fn [_ _]
-                                  [{:run/id root :run/room :here}
-                                   (assoc row :run/id child :run/parent root :run/reason :resource-allocation-failed)
-                                   (assoc row :run/id nested :run/parent child :run/reason reason :run/status status)])]
-                    (let [tree (family/inspect {:id :here} (str root))]
+                  (with-redefs [store/run-family-at
+                                (fn [_ _ _ _]
+                                  {:rows [{:run/id root :run/room :here}
+                                          (assoc row :run/id child :run/parent root :run/reason :resource-allocation-failed)
+                                          (assoc row :run/id nested :run/parent child :run/reason reason :run/status status)]})]
+                    (let [tree (family/inspect nil :here (str root))]
                       (is (not (str/includes? (pr-str tree) "private")))
                       (first (:children tree)))))
         first-child (inspect :runtime-initialization-failed :failed)]
@@ -654,23 +664,44 @@
 
 (deftest helper-events-invalidate-only-the-active-family
   (let [root (random-uuid) child (random-uuid) grandchild (random-uuid)
-        listener (atom nil) seen (atom 0) done (promise)
+        listener (atom nil) seen (atom []) started (promise) detached (promise)
+        notify! (fn []
+                  (swap! seen conj (Thread/currentThread))
+                  (deliver started true)
+                  (deref detached 3000 :timeout))
         event (fn [type room id parent]
                 ((second @listener) {:type type :run {:run/id id :run/room room :run/parent parent}}))]
     (with-redefs [native-run/watch-runs! (fn [key f] (reset! listener [key f]))
-                  native-run/unwatch-runs! (fn [key] (is (= key (first @listener))) (reset! listener nil))]
-      (is (thrown? Exception
-            (family/during! {:id :here} (str root) #(when (= 3 (swap! seen inc)) (deliver done true))
+                  native-run/unwatch-runs! (fn [key]
+                                             (is (= key (first @listener)))
+                                             (reset! listener nil)
+                                             (deliver detached true))]
+      (is (thrown-with-msg? Exception #"interrupted"
+            (family/during! {:id :here} (str root) notify!
               (fn []
                 (is (nil? (event :run/started :elsewhere child root)))
                 (is (nil? (event :run/started :here child (random-uuid))))
                 (event :run/started :here child root)
+                (is (= true (deref started 3000 :timeout)))
+                ;; The first wake is blocked until detachment. Nested starts
+                ;; must still enroll their children under the lifecycle lock.
                 (event :run/started :here grandchild child)
-                (event :run/finished :here grandchild child)
-                (is (= true (deref done 3000 :timeout)))
+                (dotimes [_ 100] (event :run/finished :here (random-uuid) grandchild))
                 (throw (ex-info "interrupted" {}))))))
       (is (nil? @listener))
-      (is (= 3 @seen)))))
+      (is (= 2 (count @seen)))
+      (is (= 1 (count (distinct @seen))))
+      (is (not= (Thread/currentThread) (first @seen))))))
+
+(deftest a-failed-helper-wake-does-not-change-the-hire-outcome
+  (let [root (random-uuid) failure (ex-info "wake" {}) reported (atom [])]
+    (with-redefs [native-run/watch-runs! (fn [_ f]
+                                           (f {:type :run/started
+                                               :run {:run/room :here :run/id (random-uuid) :run/parent root}}))
+                  native-run/unwatch-runs! identity
+                  incident/report! (fn [& args] (swap! reported conj (vec args)))]
+      (is (= :done (family/during! {:id :here} (str root) #(throw failure) (constantly :done))))
+      (is (= [[:notify (str root) failure]] @reported)))))
 
 (deftest failed-boundaries-preserve-the-error-without-logging-its-contents
   (let [id (uuid)

@@ -1,7 +1,8 @@
 (ns is.simm.desktop.sync.transport
   "One owner for the current session's requests and observation loop.
    A reconnect always reads a fresh snapshot. Writes are never auto-retried."
-  (:require [cljs.reader :as edn]))
+  (:require [cljs.reader :as edn]
+            [is.simm.desktop.sync.observation :as observation]))
 
 (defn- post! [token path data abort]
   (let [body (pr-str data)
@@ -54,19 +55,11 @@
                       (post! token path (if (> (- (js/performance.now) start) 1000)
                                           (dissoc data :cursor) data) abort)))
           (.catch (fn [_] {:error :unavailable}))))
-    (post! token path data abort)))
-
-(defn- reuse-browsers [previous result]
-  ;; Only within this subscription. The server checks the actor and attachment
-  ;; generation before each unchanged response. A denial drops the old data.
-  (if-not (:browsers result) result
-          (update result :browsers
-                  (fn [entries]
-                    (into {} (for [[pane entry] entries
-                                   :let [old (get previous pane)]]
-                               [pane (if (and (get-in entry [:data :unchanged?])
-                                              (= (:request old) (:request entry)))
-                                       old entry)]))))))
+    ;; A holder of a Web Lock may also be waiting for rooms in other
+    ;; tabs. Only an independent poll can narrow wakes to its own rooms.
+    (post! token path (cond-> data
+                        (and (= path "/observe") (:cursor data))
+                        (assoc :independent-wait? true)) abort)))
 
 (defn- send-file!
   "Send a file as it is on the disk, without reading it into the page. `register!`
@@ -108,20 +101,20 @@
             (observe! [token interest subscription apply! previous]
               (js/clearTimeout @timer)
               (let [epoch (swap! generation inc)]
-                (request! token "/observe" (merge interest subscription)
-                          (fn [{:keys [error cursor] :as result}]
-                          ;; Roster reconciliation can subscribe again during apply!.
-                            (let [result (reuse-browsers (:browsers previous) result)
-                                  status (apply! result)
-                                  heads (into {} (for [[pane entry] (:browsers result)
-                                                       :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
-                                                       :when head] [pane head]))]
-                              (when (= epoch @generation)
-                                (cond
-                                  (= :resync status) (observe! token interest {} apply! nil)
-                                  (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply! nil) 2000))
-                                  :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
-                                                  apply! (select-keys result [:browsers])))))))))]
+                (request! token "/observe" (assoc (merge interest subscription) :view-heads (or (:view-heads previous) {}))
+                          (fn [packet]
+                            (when-let [{:keys [error cursor] :as result} (observation/receive @generation epoch previous packet)]
+                              (let [status (apply! result)
+                                    heads (into {} (for [[pane entry] (:browsers result)
+                                                         :let [head (or (get-in entry [:data :state]) (get-in entry [:data :head]))]
+                                                         :when head] [pane head]))]
+                                ;; Applying the roster can subscribe again.
+                                (when (= epoch @generation)
+                                  (cond
+                                    (= :resync status) (observe! token interest {} apply! nil)
+                                    (or error (nil? cursor)) (reset! timer (js/setTimeout #(observe! token interest {} apply! nil) 2000))
+                                    :else (observe! token interest {:cursor cursor :after (:position result) :heads heads}
+                                                    apply! (observation/remember result))))))))))]
       {:stop! clear!
        :meeting! (fn [token data reply!]
                    ;; Page teardown aborts ordinary requests. A final leave

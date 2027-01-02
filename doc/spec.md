@@ -32,7 +32,10 @@ a simulation. These principles keep the whole simple:
 * **P1** Operations in Clojure are the contract. The browser, MCP and Git are ways to use them and
   allow nothing more. No test: `operations/invoke!`
 * **P2** There is one mechanism for each concern, listed [below](#one-mechanism-for-each-concern). What replaces another
-  one deletes it in the same pull request. While Simmis is alpha, nothing converts old data. No test.
+  one deletes it in the same pull request. Simmis uses only public Dvergr APIs.
+  If a capability is missing, extend its owner in Dvergr first. Private Vars,
+  undocumented hooks and mutable Room internals are outside the contract.
+  While Simmis is alpha, nothing converts old data. No test.
 * **P3** Forks and worlds are how Simmis works inside. People see proposals, drafts and
   copies. No test.
 * **P4** What nobody has set up is not shown, and has a safe default: the owner decides, and agents ask. No test.
@@ -86,13 +89,31 @@ added there.
 
 * **R1** One function, `organization/can?`, says how people, rooms and Memories are related, and who
   may do what because of it. It denies what it does not know. Everything else that checks can only take
-  away from its answer. `organization_test/every-principal-action-and-resource`
+  away from its answer. A membership lookup must match both the room and the person at the same
+  database value. Looking up one owner follows the room's owner reference and checks
+  management rights at that value. A suspended owner cannot act.
+  `organization_test/every-principal-action-and-resource`
+  `organization_test/membership-agrees-with-the-room-at-each-value`, `organization_test/owner-at-each-value`
 * **R2** Admins manage people. This gives them no way into a room or Memory.
   `organization_test/admins-cannot-reach-private-content`
 * **R3** One reaches a Memory by owning it, or in a room that has it attached to read, to
   propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
 * **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
-  Who gets access back does not get back what was refused. A simulation that somebody watches checks every two seconds.
+  Who gets access back does not get back what was refused.
+  A plain message is admitted when the room accepts its exact content and place
+  in the log under the current grant. Its write may finish after withdrawal.
+  This grants no right to read the result, retry, reply or start a Run. Each
+  further action checks current access. Replies, mentions, addressed deliveries
+  and review comments stay on the synchronous path. The server acknowledges
+  success only after publication. A retry while the outcome is unknown keeps
+  the same command id. At most 64 plain posts per desk can await publication
+  outside admission. A full desk refuses new plain posts without queuing.
+  Run launch and withdrawal share the organization fence. A withdrawal skips
+  idle rooms, rechecks active Runs under the room monitor and cancels those
+  that lost authority. A handover also resets the transferred room.
+  `server_test/withdrawal-while-a-plain-post-commits`,
+  `scenarios_test/interrupting-the-waiter-keeps-the-booked-slot`
+  A simulation that somebody watches checks every two seconds.
   Reconnecting retires the earlier connection. Pending admission and actions still waiting to enter
   the simulation on that connection cannot follow the viewer into the new one.
   `organization_test/admitted-work-stops-when-access-changes`, `access_test/a-detached-memory-is-closed-at-once`
@@ -110,6 +131,12 @@ added there.
   original ceiling for every path, including those outside the prompt.
   Withdrawal or replacement closes that path. An agent can read all or part of a large file by
   its path at a published revision. Its rights are checked again before returning the bytes.
+  Opening a query source selects a published Memory commit. Each use
+  rechecks the grant and resolves that exact commit, without taking the
+  file writer's lock. Opening two sources separately does not guarantee a
+  simultaneous snapshot across independent Memories.
+  `files_test/a-pinned-query-does-not-wait-for-publication`,
+  `files_test/interrupted-preparation-does-not-leak-to-the-next-edit`
   An idle workspace may attach a newly authorized Memory before its next Run.
   A revoked or missing attachment cannot resolve to scratch or to a host path.
   A new Run can omit a withdrawn attachment. The change cannot drop a guard
@@ -616,7 +643,7 @@ file would be exported from, so every part of the tree has a place in the text:
   and what the agent adds beside it is a draft too. If somebody saved in the draft meanwhile, both
   are in it. Only if they changed the same lines, the agent's version becomes a draft of its own.
   `git_server_test/a-draft-is-quiet-until-a-person-proposes-it`,
-  `run_proposals_test/an-agent-continues-a-draft-without-proposing-it`.
+  `proposal_revision_test/an-agent-continues-a-draft-without-proposing-it`.
   What an agent changes for a person who does not decide about the Memory is a draft of this person.
   For a person who decides, and in recurring work, it is a proposal.
   `asking_test/the-owner-reviews-what-an-agent-wrote-for-somebody-else`
@@ -676,7 +703,7 @@ file would be exported from, so every part of the tree has a place in the text:
 * **E3** In the thread of a proposal a request makes a new version, so it always needs a mention. Anything
   else there is a comment and starts nothing. `session_test/a-thread-asks-as-its-room-does`
 * **E4** A proposal is discussed in the thread of the request that it came from, if that made only this one.
-  `run_proposals_test/a-proposal-of-a-later-question-is-discussed-under-it`
+  `proposal_revision_test/a-proposal-of-a-later-question-is-discussed-under-it`
 * **E5** An assistant is told the titles of its room and of the Memories that it may read there. A change of
   a title refuses no waiting request. `discovery_test/the-catalog-summarizes-and-the-model-sees-titles-rights-and-counts`
 * **E6** What is said in a transcribed call is there for the people of the room and for the assistants they
@@ -948,7 +975,7 @@ file would be exported from, so every part of the tree has a place in the text:
   smaller of the request and Memory limits and at most two. A repair never accepts a proposal.
   `git_server_test/checks-of-a-pushed-branch`, `git_server_test/required-tests-of-the-merge`,
   `proposal_checks_test/named-checks`, `proposal_checks_test/machine-policy`,
-  `run_proposals_test/bounded-automatic-repair`
+  `proposal_revision_test/bounded-automatic-repair`
 
 ## Rooms that follow rooms
 
@@ -973,6 +1000,14 @@ the others follow. An organization is such a room together with the rooms that f
 
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
   It is recorded before it starts. `runs_test/crash-cuts`
+  For an ordinary desktop text request or preview, up to four requests per instance can
+  prepare the conversation and open Memory summaries outside admission. A full set
+  returns `:busy` without queuing. Preparation grants no rights and spends nothing.
+  At admission the session must still be active and the desk, directory revision,
+  assignment and model settings must still match (R4). A changed conversation or
+  Memory is read again. The live workspace check, funding and journal entry remain
+  inside admission. The Run checks its evidence and authority again before dispatch.
+  `server_test/model-inputs-are-not-an-admission`
 * **A2** A Run whose outcome is unknown is not started again, and an answer is published at most once.
   The asker can recover the Run ID from the original command even after a restart, without
   dispatching work. `runs_test/recover-the-run-id-from-its-command`,
@@ -981,8 +1016,12 @@ the others follow. An organization is such a room together with the rooms that f
   Memories that it hands them. `runs_test/stop-before-physical-join`,
   `run_tools_test/a-hired-run-gets-the-memories-it-is-handed`
   Owners see a bounded tree of same-room descendants on recent Runs. The Run ledger
-  supplies each outcome independently of the coordinator's answer. Notifications only
-  signal a refresh. `runs_test/helper-events-invalidate-only-the-active-family`
+  supplies each outcome independently of the coordinator's answer. The watcher
+  tracks every descendant start in order. Only refresh requests can coalesce.
+  One worker per active hire can hold one pending refresh. Detach the watcher
+  and drain the worker before leaving the hire, including on failure.
+  `runs_test/helper-events-invalidate-only-the-active-family`,
+  `runs_test/a-failed-helper-wake-does-not-change-the-hire-outcome`
   For a failed helper the tree can also name a known failure reason and explain
   it in fixed words. Raw errors and unknown reasons stay out of the tree.
   `runs_test/helper-failures-use-only-known-reasons`
@@ -1065,15 +1104,15 @@ the others follow. An organization is such a room together with the rooms that f
   The next revision can start from that version. A decision about the old version cannot accept the new one (D3).
   A request pinned to a preview names the exact draft or proposal tip and status. A later edit
   or promotion to a proposal requires a new preview before starting that revision.
-  `run_proposals_test/a-pinned-revision-request-survives-only-the-same-draft`,
-  `run_proposals_test/a-failed-revision-keeps-the-last-proposal`
+  `proposal_revision_test/a-pinned-revision-request-survives-only-the-same-draft`,
+  `proposal_revision_test/a-failed-revision-keeps-the-last-proposal`
 * **A10** A coordinator can [review a helper's changes](agent-workflows.md#one-thread-two-decisions)
   to a Memory and merge the reviewed version into its own work or discard it before ending its Run.
   After another merge, a coordinator can prepare selected text edits in a fresh
   helper fork for a separate review. A change to any declared input or output
   blocks preparation. Both forks still need an explicit decision.
   Only the coordinator proposes that work. Deciding about the proposal still follows D2 and D3.
-  `run_proposals_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`,
+  `proposal_revision_test/a-coordinator-reviews-a-helper-before-a-person-reviews-the-proposal`,
   `helper_review_test/two-writers-in-one-memory`, `helper_review_test/preparation-is-all-or-nothing`
 * **A11** The code and files of an agent live in one workspace, and nobody runs code in there but the agent. What a Run
   leaves there is private and waits for the next one. It ends when the agent is paused or removed.
@@ -1381,6 +1420,117 @@ What makes a simulation something that others can build on:
   `world_tools_test/preview-the-opening-frame-before-any-step`,
   `freight_test/freight-report-follows-the-same-day`, `desktop/test/browser.cjs`.
 
+* **V7** A desktop refresh takes its wake cursor before reading. The server may share the latest
+  public page at one room database value. Across values of the same open desk it may
+  reuse only a completed, retained page with the same Datahike dependency token.
+  Acquiring the workflow enrolls the room slug and all message, activity and tool-use
+  attributes in that transaction. A missing or changed selector or token requires
+  a fresh read at the new value. The token never certifies access, the journal or
+  viewer-specific fields. The page retains only timeline fields, public activity
+  labels and visible reply and thread references. It drops raw tool data and reasoning.
+  A page over 524,288 UTF-16 units of message text is served without retention. An edit,
+  deletion or desk close retires the slot even when preparation is late or the commit
+  acknowledgement is lost. Recent activity follows the last twelve eligible command IDs
+  in journal order, counting a replaced receipt only once, both live and after replay.
+  Session and directory preparation share one organization value. Capture under
+  admission takes a fresh value for the viewer and room checks and retries if
+  preparation is stale. Final validation takes another fresh value, even for
+  an unchanged session. No observed value authorizes a later command.
+  `server_test/one-organization-value-per-stage`
+  At one organization value, a session may reuse its
+  directory and readers of a room may share its member list. The server can share names and
+  public contact fields across viewers at that value. Account details, usage and live settings
+  remain per viewer. A cache hit does not write the slot. Readers can share an in-progress
+  calculation at the same value, outside admission. A new value never waits for an older
+  calculation. For the latest chat, admission captures the room and organization values,
+  journal, viewer and current cache slot. After leaving admission the reader decodes the
+  public page. Readers may share its public rows only at the same journal
+  value and name directory. A change to either recomputes the rows even if
+  the page token is unchanged. Apply rights, ownership, Run summaries and
+  private evidence separately for each viewer.
+  `conversation_test/latest-rows-follow-the-journal-and-directory-independently`
+  A later edit
+  retires that slot even if decoding has yet to start. Unfinished call captions depend
+  on a live speech file, so those rooms still render under admission.
+  The desktop renders history and thread windows from the same pinned inputs
+  outside admission. A cursor, thread or explicit limit bypasses the latest-page
+  cache. Compact lookups and conversation lists remain synchronous.
+  All full windows of a room in one observation share the viewer's activity.
+  Admission samples live controls and checks proposal visibility. Deferred windows
+  derive the funds display, schedule and Run families outside admission from the
+  pinned organization and room values. The family limit counts only Runs reachable
+  through same-room parent edges. A displayed balance never approves spending.
+  `server_test/owner-activity-uses-one-pinned-read-across-windows`
+  `server_test/history-windows-use-the-pinned-room-outside-admission`
+  A room's latest chat, explicit windows and calendar
+  timeline in one observation use the same pinned journal and room database pair.
+  Calendar message scans and the merge across rooms run after leaving admission.
+  Calendar sources, appointments and planned activities are captured under admission.
+  Private calendar delivery receipts are joined to the viewer's rendered cards before
+  compaction. Direct operations keep their synchronous path. Readers can use an open
+  Memory while another opens. Preparation reads book titles once per visible open Memory.
+  A cold open can still require a read at admission. A newly created book can appear
+  on the next refresh. The desktop requests at most three visible rooms.
+  If the organization value changed during preparation, the desktop reader releases
+  admission and its rendering slot and prepares again within the same deadline.
+  At that exact value it can reuse the catalog's management decisions and the viewer's
+  access revision. Handoff checks the session and room delivery owners again. It recomputes
+  access at a different organization value, even if the directory version is unchanged.
+  A queued handoff keeps only a weak reference to the organization value.
+  A workspace reads the published room journal position before taking the room database
+  value. Slots are contiguous and the writer publishes each position only after commit.
+  When the next slot is absent at that value, the workspace can read the two together
+  without taking the room monitor. The desktop reader takes a publication wake before
+  checking the pair. If any commit is ahead of publication, it drops the whole capture,
+  leaves admission and returns its rendering slot. On installation or closure it retries
+  with current authority and the original wake cursor. A lost acknowledgement closes
+  that owner. A direct workspace read can still wait on the room monitor.
+  This orders the journal with the room value only. A post can precede its Run's
+  publication receipt, and live controls and balances can advance independently.
+  Rights, names on messages, Run details and live controls are applied for the current
+  viewer. Run summaries read traces at the page's room value and check each referenced
+  Memory at most once for this viewer at one organization value. Those decisions expire
+  with the page. A new post can arrive on the next refresh.
+  Before sending, a changed session, access revision, room delivery owner or edit marker
+  invalidates a pending answer, including a calendar-only read. The adapter checks after
+  encoding and any revocable queue, at the last controlled handoff. It also checks the
+  calendar grant and expiry at that point. This does not synchronize independent stores.
+  `server_test/calendar-and-chat-pin-one-room-value`, `server_test/revalidate-at-handoff`,
+  `server_test/publication-wait-yields-to-other-rooms`,
+  `files_test/published-stores-are-readable-during-an-open`, `server_test/book-titles-follow-room-access`,
+  `conversation_test/recent-commands-follow-the-journal`, `conversation_test/shared-page-keeps-only-timeline-facts`,
+  `conversation_test/an-edit-retires-even-a-late-preparation`, `conversation_test/only-public-references-are-shared`,
+  `channel_test/independent-projection-bases`, `channel_test/only-a-completed-page-crosses-snapshots`,
+  `conversation_test/latest-page-follows-the-tracked-room-value`, `server_test/latest-page-outside-admission`,
+  `runs_test/an-answer-keeps-the-steps-behind-it`, `server_test/workspace-reads-an-acknowledged-prefix`,
+  `server_test/observations-during-a-post-and-deletion`, `server_test/observing-while-access-changes`
+* **V8** The desktop can keep its directory, public contacts, room members, attribution
+  names and latest chat pages only when the server names the same prior content for
+  that viewer, access revision and section. A digest of a shared collection can stand
+  for that exact immutable collection only. An update to one field replaces it independently.
+  Personal settings, balances and Run controls always come from the new answer.
+  A page may advance by one post.
+  A missing room disappears. A missing predecessor requires a fresh view. An answer to an old
+  subscription cannot advance the cursor. Private mail, calendar and external status keep their
+  own freshness checks. Clients that do not send view heads get full pages.
+  A tab holding a shared wait represents every other tab on that cursor and wakes on
+  every post. An independent reader may skip a plain append only if it can follow an unbroken sequence
+  of wakes and its visible rooms, windows and calendars exclude the affected room.
+  Unknown interests, searches, briefings, a missing successor and general wakes require
+  reconciliation. Skips never extend the original idle deadline.
+  `channel_test/subscription-pages`, `channel_test/public-roster-sections`,
+  `channel_test/a-reader-only-skips-a-proven-unrelated-append`,
+  `server_test/post-demand-includes-timeline-only-rooms`, `server_test/shared-and-independent-waits`
+* **V9** A waiting subscription takes no rendering slot. After wake, up to 128 refreshes
+  can be in progress through the end of the write, including up to eight assembling and
+  encoding replies. A publication wait counts toward the 128. The 20-second idle poll,
+  rendering admission and publication retries share a 28-second wait budget. Already
+  running work and socket writes can take longer. A full queue or exhausted wait budget
+  returns HTTP 503. The desktop reconnects with a fresh
+  view. A slow socket never holds a rendering slot or the admission lock. These bounds
+  apply to refresh work, not to idle connections or all HTTP requests.
+  `server_test/bounded-observation`, `server_test/a-publication-retry-has-one-deadline`
+
 ## Operating an instance
 
 * **O7** With the optional container limits, all machines of the instance together have CPU and
@@ -1416,7 +1566,9 @@ What makes a simulation something that others can build on:
   `server_test/health-and-measurements`, `server_test/a-server-that-cannot-write-is-not-ready`
 * **O2** Measurements are off without a token. With one, the server requires it to read them. A count of
   warnings and errors carries their kind and level. Keep messages, paths supplied by people, provider
-  output and secrets out of measurements and alerts.
+  output and secrets out of measurements and alerts. The refresh gauges count occupied slots,
+  queued readers and active renders. A counter records refusals at capacity.
+  `server_test/instance-and-machine-pressure`
   `server_test/health-and-measurements`, `server_test/warnings-are-counted-by-kind`. **Gap:** the test covers access but there is
   no general check on the labels of libraries.
 * **O5** The server groups Konserve measurements across stores before counting. It samples active
@@ -1473,9 +1625,9 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Connected file imports | `file_import/service` binds an adapter's selection to the account and destination. `git_server/change!` creates an ordinary draft (R12). `mirror_draft/copy!` uses the same path for a single file (R22). | |
 | Changing files in a Memory | `files/publish-batch!`, and `branches/accept!` for what was made on a branch | |
 | Deciding | Proposals, and cards of actions | |
-| Starting an agent | `model_turn/command!` | Speakers without a language model. The server says who answers a message, not the browser. |
+| Starting an agent | `model_turn/command!` uses Dvergr's public host hire API. A replay identifies existing work. | Speakers without a language model. The server says who answers a message, not the browser. |
 | A review across Runs | An approved Dvergr room program, with its committed state | |
-| Code of agents | The workspace of the agent | |
+| Code of agents | The workspace of the agent. Dvergr owns its lifetime. Local catch-up revisions belong to its host state. | |
 | Reading a page as blocks | `documents.blocks` and `knowledge/project` | |
 | Types | `Schema/managed.edn` | |
 | Moving files and their links | `arrange` | |
@@ -1485,7 +1637,7 @@ What is in the last column goes. Until then, nothing new is built on it.
 | Simulation inputs | Ordinary events for `step` (S1, S13). Optional field descriptions in `simmis-interface`. The desktop uses the same fields as page actions. | |
 | Rules and histories | Model files with `simulation.store` | A second generator in sheets. Simulated rooms stay, see [Open](#open). |
 | Health and measurements | `desktop.health`, with the paths and names of Datahike's server ([operator guide](deploy.md#checking-an-alert)) | |
-| State in the browser | `/observe`, and Kabel for a running simulation | |
+| State in the browser | `sync.reader/observe!` assembles one authorized response. HTTP `/observe` carries it. `sync.channel` and the desktop check the predecessor (V7–V9). Kabel carries live simulation frames. | A second subscription loop for the same views. |
 
 ## How it is tested
 
@@ -1588,9 +1740,10 @@ only what they may (R1, R2), and nothing is left waiting that nobody is shown (V
 
 | Rule | Theorem | Tied to the code by |
 |---|---|---|
-| R4 | `dispatch-requires-authority` | No test |
+| R4 | `dispatch-requires-authority` | `server_test/withdrawal-while-a-plain-post-commits` covers admission and later publication. |
 | A5 | `slot-at-most-once`, `claimed-stays-claimed` | No test |
 | V1 | `observation-trace`, `observed-progress` | No test |
+| V7 | `same-prefix` | `server_test/workspace-reads-an-acknowledged-prefix` tests read order. The model covers prefix agreement only. HTTP tests cover wake-up, cancellation of access and permit release. |
 | D3 | `acceptance-requires-review` | `acceptance_test/acceptance-conformance` |
 
 The next model is the decision rule (D5 to D7). It extends the function of D4, `is.simm.decision/missing`, and is

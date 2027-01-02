@@ -9,16 +9,22 @@
             [datahike.api :as d]
             [jsonista.core :as json]
             [konserve.metrics :as store-metrics]
+            [dvergr.agent.workspace :as ws]
+            [dvergr.scheduler.core :as scheduler]
             [dvergr.system.db :as system]
+            [dvergr.chat.persist :as persist]
             [dvergr.channels.telegram :as bot]
             [is.simm.desktop.slack :as slack]
             [is.simm.desktop.telegram-connection :as telegram-connection]
             [is.simm.desktop.telegram-store :as telegram-store]
             [is.simm.desktop.account-mail :as account-mail]
             [is.simm.desktop.accounts :as accounts]
+            [is.simm.desktop.books :as books]
             [is.simm.desktop.calendar-delivery :as calendar-delivery]
             [is.simm.desktop.controlled-mail :as controlled]
             [is.simm.desktop.conversation :as conversation]
+            [is.simm.desktop.credit :as credit]
+            [is.simm.desktop.discovery :as discovery]
             [is.simm.desktop.google-read :as google]
             [is.simm.desktop.external-accounts :as external]
             [is.simm.desktop.connector-http :as connector-http]
@@ -43,11 +49,14 @@
             [is.simm.desktop.mcp :as mcp]
             [is.simm.desktop.organization :as organization]
             [is.simm.desktop.server :as server]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.conversation-source :as source]
             [is.simm.desktop.telegram :as telegram]
             [is.simm.desktop.telegram-bridge :as telegram-bridge]
             [is.simm.desktop.trusted-review :as review]
             [is.simm.desktop.sync.channel :as channel]
+            [is.simm.desktop.sync.reader :as reader]
+            [is.simm.desktop.sync.observation :as observation]
             [replikativ.logging :as log]
             [taoensso.trove :as trove])
   (:import [java.net URI StandardProtocolFamily UnixDomainSocketAddress]
@@ -92,7 +101,8 @@
           (is (nil? (accounts/ensure-admin! conn {:email "Ada@example.invalid" :name "Ada" :password "correct horse"})))
           (is (nil? (accounts/ensure-admin! conn {:email "other@example.invalid" :name "Eve" :password "second admin"})))
           (instance/with-instance root
-            (merge {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)}
+            (merge {:organization conn :wake! #(some-> (get @streams %) channel/invalidate!)
+                    :wake-post! #(some-> (get @streams %1) (channel/invalidate! %2))}
                    (select-keys extra [:credit :allowance]))
             (fn [host]
               (with-open [mailbox (mail/service host (when-let [sources (:mail-sources extra)] (sources conn))
@@ -124,6 +134,715 @@
     (when token (.header builder "Authorization" (str "Bearer " token)))
     (let [reply (.send ^HttpClient @client (.build builder) (HttpResponse$BodyHandlers/ofString))]
       [(.statusCode reply) (.body reply)])))
+
+(defn- while-paused
+  "Stop exactly one request at a known boundary. Never rely on a sleep."
+  [v match? observe change!]
+  (let [ready (promise) resume (promise) f @v]
+    (with-redefs-fn
+      {v (fn [& args]
+           (let [result (apply f args)]
+             (when (and (match? args) (not (realized? ready)))
+               (deliver ready true)
+               (is (= true (deref resume 30000 :timeout))))
+             result))}
+      (fn []
+        (let [reply (future (observe))]
+          (try
+            (is (= true (deref ready 30000 :blocked)))
+            (change!)
+            (finally (deliver resume true)))
+          (deref reply 30000 :blocked))))))
+
+(deftest workspace-reads-an-acknowledged-prefix
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              room (get-in (post "/command" token {:op :create-room :title "Reading"
+                                                   :command (str (random-uuid))}) [:receipt :id])
+              {:keys [state] :as desk} ((:lookup @hosted) room)
+              read! #(get-in (post "/observe" token {:rooms [room]}) [:loaded room])
+              change! (fn [enabled]
+                        (locking state
+                          (journal/record! desk @#'operations/fold
+                                           {:op :set-guide :actor actor :enabled enabled :command (str (random-uuid))})))
+              before (journal/read-basis desk)
+              gap (promise) reader (promise) pin journal/read-basis]
+          ;; Includes both version checks and the workspace projection.
+          (locking state
+            (is (true? (:guide-enabled (deref (future (read!)) 15000 :blocked)))))
+          ;; Like a worker, hold only the room monitor. Stop after commit
+          ;; and before reset! so the reader sees the successor slot.
+          (with-redefs [journal/read-basis
+                        (fn [target]
+                          (let [basis (pin target)]
+                            (when (= room (:room-id target)) (deliver gap (nil? basis)))
+                            basis))]
+            (while-paused #'journal/append! (fn [[target]] (= room (:room-id target)))
+              #(change! false)
+              #(do (deliver reader (future (read!)))
+                   (is (true? (deref gap 15000 :missed)))
+                   (is (not (realized? @reader))))))
+          (let [view (deref @reader 15000 :blocked)]
+            (is (false? (:guide-enabled view)))
+            (is (= (inc (:position @(:state before))) (:journal-position view)))
+            (is (true? (:guide-enabled @(:state before))))
+            (is (some? (journal/read-basis (merge desk before)))))
+          ;; Cross a complete publication between samples. Reading the DB
+          ;; first would accept the newer fold against the older DB.
+          (let [first? (atom true)
+                sample (fn [k] @(k (if (compare-and-set! first? true false) before desk)))]
+            (is (nil? (journal/read-basis (assoc desk :state (delay (sample :state))
+                                                       :conn (delay (sample :conn)))))))
+          ;; A direct caller has no HTTP version check. Lose the writer's
+          ;; acknowledgement between projection and return.
+          (let [append! journal/append!
+                reply (while-paused #'operations/observe (constantly true)
+                        #(operations/invoke! @hosted actor :workspace {:room room})
+                        #(with-redefs [journal/append! (fn [target row]
+                                                         (append! target row)
+                                                         (throw (ex-info "lost reply" {})))]
+                           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"lost reply" (change! true)))))]
+            (is (= {:error :unavailable} reply))
+            (is (nil? (journal/read-basis desk)))
+            (is (nil? (:chat (read!)))))))
+      {:test-host hosted})))
+
+(deftest post-demand-includes-timeline-only-rooms
+  (let [interest #'reader/post-interest
+        data {:independent-wait? true :rooms ["open"] :windows {"pane" {:room "thread"}}
+              :activity {:op :calendar-overview :rooms ["calendar"]}}]
+    (is (= #{"open" "thread" "calendar"} (interest data)))
+    (is ((interest (dissoc data :independent-wait?)) "other-tab"))
+    (is ((interest (assoc data :independent-wait? false)) "other-tab"))
+    (is (= #{"one"} (interest {:independent-wait? true :activity {:op :calendar :room "one"}})))
+    (doseq [broad [{:briefing {}} {:search {}} {:unknown true} {:activity {:op :message-history}}]]
+      (is ((interest (merge data broad)) "other")))))
+
+(deftest shared-and-independent-waits
+  (with-server
+    (fn [post _]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+            create #(get-in (command :create-room {:title %}) [:receipt :id])
+            a (create "First tab") b (create "Second tab")
+            say #(get-in (command :post {:room % :text "A plain post"}) [:receipt :message])
+            read! #(post "/observe" token %)
+            wait! channel/cursor!]
+        (doseq [independent? [true false]]
+          (let [cursor (:cursor (read! {:rooms [a]}))
+                start (promise) inspected (promise)]
+            (with-redefs [channel/cursor!
+                          (fn [stream before ms interested?]
+                            (let [armed (reify clojure.lang.IDeref
+                                          (deref [_] (let [prior @stream] (deliver start true) prior)))]
+                              (wait! armed before ms
+                                     (fn [room]
+                                       (let [accept? (boolean (interested? room))]
+                                         (deliver inspected [room accept?])
+                                         accept?)))))]
+              (let [job (future (read! (cond-> {:rooms [a] :cursor cursor}
+                                         independent? (assoc :independent-wait? true))))]
+                (is (true? (deref start 5000 false)))
+                (is (some? (say b)))
+                (is (= [b (not independent?)] (deref inspected 5000 nil)))
+                (when independent?
+                  (is (not (realized? job)))
+                  (is (some? (say a))))
+                (let [answer (deref job 10000 nil)]
+                  (is (= 200 (:status answer)))
+                  (is (not= cursor (:cursor answer)))
+                  (is (= #{a} (set (keys (:loaded answer))))))))))))))
+
+(deftest revalidate-at-handoff
+  ;; An adapter may queue a packet after encoding. Keep only its final
+  ;; check, then cross each invalidation without recapturing any data.
+  (let [session (atom {:actor "viewer"})
+        version (atom 1)
+        now (System/currentTimeMillis)
+        view {:loaded {} :activity {:data {:schedule {:observed now}}}}
+        host {:fence (Object.) :organization (atom :old)}]
+    (with-redefs-fn {#'reader/capture (constantly {:cut 1 :view view :organization (java.lang.ref.WeakReference. :old)})
+                     #'reader/basis (fn [& _] @version)}
+      (fn []
+        (let [{:keys [check! packet]} (#'reader/prepare host "viewer" {} nil (fn [_] @session) identity)]
+          (is (pos? (get-in packet [:activity :data :schedule :remaining-ms])))
+          (is (= :ok (check!)))
+          (let [expired? calendar/expired?]
+            (with-redefs [calendar/expired? (fn [schedule _] (expired? schedule (+ now 600000)))]
+              (is (= :changed (check!)))))
+          (reset! version 2)
+          (is (= :changed (check!)))
+          (reset! session nil)
+          (is (= :expired (check!))))))))
+
+(deftest a-publication-retry-has-one-deadline
+  (let [slots (java.util.concurrent.Semaphore. 1)
+        retry! #'reader/refresh
+        attempts (atom 0)
+        signal (deliver (promise) true)
+        next! #(case (swap! attempts inc)
+                 1 {:pending signal}
+                 2 {:packet :fresh})]
+    (is (= {:error :busy} (retry! slots (System/nanoTime) next!)))
+    (is (= {:packet :fresh} (retry! slots (+ (System/nanoTime) 5000000000) next!)))
+    (is (= 2 @attempts))
+    (is (= 1 (.availablePermits slots)))))
+
+(deftest publication-wait-yields-to-other-rooms
+  (let [host (atom nil) pool (reader/pool) stats (:stats pool)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [actor token]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+              create #(get-in (command :create-room {:title %}) [:receipt :id])
+              a (create "Publishing") b (create "Independent")
+              invitation (:invitation (command :add-person {:name "Kim" :email "kim@example.invalid"}))
+              member (post "/join" nil {:invitation invitation :password "second member"})
+              scope {:room a :person (:actor member)}
+              {:keys [state] :as desk} ((:lookup @host) a)
+              read! #(post "/observe" %1 {:rooms %2})
+              toggle! #(locking state
+                         (journal/record! desk @#'operations/fold
+                           {:op :set-guide :actor actor :enabled (not (:guide-enabled @state))
+                            :command (str (random-uuid))}))]
+          (is (:receipt (command :add-member scope)))
+          (doseq [lost? [false true]]
+            (let [committed (promise) resume (promise)
+                  append journal/append! pin journal/read-basis
+                  ;; More waiters than there are rendering slots.
+                  arrived (java.util.concurrent.CountDownLatch. 10)]
+              (with-redefs [journal/append!
+                            (fn [target row]
+                              (let [result (append target row)]
+                                (when (identical? state (:state target))
+                                  (deliver committed true)
+                                  (deref resume 30000 false)
+                                  (when lost? (throw (ex-info "reply lost" {:lost true}))))
+                                result))
+                            journal/read-basis
+                            (fn [target]
+                              (let [basis (pin target)]
+                                (when (and (nil? basis) (identical? state (:state target)))
+                                  (.countDown arrived))
+                                basis))]
+                (let [writer (future (try (toggle!) :installed
+                                          (catch Exception e (if (:lost (ex-data e)) :lost (throw e)))))]
+                  (try
+                    (is (true? (deref committed 10000 false)))
+                    (let [jobs (mapv (fn [_] (future (read! token [b a]))) (range 9))
+                          other (future (read! (if lost? token (:token member)) [a]))]
+                      (is (.await arrived 10 java.util.concurrent.TimeUnit/SECONDS))
+                      (is (not-any? realized? (conj jobs other)))
+                      (is (get-in (deref (future (read! token [b])) 5000 nil) [:loaded b :journal-position]))
+                      (is (zero? (:active (stats))))
+                      (when-not lost?
+                        (is (:receipt (deref (future (command :remove-member scope)) 5000 nil))))
+                      (deliver resume true)
+                      (is (= (if lost? :lost :installed) (deref writer 10000 nil)))
+                      (doseq [job jobs]
+                        (let [reply (deref job 10000 nil) view (get-in reply [:loaded a])]
+                          (is (get-in reply [:loaded b :journal-position]))
+                          (if lost?
+                            (is (= {:error :denied} view))
+                            (is (= [(:position @state) false] [(:journal-position view) (:guide-enabled view)])))))
+                      (let [reply (deref other 10000 nil)]
+                        (is (= 200 (:status reply)))
+                        (is (nil? (get-in reply [:loaded a :chat])))))
+                    (finally (deliver resume true) @writer))))))))
+      {:test-host host :observation-pool pool})
+    (is (= {:active 0 :queued 0 :occupied 0 :refused 0} (stats)))))
+
+(deftest calendar-and-chat-pin-one-room-value
+  (let [host (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+              room (get-in (command :create-room {:title "Shared read"}) [:receipt :id])
+              desk ((:lookup @host) room)
+              say #(get-in (command :post {:room room :text %}) [:receipt :message])
+              id (say "First post")
+              read! #(post "/observe" token {:rooms [room] :activity %})
+              request {:op :calendar-overview :rooms [room]}
+              reads (atom 0) pin journal/read-basis]
+          (with-redefs [journal/read-basis (fn [h] (swap! reads inc) (pin h))]
+            (let [answer (locking (:state desk) (deref (future (read! request)) 10000 nil))]
+              (is (= [id] (mapv :id (get-in answer [:activity :data :rows]))))
+              (is (= [id] (mapv :id (get-in answer [:loaded room :chat]))))
+              (is (= 1 @reads))))
+          (doseq [activity [request {:op :calendar :room room}]]
+            (let [answer (while-paused #'conversation/calendar
+                           (fn [_]
+                             (is (not (Thread/holdsLock (:fence @host))))
+                             (is (not (Thread/holdsLock (:state desk))))
+                             true)
+                           #(read! activity)
+                           #(is (:receipt (command :change-message
+                                                    {:room room :message id :text (str (random-uuid))}))))]
+              (is (= {:status 200 :error :changed} answer))))))
+      {:test-host host})))
+
+(deftest latest-page-outside-admission
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              write! #(operations/invoke! @hosted actor %1 (assoc %2 :command (str (random-uuid))))
+              room (get-in (write! :create-room {:title "Pinned"}) [:receipt :id])
+              say #(get-in (write! :post {:room room :text %}) [:receipt :message])
+              first-id (say "before")
+              read! #(post "/observe" token {:rooms [room]})
+              texts #(mapv :text (get-in % [:loaded room :chat]))
+              desk ((:lookup @hosted) room)
+              during (fn [boundary change!]
+                       (let [held (atom nil)]
+                         (while-paused boundary
+                           (fn [_]
+                             (reset! held (or (Thread/holdsLock (:fence @hosted))
+                                              (Thread/holdsLock (:state desk))))
+                             true)
+                           read!
+                           #(do (is (false? @held))
+                                (when (false? @held) (change!))))))]
+          ;; Advance the real database after capture, before decoding any posts.
+          (let [old (during #'conversation/chat-id #(is (say "after")))]
+            (is (= ["before"] (texts old)))
+            (is (= ["before" "after"] (texts (post "/observe" token {:rooms [room] :cursor (:cursor old)})))))
+          ;; The second read hits the page cache and skips the chat lookup.
+          ;; Pause after sharing rows but before applying this viewer's rights.
+          (let [reply (during #'conversation/rows-at
+                              #(is (:receipt (write! :change-message
+                                                     {:room room :message first-id :text "edited"}))))]
+            (is (= :changed (:error reply)))
+            (is (nil? (:loaded reply)))
+            (is (nil? @@(:latest-page desk))))
+          (with-redefs [conversation/window (fn [& _] (throw (ex-info "reader failed" {})))]
+            (is (= {:error :unavailable} (get-in (read!) [:loaded room]))))
+          (is (= ["edited" "after"] (texts (read!))))))
+      {:test-host hosted})))
+
+(deftest owner-activity-uses-one-pinned-read-across-windows
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              write! #(operations/invoke! @hosted actor %1 (assoc %2 :command (str (random-uuid))))
+              room (get-in (write! :create-room {:title "Activity"}) [:receipt :id])
+              desk ((:lookup @hosted) room)
+              read! #(post "/observe" token {:rooms [room] :windows {"other" {:room room :limit 10}}})
+              workspaces ws/workspaces
+              scans (atom 0)
+              reads (atom [])
+              lock-held? #(or (Thread/holdsLock (:fence @hosted)) (Thread/holdsLock (:state desk)))]
+          (with-redefs [ws/workspaces (fn [control] (swap! scans inc) (workspaces control nil))]
+            (let [view (while-paused #'scheduler/activity-at
+                         (fn [[db]] (swap! reads conj [(lock-held?) db]) true)
+                         read!
+                         #(when (false? (ffirst @reads))
+                            (is (:receipt (write! :post {:room room :text "after capture"})))))
+                  latest (get-in view [:loaded room])
+                  other (get-in view [:pages "other" :data])]
+              (is (= [false] (mapv first @reads)))
+              (is (= 1 @scans))
+              (is (some? (:models latest)))
+              (is (= (:models latest) (:models other)))
+              (is (some? (:automations latest)))
+              (is (= (:automations latest) (:automations other)))
+              (is (not-any? #(= "after capture" (:text %)) (:chat latest)))
+              (is (not= (second (first @reads)) @(:conn desk)))))
+          (is (some #(= "after capture" (:text %)) (get-in (read!) [:loaded room :chat])))))
+      {:test-host hosted})))
+
+(deftest history-windows-use-the-pinned-room-outside-admission
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [{:keys [token actor]} (post "/login" nil {:email "ada@example.invalid" :password "correct horse"})
+              write! #(operations/invoke! @hosted actor %1 (assoc %2 :command (str (random-uuid))))
+              room (get-in (write! :create-room {:title "Windows"}) [:receipt :id])
+              say #(get-in (write! :post {:room room :text %}) [:receipt :message])
+              a (say "first") b (say "second")
+              desk ((:lookup @hosted) room)
+              requests {"older" {:room room :before b} "one" {:room room :limit 1}
+                        "thread" {:room room :thread a}}
+              read! #(post "/observe" token {:rooms [room] :windows requests})
+              data #(get-in %1 [:pages %2 :data])
+              texts #(mapv :text (:chat %))
+              pin journal/read-basis
+              reads (atom 0)]
+          ;; The latest-page cache may already contain both messages.
+          (is (= ["first" "second"] (texts (get-in (read!) [:loaded room]))))
+          (with-redefs [journal/read-basis (fn [h] (swap! reads inc) (pin h))]
+            (let [result (read!)]
+              (is (= 1 @reads))
+              (is (= ["first"] (texts (data result "older"))))
+              (is (= ["second"] (texts (data result "one"))))
+              (is (= a (get-in (data result "thread") [:root :id])))))
+          (doseq [[pane request] requests]
+            (let [held (atom nil)
+                  result (while-paused #'conversation/window
+                           (fn [[input args]]
+                             (when (= (dissoc request :room) (select-keys args [:before :limit :thread]))
+                               (is (nil? (::conversation/latest input)))
+                               (reset! held (or (Thread/holdsLock (:fence @hosted))
+                                                (Thread/holdsLock (:state desk))))
+                               true))
+                           read!
+                           #(when (false? @held)
+                              (is (:receipt (write! :change-message {:room room :message a :text pane})))))]
+              (is (false? @held))
+              (is (= {:status 200 :error :changed} result))))
+          (let [bad (post "/observe" token {:windows {"bad" {:room room :anchor (str (random-uuid))}}})]
+            (is (= {:error :invalid} (data bad "bad"))))))
+      {:test-host hosted})))
+
+(deftest observations-during-a-post-and-deletion
+  (with-server
+    (fn [post _]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" token (assoc %2 :op %1 :command (str (random-uuid))))
+            create #(get-in (command :create-room {:title %}) [:receipt :id])
+            a (create "Reading") b (create "Posting")
+            say #(get-in (command :post {:room %1 :text %2}) [:receipt :message])
+            read! #(post "/observe" token {:rooms [%]})
+            text #(mapv :text (get-in % [:loaded a :chat]))
+            slow #(while-paused #'conversation/window
+                                (fn [[input]] (::conversation/latest input)) (fn [] (read! a)) %)
+            encoding #(while-paused #'server/encode
+                                    (fn [[_ result]] (get-in result [:loaded a :chat])) (fn [] (read! a)) %)
+            first-post (say a "before")]
+        (is first-post)
+        (let [full (post "/observe" token {:rooms [a] :view-heads {}})
+              retained (post "/observe" token {:rooms [a] :view-heads (:view-heads full)})
+              restored (observation/restore (observation/remember full) retained)]
+          (is (get-in retained [:directory :retain]))
+          (is (get-in retained [:loaded a :chat :retain]))
+          (doseq [path [[:settings :people] [:loaded a :people] [:loaded a :members]]]
+            (is (string? (:retain (get-in retained path))))
+            (is (= (get-in full path) (get-in restored path))))
+          (is (= (select-keys full [:directory :loaded]) (select-keys restored [:directory :loaded])))
+          (is (nil? (:view-heads (read! a))))
+          (with-redefs [conversation/capture-window (fn [& _] (throw (ex-info "inactive pane" {})))]
+            (is (= {} (:loaded (post "/observe" token {:rooms [] :view-heads (:view-heads full)}))))))
+        (is (= ["before"] (text (slow (fn []
+                                        (is (say b "independent"))
+                                        (is (= "independent" (get-in (read! b) [:loaded b :chat 0 :text]))))))))
+        (let [reply (encoding #(is (say a "after")))]
+          (is (= ["before"] (text reply)))
+          (is (= ["before" "after"] (text (post "/observe" token {:rooms [a] :cursor (:cursor reply)})))))
+        (is (= :changed (:error (encoding #(is (:receipt (command :change-message
+                                                                  {:room a :message first-post :text "edited"})))))))
+        ;; Readers decode the replacement once outside admission. An
+        ;; edit can retire their slot even before the first decode starts.
+        (let [decoded (atom 0) page @#'conversation/read-page]
+          (with-redefs-fn {#'conversation/read-page (fn [& args] (swap! decoded inc) (apply page args))}
+            (fn []
+              (dotimes [_ 2] (is (= ["edited" "after"] (text (read! a)))))
+              (is (= 1 @decoded)))))
+        ;; The durable write succeeds, but its acknowledgement is lost before
+        ;; the journal projection can update the edit marker.
+        (let [append! journal/append! committed? (atom false)
+              reply (encoding
+                      #(with-redefs [journal/append!
+                                     (fn [desk event]
+                                       (let [r (append! desk event)]
+                                         (when (= :change-message (:op event))
+                                           (reset! committed? true)
+                                           (throw (ex-info "lost reply" {})))
+                                         r))]
+                         (command :change-message {:room a :message first-post :delete true})))]
+          (is @committed?)
+          (is (= :changed (:error reply)))
+          (is (nil? (get-in (read! a) [:loaded a :chat]))))))))
+
+(deftest model-inputs-are-not-an-admission
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+              invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+              {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+              room (get-in (command :create-room {:title "Preparation"}) [:receipt :id])
+              scope {:room room :person actor}
+              {:keys [state] :as desk} ((:lookup @hosted) room)
+              agent (get-in (command :add-agent {:room room :basis 0 :name "Jan" :handle "jan"
+                                                 :persona "reviewer" :policy "manual"}) [:receipt :command])
+              ^java.util.concurrent.Semaphore slots (:model-preparations @hosted)
+              request {:room room :agent agent :text "What changed?"}
+              preview #(post "/command" token (assoc request :op :model-context))
+              id (str (random-uuid))
+              start #(post "/command" token (assoc request :op :ask-model :command id))
+              unlocked? (fn [_] (not (or (Thread/holdsLock (:fence @hosted))
+                                         (Thread/holdsLock state))))]
+          (is (:receipt (command :add-member scope)))
+          (is (:receipt (command :set-agent {:room room :agent agent :basis (:agent-version @state)
+                                             :policy "contextual" :route "rehearsal" :ask "room"})))
+          (testing "preparation has a bound and a failed read releases its slot"
+            (let [n (.drainPermits slots)]
+              (try (is (= :busy (:error (start)))) (finally (.release slots n)))
+              (with-redefs [discovery/summary (fn [_] (throw (ex-info "Read failed" {})))]
+                (is (= :unavailable (:error (start)))))
+              (is (= n (.availablePermits slots)))
+              (is (nil? (get-in @state [:receipts id])))))
+          (testing "an intervening post is included, without blocking publication on the reader"
+            (let [posted (atom nil)
+                  reply (while-paused #'conversation/reading unlocked? preview
+                          #(reset! posted (get-in (command :post {:room room :text "New evidence"}) [:receipt :message])))]
+              (is (some? @posted))
+              (is (some #{@posted} (get-in reply [:context :shared-ids])))
+              (is (= (:context reply) (:context (preview))))))
+          (testing "a Memory that changes during preparation is read again at admission"
+            (let [rooms (:directory (post "/observe" owner {:rooms [room]}))
+                  {:keys [id generation]} (some #(when (= room (:id %)) (first (:memories %))) rooms)
+                  before (:context (preview))
+                  reply (while-paused #'discovery/summary unlocked? preview
+                          #(is (:receipt (command :create-book {:room room :memory id :generation generation
+                                                               :title "Accounts" :currency "CAD"}))))]
+              (is (not= (:digest before) (get-in reply [:context :digest])))
+              (is (= (:context (preview)) (:context reply)))))
+          (testing "revoking and regranting access cannot revive a request or debit the owner"
+            (let [held (atom 0) hold credit/hold!]
+              (with-redefs [credit/hold! (fn [& args] (swap! held inc) (apply hold args))]
+                (let [reply (while-paused #'discovery/summary unlocked? start
+                              #(do (is (:receipt (command :remove-member scope)))
+                                   (is (:receipt (command :add-member scope)))))]
+                  (is (= :stale (:error reply)))))
+              (is (zero? @held))
+              (is (nil? (get-in @state [:receipts id])))
+              (is (nil? @(get-in desk [:models :active])))))
+          ;; Exercise logout before starting any worker. A worker can read
+          ;; the same conversation, and a busy desk skips preparation.
+          (testing "session loss during preparation also prevents launch"
+            (let [session (:token (post "/login" nil {:email "kim@example.invalid" :password "second member"}))
+                  id (str (random-uuid))
+                  send! #(post "/command" session (assoc request :op :ask-model :command id))
+                  reply (while-paused #'conversation/reading unlocked? send!
+                          #(is (= 200 (:status (post "/logout" session {})))))]
+              (is (= 401 (:status reply)))
+              (is (nil? (get-in @state [:receipts id])))))
+          (testing "another request can win the same command while the first one reads"
+            (let [second-reply (atom nil)
+                  launch @#'turn/launch!
+                  launches (atom [])
+                  reply (with-redefs [turn/launch! (fn [h row]
+                                                     (swap! launches conj (contains? h :model-inputs))
+                                                     (launch h row))]
+                          (while-paused #'conversation/reading unlocked? start
+                            #(reset! second-reply (start))))]
+              (is (some? (get-in reply [:receipt :run])))
+              (is (= (:receipt @second-reply) (:receipt reply)))
+              (is (= [false] @launches) "one launch, retaining no prepared snapshots")))))
+      {:test-host hosted :credit 10000000 :allowance 10000000})))
+
+(deftest withdrawal-while-a-plain-post-commits
+  (let [hosted (atom nil)]
+    (with-server
+      (fn [post _]
+        (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+              invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+              {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+              room (get-in (command :create-room {:title "In flight"}) [:receipt :id])
+              scope {:room room :person actor}
+              desk ((:lookup @hosted) room)
+              ^java.util.concurrent.Semaphore slots (:post-slots desk)
+              available (.availablePermits slots)
+              cmd {:op :post :room room :command (str (random-uuid)) :text "Already admitted"}
+              send! #(post "/command" token %)
+              texts #(mapv :text (get-in (post "/observe" owner {:rooms [room]}) [:loaded room :chat]))
+              entered (promise) resume (promise)
+              append persist/persist-tx-result!]
+          (is (:receipt (command :add-member scope)))
+          (with-redefs-fn
+            {#'persist/persist-tx-result!
+             (fn [conn tx & ctx]
+               (when (and (identical? (:conn desk) conn) (deliver entered true))
+                 (is (true? (deref resume 30000 false))))
+               (apply append conn tx ctx))}
+            (fn []
+              (let [poster (future (send! cmd))]
+                (try
+                  (is (true? (deref entered 10000 false)))
+                  (is (= (dec available) (.availablePermits slots)))
+                  ;; Reusing a command cannot race the first write, claim
+                  ;; success for different text, or dispatch a speaker.
+                  (is (= :unavailable (:error (send! cmd))))
+                  (is (= :unavailable (:error (send! (assoc cmd :text "@guide help")))))
+                  (is (= :unavailable (:error (send! (assoc (dissoc cmd :text) :op :receipt)))))
+                  (is (empty? (texts)))
+                  (is (:receipt (command :remove-member scope)))
+                  (is (= :denied (:error (send! cmd))))
+                  (is (not (realized? poster)))
+                  (finally (deliver resume true)))
+                (is (= :changed (:error (deref poster 10000 nil)))))))
+          (is (= available (.availablePermits slots)))
+          (is (= [(:text cmd)] (texts)))
+          (is (= :denied (:error (send! cmd))))
+          (is (:receipt (command :add-member scope)))
+          (is (:receipt (send! cmd)))
+          (is (= :conflict (:error (send! (assoc cmd :text "@guide help")))))
+          (is (= [(:text cmd)] (texts)))
+          (let [next-post (assoc cmd :command (str (random-uuid)) :text "Retry after failure")]
+            (with-redefs [persist/persist-tx-result!
+                          (fn [conn tx & ctx]
+                            (if (identical? (:conn desk) conn) false (apply append conn tx ctx)))]
+              (is (= :unavailable (:error (send! next-post)))))
+            (is (= available (.availablePermits slots)))
+            (is (= [(:text cmd)] (texts)))
+            (is (:receipt (send! next-post)))
+            (is (= [(:text cmd) (:text next-post)] (texts))))))
+      {:test-host hosted})))
+
+(deftest one-organization-value-per-stage
+  (with-server
+    (fn [post _]
+      (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            room (get-in (post "/command" token {:op :create-room :title "One value"
+                                                 :command (str (random-uuid))}) [:receipt :id])
+            observe reader/observe!
+            reads (atom [])
+            reply (with-redefs [reader/observe!
+                                (fn [{:keys [organization lookup fence] :as host} & args]
+                                  (let [counted (reify clojure.lang.IDeref
+                                                  (deref [_]
+                                                    (swap! reads conj (Thread/holdsLock fence))
+                                                    @organization))]
+                                    (apply observe (assoc host :organization counted
+                                                         :lookup #(some-> (lookup %) (assoc :organization counted)))
+                                           args)))]
+                    (post "/observe" token {:rooms [room]}))]
+        (is (get-in reply [:loaded room]))
+        ;; Directory preparation, capture, then a fresh read at handoff.
+        (is (= [false true true] @reads))))))
+
+(deftest observing-while-access-changes
+  (with-server
+    (fn [post _]
+      (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+            invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+            {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+            room (get-in (command :create-room {:title "Private after removal"}) [:receipt :id])
+            scope {:room room :person actor}
+            observe #(post "/observe" token {:rooms [room]})
+            during #(while-paused #'operations/prepare-directory
+                                  (fn [[host who]] (and (= who actor) (not (Thread/holdsLock (:fence host)))))
+                                  observe %)]
+        (is (:receipt (command :add-member scope)))
+        ;; An admin fills the common slot first. The other session must
+        ;; receive only the public directory and its own settings.
+        (let [admin (:settings (post "/observe" owner {:rooms [room]}))
+              reply (observe)
+              member (:settings reply)]
+          (is (get-in reply [:loaded room]))
+          (is (seq (get-in admin [:organization :people])))
+          (is (nil? (:organization member)))
+          (is (= actor (get-in member [:personal :id])))
+          (is (= (:people admin) (:people member)))
+          (is (some #(= actor (:id %)) (:people member)))
+          (is (every? #(= #{:id :name :handle} (set (keys %))) (:people member))))
+        (let [initial (post "/observe" token {:rooms [room] :view-heads {}})
+              reply (while-paused #'server/encode
+                                  (fn [[_ result]] (get-in result [:loaded room]))
+                                  #(post "/observe" token {:rooms [room] :view-heads (:view-heads initial)})
+                                  #(do (is (:receipt (command :remove-member scope)))
+                                       (is (:receipt (command :add-member scope)))))
+              fresh (post "/observe" token {:rooms [room] :view-heads (:view-heads initial)})]
+          (is (= :changed (:error reply)))
+          (is (vector? (:directory fresh)))
+          (is (vector? (get-in fresh [:settings :people])))
+          (is (vector? (get-in fresh [:loaded room :members])))
+          (is (contains? (get-in fresh [:loaded room :people]) actor))
+          (is (vector? (get-in fresh [:loaded room :chat]))))
+        ;; A captured page cannot be sent to a member removed and re-added
+        ;; while the page is being rendered, even if its text is unchanged.
+        (let [reply (while-paused #'conversation/window (constantly true) observe
+                                  #(do (is (:receipt (command :remove-member scope)))
+                                       (is (:receipt (command :add-member scope)))))]
+          (is (= :changed (:error reply)))
+          (is (nil? (:loaded reply))))
+        ;; Superseded directory preparation must start over outside admission.
+        (let [prepare operations/prepare-directory
+              held (atom [])
+              r (with-redefs [operations/prepare-directory
+                              (fn [host who]
+                                (when (= actor who) (swap! held conj (Thread/holdsLock (:fence host))))
+                                (prepare host who))]
+                  (during #(is (:receipt (command :remove-member scope)))))]
+          (is (<= 2 (count @held)))
+          (is (not-any? true? @held))
+          (is (= 200 (:status r)))
+          (is (nil? (get-in r [:loaded room])))
+          (is (not (str/includes? (pr-str r) "Private after removal"))))
+        (is (= 401 (:status (during #(is (= 200 (:status (post "/logout" token {}))))))))))))
+
+(deftest book-titles-follow-room-access
+  (with-server
+    (fn [post _]
+      (let [owner (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+            command #(post "/command" owner (assoc %2 :op %1 :command (str (random-uuid))))
+            invite (command :add-person {:name "Kim" :email "kim@example.invalid"})
+            {:keys [actor token]} (post "/join" nil {:invitation (:invitation invite) :password "second member"})
+            room (get-in (command :create-room {:title "Finance"}) [:receipt :id])
+            scope {:room room :person actor}
+            observe #(post "/observe" token {:rooms [room] :view-heads {}})
+            attached #(some (fn [r] (when (= room (:id r)) (first (:memories r)))) (:directory %))]
+        (is (:receipt (command :add-member scope)))
+        (let [{:keys [id generation book]} (attached (observe))]
+          (is (nil? book))
+          (is (:receipt (command :create-book {:room room :memory id :generation generation
+                                               :title "Private accounts" :currency "CAD"})))
+          (is (= "Private accounts" (:book (attached (observe)))))
+          ;; Hold a title read outside admission. Removal must make progress,
+          ;; and the prepared directory must then be discarded.
+          (let [reply (while-paused #'books/title (fn [[conn]] (files/connection-for? conn id))
+                                    observe #(is (:receipt (command :remove-member scope))))]
+            (is (= 200 (:status reply)))
+            (is (nil? (attached reply)))
+            (is (not (str/includes? (pr-str reply) "Private accounts")))))))))
+
+(deftest bounded-observation
+  (let [waiting (promise) queued (promise)
+        readers (proxy [java.util.concurrent.Semaphore] [1 true]
+                  (tryAcquire [timeout unit]
+                    (when (zero? (.availablePermits this)) (deliver waiting true))
+                    (proxy-super tryAcquire timeout unit)))
+        slots (java.util.concurrent.Semaphore. 2)
+        refused (atom 0)]
+    (with-server
+      (fn [post _]
+        (let [token (:token (post "/login" nil {:email "ada@example.invalid" :password "correct horse"}))
+              room (get-in (post "/command" token {:op :create-room :title "Live" :command (str (random-uuid))})
+                           [:receipt :id])
+              poll #(post "/observe" token {:rooms [room] :view-heads {}})]
+          (is (= 400 (:status (post "/observe" token {:rooms (vec (repeat 4 room))}))))
+          (let [reply (while-paused
+                        #'server/encode (fn [[_ result]] (:view-heads result)) poll
+                        (fn []
+                          (is (zero? (.availablePermits readers)))
+                          (deliver queued (future (poll)))
+                          (is (= true (deref waiting 10000 :timeout)))
+                          (when (realized? waiting)
+                            (is (= 503 (:status (poll)))))
+                          (is (:receipt (post "/command" token {:op :post :room room :text "Still writing"
+                                                                :command (str (random-uuid))})))))]
+            (is (= 200 (:status reply))))
+          (when (realized? queued)
+            (is (= "Still writing" (get-in (deref @queued 10000 nil) [:loaded room :chat 0 :text]))))
+          (let [encode @#'server/encode]
+            (with-redefs [server/encode (fn [exchange result]
+                                         (if (:view-heads result)
+                                           (throw (ex-info "Encoding failed" {}))
+                                           (encode exchange result)))]
+              (is (= 500 (:status (poll))))))
+          (is (= 200 (:status (poll))))
+          (is (= 1 @refused))
+          (is (= 1 (.availablePermits readers)))
+          (is (= 2 (.availablePermits slots)))))
+      {:observation-pool {:readers readers :observers slots :refused refused}})))
 
 (deftest health-and-measurements
   (with-server
@@ -184,6 +903,7 @@
   (let [pool (.toFile (java.nio.file.Files/createTempDirectory "pool" (make-array java.nio.file.attribute.FileAttribute 0)))
         options {:sessions (atom {}) :streams (atom {}) :machine-group pool
                  :pool-stats (constantly {:slots 4 :occupied 2 :refusals 3})
+                 :observation-stats (constantly {:active 5 :queued 3 :occupied 9 :refused 2})
                  :dispatch-stats (constantly {:queued 3 :oldest 1.25 :started 12 :delay 2.5})}
         scrape (fn [host] (second ((health/service "." host "test") "/prometheus" "Bearer test")))]
     (try
@@ -196,6 +916,8 @@
       (let [body (scrape options)]
         (doseq [line ["simmis_pool_slots 4" "simmis_pool_occupied 2" "simmis_pool_refusals_total 3"
                       "simmis_pool_memory_used_bytes 300" "simmis_pool_memory_limit_bytes 800"
+                      "simmis_observations_rendering 5" "simmis_observations_queued 3"
+                      "simmis_observations_occupied 9" "simmis_observations_refused_total 2"
                       "simmis_dispatch_queued 3" "simmis_dispatch_oldest_seconds 1.25"
                       "simmis_dispatch_started_total 12" "simmis_dispatch_wait_seconds_total 2.5"
                       "simmis_cpu_limit_cores{scope=\"pool\"} 0.5"
@@ -437,6 +1159,16 @@
                   (is (= 200 (:status (post "/observe" (:token kim) {}))))
                   (is (= 401 (:status (login "kim@example.invalid" "long enough password"))))))
               (testing "suspension ends the session at once, and restoring does not revive it"
+                ;; Restoring the account cannot revive a packet already
+                ;; encoded for the suspended session.
+                (let [reply (while-paused #'server/encode
+                                          (fn [[_ result]] (seq (:directory result)))
+                                          #(post "/observe" (:token kim) {})
+                                          #(doseq [status ["suspended" "active"]]
+                                             (is (:receipt (command (:token ada) :set-status
+                                                                    {:person kim-id :status status})))))]
+                  (is (= 401 (:status reply)))
+                  (is (nil? (:directory reply))))
                 (is (:receipt (command (:token ada) :set-status {:person kim-id :status "suspended"})))
                 (is (= 401 (:status (post "/observe" (:token kim) {}))))
                 (is (= 401 (:status (login "kim@example.invalid" "a brand new password"))))

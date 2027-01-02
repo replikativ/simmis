@@ -178,8 +178,12 @@
                 {:keys [prompt handle text citation continue-from model] :as turn}]
   (let [s @state
         turns (:turns s)
-        posts (room-evidence/snapshot host turn)
-        catalog (when discover (discover (:agent turn)))
+        {:keys [basis posts catalog]} (:model-inputs host)
+        ;; A new post can commit while we prepare. Use the current conversation
+        ;; in that case, even if the journal has not moved yet.
+        posts (if (and basis (identical? s @(:state basis)) (identical? @(:conn host) @(:conn basis)))
+                posts (room-evidence/snapshot host turn))
+        catalog (or catalog (when discover (discover (:agent turn))))
         catalog (if-let [target (get-in turn [:maintenance :memory])]
                   (let [native (some #(when (= target (:id %)) %) (:memories catalog))]
                     (check (and (:native? native) (every? (:rights native) [:read :propose])) :denied)

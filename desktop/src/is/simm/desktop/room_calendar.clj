@@ -64,42 +64,47 @@
               #(mapv (fn [event] (assoc event :uid (str (hasch/uuid [room (:id event)])))) %))
       schedule)))
 
+(defn expired? [schedule now]
+  (and (:observed schedule) (not (fresh? schedule now))))
+
 (defn at-delivery
   "Measure freshness after assembling the entire response. The oldest
    observation sets the deadline, including across sequential room reads."
   [result path now]
   (if-let [observed (:observed (get-in result path))]
     (let [age (- now observed)]
-      (if (<= 0 age (dec max-age-ms))
+      (if (fresh? (get-in result path) now)
         (assoc-in result (conj path :remaining-ms) (- max-age-ms age))
         {:error :changed}))
     result))
 
-(defn overview
-  "The desktop supplies the current directory, never an authority from the
-   browser. Read each room through the ordinary calendar operation."
+(defn- merge-rooms [interval parts]
+  (let [entries (fn [field]
+                  (->> parts (mapcat (fn [[room part]] (map #(assoc % :room room) (field part))))
+                       (sort-by (juxt :time :room :id)) (take 31) vec))
+        rows (entries :rows)
+        planned (entries :planned)
+        schedule (combine :room (keep (fn [[room part]] (when-let [v (:schedule part)] [room v])) parts))]
+    (if (some (comp :error second) parts)
+      {:error :unavailable}
+      (cond-> (assoc interval :rows (vec (take 30 rows)) :planned (vec (take 30 planned)))
+        (or (> (count rows) 30) (> (count planned) 30) (some (comp :after second) parts))
+        (assoc :more? true)
+        schedule (assoc :schedule schedule)))))
+
+(defn capture-overview
+  "Validate the entire selection before reading any room. Capture through
+   the ordinary calendar operation, then render and merge outside admission."
   [read-room allowed {:keys [rooms date level zone] :or {level "week" zone "UTC"}}]
-  (if-not (and (vector? rooms) (every? (set allowed) rooms) (= rooms (vec (distinct rooms)))
-               (or (nil? date) (and (string? date) (re-matches #"[0-9]{4}-[0-9]{2}-[0-9]{2}" date)))
-               (#{"day" "week" "month" "year"} level))
-    {:error :invalid}
-    (let [interval (try (period/coordinates {:date date :level level :zone zone})
-                        (catch clojure.lang.ExceptionInfo _ nil))]
-      (if-not interval
-        {:error :invalid}
-        (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level :zone zone})]) rooms)
-              entries (fn [field]
-                        (->> parts (mapcat (fn [[room part]] (map #(assoc % :room room) (field part))))
-                             (sort-by (juxt :time :room :id)) (take 31) vec))
-              rows (entries :rows)
-              planned (entries :planned)
-              schedule (combine :room (keep (fn [[room part]] (when-let [v (:schedule part)] [room v])) parts))]
-          (if (some (comp :error second) parts)
-            {:error :unavailable}
-            (cond-> (assoc interval :rows (vec (take 30 rows)) :planned (vec (take 30 planned)))
-              (or (> (count rows) 30) (> (count planned) 30) (some (comp :after second) parts))
-              (assoc :more? true)
-              schedule (assoc :schedule schedule))))))))
+  (let [interval (when (and (vector? rooms) (every? (set allowed) rooms) (= rooms (vec (distinct rooms)))
+                            (or (nil? date) (and (string? date) (re-matches #"[0-9]{4}-[0-9]{2}-[0-9]{2}" date)))
+                            (#{"day" "week" "month" "year"} level))
+                   (try (period/coordinates {:date date :level level :zone zone})
+                        (catch clojure.lang.ExceptionInfo _ nil)))]
+    (if interval
+      (let [parts (mapv (fn [room] [room (read-room {:room room :date (:date interval) :level level :zone zone})]) rooms)]
+        (fn [render] (merge-rooms interval (mapv (fn [[room part]] [room (render part)]) parts))))
+      (constantly {:error :invalid}))))
 
 (defn- check [ok]
   (when-not ok (throw (ex-info "Invalid room calendar" {}))))

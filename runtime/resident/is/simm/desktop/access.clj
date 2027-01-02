@@ -17,7 +17,7 @@
    ;; Whether a particular agent answers this person is `asks?`.
    :ask :contribute})
 
-(defn- open? [{:keys [delivery]}] (not (some-> delivery :closed? deref)))
+(defn open? [{:keys [delivery]}] (not (some-> delivery :closed? deref)))
 
 (defn can? [{:keys [organization room-id] :as desk} actor action]
   (let [actor (id actor)]
@@ -37,28 +37,37 @@
     (when (and (open? desk) (organization/can? db person :manage [:room room]))
       (organization/room-version db person room))))
 
+(defn memory-can-at? [db actor action memory]
+  (organization/can? db (id actor) action [:memory (id memory)]))
+
 (defn memory-can? [{:keys [organization]} actor action memory]
-  (organization/can? @organization (id actor) action [:memory (id memory)]))
+  (memory-can-at? @organization actor action memory))
 
-(defn people
+(defn names-at
   "Names for attributing posts, including people who have since left."
-  [{:keys [organization]}]
-  (into {} (map (fn [[k v]] [(str k) v])) (organization/names @organization)))
+  [db]
+  (into {} (map (fn [[k v]] [(str k) v])) (organization/names db)))
 
-(defn members [{:keys [organization room-id]}]
+(defn people [{:keys [organization]}] (names-at @organization))
+
+(defn members-at [db room-id]
   (mapv (fn [{:keys [id name handle owner?]}]
           {:actor (str id) :name name :handle (str "@" handle)
            :role (if owner? :owner :contributor) :active true})
-        (organization/room-people @organization (id room-id))))
+        (organization/room-people db (id room-id))))
 
-(defn owner [desk] (some #(when (= :owner (:role %)) (:actor %)) (members desk)))
+(defn members [{:keys [organization room-id]}]
+  (members-at @organization room-id))
+
+(defn owner [{:keys [organization room-id]}]
+  (some-> (organization/room-owner @organization (id room-id)) str))
 
 (defn describe
   "A room with the names it currently shows. Take a new one for each request."
-  [desk]
-  (let [members (members desk)]
-    (assoc desk :people (people desk) :members members
-           :owner (some #(when (= :owner (:role %)) (:actor %)) members))))
+  ([desk] (describe desk (members desk) (people desk)))
+  ([desk members names]
+   (assoc desk :people names :members members
+          :owner (some #(when (= :owner (:role %)) (:actor %)) members))))
 
 (defn shared?
   "Whether everyone in the open room may start `agent`. The owner who pays has
