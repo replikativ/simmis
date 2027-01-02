@@ -396,9 +396,9 @@
               read! #(post "/observe" token {:rooms [room]})
               texts #(mapv :text (get-in % [:loaded room :chat]))
               desk ((:lookup @hosted) room)
-              during (fn [change!]
+              during (fn [boundary change!]
                        (let [held (atom nil)]
-                         (while-paused #'conversation/chat-id
+                         (while-paused boundary
                            (fn [_]
                              (reset! held (or (Thread/holdsLock (:fence @hosted))
                                               (Thread/holdsLock (:state desk))))
@@ -407,11 +407,14 @@
                            #(do (is (false? @held))
                                 (when (false? @held) (change!))))))]
           ;; Advance the real database after capture, before decoding any posts.
-          (let [old (during #(is (say "after")))]
+          (let [old (during #'conversation/chat-id #(is (say "after")))]
             (is (= ["before"] (texts old)))
             (is (= ["before" "after"] (texts (post "/observe" token {:rooms [room] :cursor (:cursor old)})))))
-          (let [reply (during #(is (:receipt (write! :change-message
-                                                    {:room room :message first-id :text "edited"}))))]
+          ;; The second read hits the page cache and skips the chat lookup.
+          ;; Pause after sharing rows but before applying this viewer's rights.
+          (let [reply (during #'conversation/rows-at
+                              #(is (:receipt (write! :change-message
+                                                     {:room room :message first-id :text "edited"}))))]
             (is (= :changed (:error reply)))
             (is (nil? (:loaded reply)))
             (is (nil? @@(:latest-page desk))))

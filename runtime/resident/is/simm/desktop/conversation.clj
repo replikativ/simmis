@@ -727,43 +727,60 @@
   ;; the slot. Only the current desk owns the replacement.
   (vreset! latest-page (atom nil)))
 
+(defn- public-rows [control names snapshot {:keys [items references discussions]}]
+  (let [people (participants names snapshot)]
+    (mapv (fn [{:keys [id] :as msg}]
+            (let [summary (get discussions id)
+                  changed (get-in snapshot [:changed (str id)])]
+              (cond-> (project control people snapshot references msg)
+                changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
+                summary (assoc :discussion
+                               (assoc (dissoc summary :from)
+                                      :author (:author (author people (:from summary))))))))
+          items)))
+
+(defn- rows-at [control names snapshot page]
+  ;; The page belongs to one desk. A journal change or a rename replaces
+  ;; only its presentation. Neither weak key keeps an old snapshot alive.
+  (if-let [slot (::rows page)]
+    (let [by-names (projection/at slot snapshot (fn [_] (atom nil)))]
+      (projection/at by-names (or names {}) #(public-rows control % snapshot page)))
+    (public-rows control names snapshot page)))
+
 (defn window [{:keys [control conn people state] :as host} {:keys [before thread anchor limit actor admin?] :or {limit 50}}]
   ;; Select public IDs before fetching bodies. The cursor is an opaque message
   ;; UUID. The room's append-only Datahike entity order also handles backdating.
   (let [db @conn
-        chat (chat-id db (:id control))
+        chat (delay (chat-id db (:id control)))
         thread-id (some-> thread parse-uuid)
-        root (when thread-id (public-message db chat thread-id))
+        root (when thread-id (public-message db @chat thread-id))
         _ (when thread
             (require! (and root (= thread-id (or (:message/thread-root-id root) thread-id))) :denied))
         _ (require! (not (and anchor before)) :invalid)
         cursor-id (or anchor before)
-        cursor (some->> cursor-id parse-uuid (public-message db chat))
+        cursor (some->> cursor-id parse-uuid (public-message db @chat))
         _ (when cursor-id
             (require! (and cursor (or (nil? thread) (= thread-id (:message/thread-root-id cursor)))) :invalid))
         _ (require! (and (integer? limit) (<= 1 limit 200)) :invalid)
-        {:keys [items references discussions older newer]}
+        {:keys [items older newer] :as page}
         (if-let [slot (::latest host)]
-          (projection/at slot db #(read-page % (:id control) chat nil nil nil 50) retain-page?
-                         (deps/token db ::latest page-selector))
-          (read-page db (:id control) chat thread-id cursor anchor limit))
+          (projection/at slot db #(assoc (read-page % (:id control) @chat nil nil nil 50) ::rows (atom nil))
+                         retain-page? (deps/token db ::latest page-selector))
+          (read-page db (:id control) @chat thread-id cursor anchor limit))
         snapshot @state
-        people (participants people snapshot)
+        rows (rows-at control people snapshot page)
         summarize (delay (steps/summaries db @(:organization host) actor))]
-    {:root (when root (cond-> (assoc (author people (:message/from root))
+    {:root (when root (cond-> (assoc (author (participants people snapshot) (:message/from root))
                                      :id thread :text (:message/content root))
                         (= ::discussion (:message/object-kind root)) (assoc :source-discussion? true)))
      :older older :newer newer
      :anchor anchor :chat-limit limit :thread thread
-     :chat (mapv (fn [{:keys [id] :as msg}]
-                   (let [summary (get discussions id)
-                         row (project control people snapshot references msg)
-                         turn (get-in snapshot [:turns (get-in row [:model-run :run])])
+     :chat (mapv (fn [{:keys [id] :as msg} row]
+                   (let [turn (get-in snapshot [:turns (get-in row [:model-run :run])])
                          changed (get-in snapshot [:changed (str id)])
                          may (rights snapshot actor admin? msg)]
                      (cond-> row
                        (seq may) (assoc :may may)
-                       changed (assoc (if (:deleted? changed) :deleted :edited) (:at changed))
                        ;; Under the question while the agent works, then with its answer.
                        (and turn (= (str id) (if (:published? turn) (:response turn) (:trigger turn))))
                        (update :model-run merge (cond-> (@summarize turn)
@@ -775,9 +792,6 @@
                                  {:additions (mapv (fn [{:keys [command text step]}]
                                                      {:id command :text text :read? (some? step)})
                                                    notes)}))
-                       summary (assoc :discussion
-                                      (assoc (dissoc summary :from)
-                                             :author (:author (author people (:from summary)))))
                        (and (:published? turn) (= (str id) (:response turn)) (seq (:requests turn)))
                        (assoc :requests (requests/view host snapshot (:run turn) actor))
                        (get-in snapshot [:issue-posts (str id)])
@@ -795,7 +809,7 @@
                        (and admin? (= ::transcript (get-in msg [:metadata :object :kind])))
                        (assoc :wiki-run (get-in snapshot [:wiki-runs (str id)]))
                        (and (own-public-post? snapshot actor msg) (not (get-in snapshot [:wiki-runs (str id)])))
-                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) items)}))
+                       (assoc :own-post? true :wiki-review (get-in snapshot [:wiki-notes (str id)]))))) items rows)}))
 
 (defn capture-window
   "Capture an admitted chat window for rendering outside the fence. The

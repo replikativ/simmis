@@ -4,7 +4,7 @@
             [replikativ.metrics :as metrics]))
 
 (def stages
-  #{:restore :prepare :hire :checkpoint :handover :request :reply :post :acknowledge
+  #{:restore :prepare :hire :checkpoint :handover :request :reply :post :acknowledge :notify
     :provider :tool :execute :record :publish :settle :evaluate :proposal :discard :schedule
     :evidence :receipt :record-result :usage :unknown
     :connect :callback :connection-check :disconnect :calendar-copy

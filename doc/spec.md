@@ -1016,8 +1016,12 @@ the others follow. An organization is such a room together with the rooms that f
   Memories that it hands them. `runs_test/stop-before-physical-join`,
   `run_tools_test/a-hired-run-gets-the-memories-it-is-handed`
   Owners see a bounded tree of same-room descendants on recent Runs. The Run ledger
-  supplies each outcome independently of the coordinator's answer. Notifications only
-  signal a refresh. `runs_test/helper-events-invalidate-only-the-active-family`
+  supplies each outcome independently of the coordinator's answer. The watcher
+  tracks every descendant start in order. Only refresh requests can coalesce.
+  One worker per active hire can hold one pending refresh. Detach the watcher
+  and drain the worker before leaving the hire, including on failure.
+  `runs_test/helper-events-invalidate-only-the-active-family`,
+  `runs_test/a-failed-helper-wake-does-not-change-the-hire-outcome`
   For a failed helper the tree can also name a known failure reason and explain
   it in fixed words. Raw errors and unknown reasons stay out of the tree.
   `runs_test/helper-failures-use-only-known-reasons`
@@ -1440,7 +1444,12 @@ What makes a simulation something that others can build on:
   calculation at the same value, outside admission. A new value never waits for an older
   calculation. For the latest chat, admission captures the room and organization values,
   journal, viewer and current cache slot. After leaving admission the reader decodes the
-  public page and renders the viewer's rows, including Run summaries. A later edit
+  public page. Readers may share its public rows only at the same journal
+  value and name directory. A change to either recomputes the rows even if
+  the page token is unchanged. Apply rights, ownership, Run summaries and
+  private evidence separately for each viewer.
+  `conversation_test/latest-rows-follow-the-journal-and-directory-independently`
+  A later edit
   retires that slot even if decoding has yet to start. Unfinished call captions depend
   on a live speech file, so those rooms still render under admission.
   The desktop renders history and thread windows from the same pinned inputs

@@ -1,5 +1,5 @@
 (ns is.simm.desktop.projection
-  "Share one pure read at an immutable database value. The slot belongs to
+  "Share a pure calculation at one immutable input. The slot belongs to
    one server, session or open desk.")
 
 (defn- matches? [{:keys [basis] completed :token} db token]
@@ -14,7 +14,7 @@
 
 (defn at
   "Outside admission, share even an unfinished read at the same value.
-   A checked Datahike dependency token from db can also reuse a completed,
+   For a database input a checked Datahike token can also reuse a completed,
    retained result. An oversized result serves only the waiting readers."
   ([slot db read!] (at slot db read! nil))
   ([slot db read! retain?] (at slot db read! retain? nil))

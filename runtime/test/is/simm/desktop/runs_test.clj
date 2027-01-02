@@ -664,23 +664,44 @@
 
 (deftest helper-events-invalidate-only-the-active-family
   (let [root (random-uuid) child (random-uuid) grandchild (random-uuid)
-        listener (atom nil) seen (atom 0) done (promise)
+        listener (atom nil) seen (atom []) started (promise) detached (promise)
+        notify! (fn []
+                  (swap! seen conj (Thread/currentThread))
+                  (deliver started true)
+                  (deref detached 3000 :timeout))
         event (fn [type room id parent]
                 ((second @listener) {:type type :run {:run/id id :run/room room :run/parent parent}}))]
     (with-redefs [native-run/watch-runs! (fn [key f] (reset! listener [key f]))
-                  native-run/unwatch-runs! (fn [key] (is (= key (first @listener))) (reset! listener nil))]
-      (is (thrown? Exception
-            (family/during! {:id :here} (str root) #(when (= 3 (swap! seen inc)) (deliver done true))
+                  native-run/unwatch-runs! (fn [key]
+                                             (is (= key (first @listener)))
+                                             (reset! listener nil)
+                                             (deliver detached true))]
+      (is (thrown-with-msg? Exception #"interrupted"
+            (family/during! {:id :here} (str root) notify!
               (fn []
                 (is (nil? (event :run/started :elsewhere child root)))
                 (is (nil? (event :run/started :here child (random-uuid))))
                 (event :run/started :here child root)
+                (is (= true (deref started 3000 :timeout)))
+                ;; The first wake is blocked until detachment. Nested starts
+                ;; must still enroll their children under the lifecycle lock.
                 (event :run/started :here grandchild child)
-                (event :run/finished :here grandchild child)
-                (is (= true (deref done 3000 :timeout)))
+                (dotimes [_ 100] (event :run/finished :here (random-uuid) grandchild))
                 (throw (ex-info "interrupted" {}))))))
       (is (nil? @listener))
-      (is (= 3 @seen)))))
+      (is (= 2 (count @seen)))
+      (is (= 1 (count (distinct @seen))))
+      (is (not= (Thread/currentThread) (first @seen))))))
+
+(deftest a-failed-helper-wake-does-not-change-the-hire-outcome
+  (let [root (random-uuid) failure (ex-info "wake" {}) reported (atom [])]
+    (with-redefs [native-run/watch-runs! (fn [_ f]
+                                           (f {:type :run/started
+                                               :run {:run/room :here :run/id (random-uuid) :run/parent root}}))
+                  native-run/unwatch-runs! identity
+                  incident/report! (fn [& args] (swap! reported conj (vec args)))]
+      (is (= :done (family/during! {:id :here} (str root) #(throw failure) (constantly :done))))
+      (is (= [[:notify (str root) failure]] @reported)))))
 
 (deftest failed-boundaries-preserve-the-error-without-logging-its-contents
   (let [id (uuid)

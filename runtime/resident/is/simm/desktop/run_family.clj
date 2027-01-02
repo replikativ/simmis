@@ -2,7 +2,10 @@
   "The owner sees the same bounded tree in chat, Activity and model-run.
    Notifications invalidate a view. The Run ledger owns the evidence."
   (:require [dvergr.agent.run :as run]
-            [dvergr.room.store.datahike :as store]))
+            [dvergr.room.store.datahike :as store]
+            [is.simm.desktop.incident :as incident]
+            [org.replikativ.spindel.host :as host])
+  (:import [java.util.concurrent ArrayBlockingQueue CompletableFuture]))
 
 (def ^:private failures
   ;; The ledger can also contain arbitrary program data and private error text.
@@ -38,7 +41,19 @@
    lock, so only signal the room asynchronously. Never forward event data."
   [control id notify! f]
   (let [key (random-uuid)
-        lineage (atom #{(parse-uuid id)})]
+        lineage (atom #{(parse-uuid id)})
+        ;; A wake requests a fresh read. One pending wake suffices even if
+        ;; more descendants change while we are notifying room members.
+        queue (ArrayBlockingQueue. 1)
+        closed? (volatile! false)
+        drain (fn []
+                (loop []
+                  (when (= :wake (.take queue))
+                    (try (notify!)
+                         (catch Exception e (incident/report! :notify id e)))
+                    (when-not (and @closed? (.isEmpty queue))
+                      (recur)))))
+        worker (CompletableFuture/runAsync ^Runnable drain (host/executor))]
     (try
       (run/watch-runs!
        key (fn [{:keys [type run]}]
@@ -47,9 +62,14 @@
                ;; Events arrive in lifecycle order, including nested hires.
                (when (= type :run/started)
                  (swap! lineage conj (:run/id run)))
-               (future (notify!)))))
+               (.offer queue :wake))))
       (f)
-      (finally (run/unwatch-runs! key)))))
+      (finally
+        (run/unwatch-runs! key)
+        ;; No more producers. An occupied slot already wakes the worker.
+        (vreset! closed? true)
+        (.offer queue :stop)
+        (.join worker)))))
 
 (defn recent
   "Cache only settled Runs in the recent window. Empty families are common."

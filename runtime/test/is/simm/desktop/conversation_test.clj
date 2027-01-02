@@ -592,3 +592,41 @@
                                :chat/updated-at (java.util.Date. 3)]])
            (is (= before ((capture host owner))))
            (is (identical? entry @@latest-page))))))))
+
+(deftest latest-rows-follow-the-journal-and-directory-independently
+  (c/with-rooms {:peers ["Colleague"]}
+    (fn [{:keys [open owner peers]}]
+      (open
+       (fn [{:keys [control] :as desk}]
+         (let [post (d/message (keyword owner) :team "original")
+               _ (d/post! control post)
+               host (merge desk (journal/read-basis desk))
+               renamed (assoc-in host [:people owner] "Renamed")
+               changed (assoc renamed :state (delay (assoc-in @(:state host)
+                                                              [:changed (str (:id post)) :at] 12)))
+               reads (atom 0)
+               lookups (atom 0)
+               lookup @#'conversation/chat-id
+               build @#'conversation/public-rows
+               check! (fn [desk actor]
+                        (let [opts {:actor actor :admin? (= actor owner)}
+                              expected (conversation/window desk opts)
+                              result (with-redefs-fn
+                                       {#'conversation/chat-id
+                                        (fn [& args] (swap! lookups inc) (apply lookup args))
+                                        #'conversation/public-rows
+                                        (fn [& args] (swap! reads inc) (apply build args))}
+                                       (conversation/capture-window desk opts))]
+                          (is (= expected result))
+                          (first (:chat result))))]
+           (is (= #{:edit :delete} (:may (check! host owner))))
+           (is (nil? (:may (check! host (first peers)))))
+           (is (= 1 @reads))
+           (is (= "Renamed" (:author (check! renamed owner))))
+           (is (= 2 @reads))
+           (is (= 12 (:edited (check! changed (first peers)))))
+           (is (= 3 @reads))
+           ;; A late reader can replace the slot but cannot change its basis.
+           (is (nil? (:edited (check! host owner))))
+           (is (= 12 (:edited (check! changed owner))))
+           (is (= 1 @lookups))))))))
