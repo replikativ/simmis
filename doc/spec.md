@@ -100,6 +100,11 @@ added there.
   propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
 * **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
   Who gets access back does not get back what was refused.
+  A mounted Memory checks its grant at each registry commit. The owner directory
+  and a prepared agent catalog may survive a credit write only when Datahike
+  certifies the same directory inputs. Changed or absent tracking falls back to
+  the current value. Assignment and Memory roots are checked separately.
+  `memory_mount_test/a-hold-preserves-the-directory-but-never-a-withdrawn-grant`
   A plain message is admitted when the room accepts its exact content and place
   in the log under the current grant. Its write may finish after withdrawal.
   This grants no right to read the result, retry, reply or start a Run. Each

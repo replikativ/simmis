@@ -8,6 +8,10 @@
             [dvergr.substrate.systems :as systems]
             [geschichte.repo :as repo]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.credit :as credit]
+            [is.simm.desktop.memory-mount :as mount]
+            [is.simm.desktop.operations :as ops]
+            [is.simm.desktop.organization :as org]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.memory-fs :as memory-fs]
             [is.simm.desktop.rooms :as rooms]
@@ -173,3 +177,55 @@
                   (fn [{:keys [open!]}]
                     (open! {:id c/room :title "Shutdown"})))))))
         (is (= [:close :close :drain :drain :unload :unload :scratch :ledger :memory] @events))))))
+
+(deftest a-hold-preserves-the-directory-but-never-a-withdrawn-grant
+  (c/with-rooms {:rooms [c/room c/other-room]}
+    (fn [{:keys [organization owner]}]
+      (let [person (parse-uuid owner)
+            room (parse-uuid c/room)
+            memory (parse-uuid c/other-memory)
+            descriptor {:id :test :incarnation room}
+            authorize (#'mount/authorizer :test room (random-uuid) "scratch" organization)
+            access #(authorize @organization descriptor (mount/system-id memory) memory %)
+            change! #(org/change! organization person (merge {:command (random-uuid) :room room :memory memory} %))
+            hold (random-uuid)
+            builds (atom 0)
+            state (atom {})
+            root (atom (Object.))
+            host {:organization organization :existing-memory (constantly root)}
+            prepared #(hash-map :db @organization :roots {memory @root} :state state
+                                :assignment [nil nil nil] :catalog :prepared)
+            catalog #(:catalog (#'ops/current-inputs host :agent % {:state state}))
+            view org/view]
+        (change! {:op :attach :level :propose})
+        (with-redefs [org/view (fn [db actor] (swap! builds inc) (view db actor))]
+          (let [proof (access :write) inputs (prepared)]
+            (is (some? proof))
+            (credit/hold! organization {:id hold :person person :room room :most 100})
+            (is (= proof (access :write)))
+            (credit/settle! organization hold 10)
+            (is (= proof (access :write)))
+            (is (= 1 @builds))
+            (is (= :prepared (catalog inputs)))
+            (reset! root (Object.))
+            (is (nil? (catalog inputs))))
+          (testing "even updates outside the organization command log invalidate grants"
+            (let [inputs (prepared) grant (#'org/attachment @organization room memory)]
+              (dh/transact organization [[:db/add (:db/id grant) :grant/permission :read]])
+              (is (nil? (catalog inputs)))
+              (is (nil? (access :write)))
+              (is (some? (access :read)))
+              (is (= 2 @builds))))
+          (testing "a different tracking policy cannot certify later reads"
+            (dh/transact organization {:tx-data [] :tx-options {:track-dependencies
+                                                               {::org/view {:namespaces #{"room"}}}}})
+            (is (some? (access :read)))
+            (dh/transact organization [[:db/add [:party/id person] :simmis.party/status :suspended]])
+            (is (nil? (access :read)))
+            (is (= 4 @builds)))
+          (testing "two missing tokens do not match"
+            (dh/transact organization {:tx-data [] :tx-options {:track-dependencies {::org/view nil}}})
+            (is (nil? (access :read)))
+            (dh/transact organization [[:db/add [:party/id person] :simmis.party/status :active]])
+            (is (some? (access :read)))
+            (is (= 6 @builds))))))))
