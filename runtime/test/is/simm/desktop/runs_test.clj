@@ -196,7 +196,7 @@
             (when-let [worker (:worker @(:active (:models host)))]
               (try @worker (catch Exception _ nil))))
           (is (= 1 (count (:chat (call :workspace {})))))
-          (journal/record! host turn/fold {:op :ask-model :run lost :command (uuid) :route "rehearsal"})))
+          (allowance/admit! host turn/fold {:op :ask-model :run lost :command (uuid) :route "rehearsal"})))
        (open
         (fn [host call]
           (is (= :interrupted (:status (turn/receipt host lost))))

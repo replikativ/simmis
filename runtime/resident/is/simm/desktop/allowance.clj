@@ -5,13 +5,16 @@
    When the Run has ended, whatever is left goes back.
 
    Two databases take part, so each step has an id derived from its hold and can
-   be repeated after a crash: hold, pay in, pay back, settle."
+   be repeated after a crash: hold, pay in with admission, pay back, settle. Refills pay in alone."
   (:require [dvergr.model.registry :as registry]
             [dvergr.resource.dispatch :as dispatch]
             [dvergr.resource :as r]
             [dvergr.room.store :as store]
+            [dvergr.room.delivery :as delivery]
+            [is.simm.rooms.journal :as journal]
             [hasch.core :as hasch]
             [is.simm.desktop.access :as access]
+            [is.simm.desktop.organization :as organization]
             [is.simm.desktop.credit :as credit]
             [kontor.resource :as kontor]
             [is.simm.desktop.incident :as incident]))
@@ -48,37 +51,36 @@
 (defn funds
   "What agents of this room can spend now: what its owner has left, within the
    room's own monthly limit. `:unfunded` says why nothing is left."
-  [{:keys [organization room-id] :as host}]
-  (let [db @organization
-        {:keys [available]} (credit/statement db (access/id (access/owner host)))
-        {:keys [left] :as budget} (credit/room-budget db (access/id room-id))]
-    (cond-> {:available (min available (or left available)) :budget (dissoc budget :left)
-             ;; Which of the two ends first.
-             :limited? (boolean (and left (< left available)))}
-      (not (pos? available)) (assoc :unfunded :no-credit)
-      (and (pos? available) left (zero? left)) (assoc :unfunded :room-spent))))
+  ([host] (funds host true))
+  ([{:keys [organization room-id]} include-budget?]
+   (let [db @organization
+         room (access/id room-id)]
+     (select-keys (credit/spending db (organization/room-owner db room) room include-budget?)
+                  [:available :limited? :unfunded :budget]))))
 
-(defn- hold! [{:keys [organization control room-id]} person amount]
+(defn- hold! [{:keys [organization room-id]} person amount]
   (let [id (random-uuid)
         held (credit/hold! organization {:id id :person person :room (access/id room-id) :most amount})]
-    (r/pay-in! control {:id id :who (str "Person " person) :why "Held for a Run" :microdollars held})))
+    {:id id :who (str "Person " person) :why "Held for a Run" :microdollars held}))
 
-(defn open!
-  "Hold money for a Run that is about to start, or refuse with :no-credit or,
-   when the room used up its monthly limit, :room-spent."
-  ([host model] (open! host model 0))
-  ([host model helper-reserve]
-   ;; Only the opening hold anticipates concurrent child wallets. Refill
-   ;; covers one coordinator call, never re-reserving the whole family.
-   (hold! host (access/id (access/owner host)) (+ (reserve-for model) helper-reserve))))
-
-(defn open-limited!
-  "One hold funds this whole family, including any helpers. A previous
-   unsettled wallet must never add spending power to the new grant."
-  [{:keys [control] :as host} limit]
-  (when-not (zero? (balance control))
-    (throw (ex-info "Room still holds credit" {:reason :busy})))
-  (hold! host (access/id (access/owner host)) limit))
+(defn admit!
+  "The owner holds credit first. The room admits the Run and receives
+   that credit together. On an uncertain outcome only recovery may settle."
+  [{:keys [control delivery] :as host} fold {:keys [intent model-spec] :as row}]
+  (delivery/ensure-open! delivery)
+  (let [limit (:max-microdollars intent)
+        amount (or limit (+ (reserve-for (:model model-spec)) (get intent :helper-reserve 0)))]
+    (when (and limit (not (zero? (balance control))))
+      (throw (ex-info "Room still holds credit" {:reason :busy})))
+    (try
+      (let [payment (hold! host (access/id (access/owner host)) amount)]
+        (journal/record! (assoc host :opening-payment payment) fold (assoc row :opening-hold (:id payment))))
+      (catch Throwable e
+        ;; A definite credit refusal moved nothing. A lost hold or room
+        ;; acknowledgment can leave money in either database.
+        (when-not (#{:no-credit :room-spent} (:reason (ex-data e)))
+          (delivery/fence! delivery))
+        (throw e)))))
 
 (defn refill!
   "Hold more for a Run that has used up most of it. Whoever started paying
@@ -86,9 +88,11 @@
   [{:keys [organization control room-id] :as host} model]
   (let [target (reserve-for model)
         left (long (balance control))
-        person (:person (first (credit/open-holds @organization (access/id room-id))))]
-    (when (and person (< left (if (> target reserve) target (quot reserve 2))))
-      (try (hold! host person (- target left))
+        db @organization
+        person (:person (first (credit/open-holds db (access/id room-id))))]
+    (when (and person (< left (if (> target reserve) target (quot reserve 2)))
+               (not (:unfunded (credit/spending db person (access/id room-id) false))))
+      (try (r/pay-in! control (hold! host person (- target left)))
            (catch clojure.lang.ExceptionInfo e
              (when-not (#{:no-credit :room-spent} (:reason (ex-data e))) (throw e)))))))
 

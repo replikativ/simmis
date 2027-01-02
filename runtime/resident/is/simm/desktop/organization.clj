@@ -13,6 +13,7 @@
    it changes, so a concurrent revocation cannot slip between check and write."
   (:require [clojure.string :as str]
             [datahike.api :as d]
+            [datahike.dependency-tracking :as deps]
             [dvergr.system.db :as system]
             [hasch.core :as hasch]
             [is.simm.desktop.credit :as credit]
@@ -127,9 +128,29 @@
          [:simmis.audit/result :db.type/uuid]
          [:simmis.audit/at :db.type/instant]]))
 
+;; Cover every namespace read by view, including changes outside change!.
+;; Financial statements and usage are separate projections.
+(def ^:private view-selector
+  {:namespaces #{"party" "room" "system" "grant" "simmis.organization" "simmis.room"
+                 "simmis.party" "simmis.memory" "simmis.grant" "simmis.membership"}})
+
+(defn view-token
+  "An opaque certificate for view on this db. Never authority by itself."
+  [db]
+  (deps/token db ::view view-selector))
+
+(defn same-view?
+  "Can a directory prepared on before be reused on after?"
+  [before after]
+  (or (identical? before after)
+      (deps/valid? (view-token before) after ::view view-selector)))
+
 (defn install! [conn]
-  (when-let [missing (seq (remove #(d/entity @conn [:db/ident (:db/ident %)]) schema))]
-    (d/transact conn (vec missing)))
+  (let [db @conn
+        missing (remove #(d/entity db [:db/ident (:db/ident %)]) schema)]
+    (when (or (seq missing) (not (view-token db)))
+      (d/transact conn {:tx-data (vec missing)
+                        :tx-options {:track-dependencies {::view view-selector}}})))
   (credit/install! conn)
   (usage/install! conn))
 

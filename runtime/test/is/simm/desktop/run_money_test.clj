@@ -4,9 +4,63 @@
             [clojure.test :refer [deftest is testing]]
             [dvergr.resource :as resource]
             [is.simm.desktop.allowance :as allowance]
+            [is.simm.desktop.access :as access]
             [is.simm.desktop.company :as c]
+            [is.simm.desktop.credit :as credit]
+            [is.simm.rooms.journal :as journal]
             [is.simm.desktop.model-turn :as turn]
             [is.simm.desktop.scripted :refer [uuid with-model tool-call budget fixture join!]]))
+
+(deftest paid-admission-recovery
+  (doseq [cut [:held :before-room :after-room]]
+    (testing (name cut)
+      (fixture
+       (fn [open request]
+         (let [pay-in resource/pay-in!
+               hold credit/hold!
+               calls (atom 0)
+               admitted (atom nil)
+               lost #(throw (java.io.IOException. "lost acknowledgment"))]
+           (with-model (fn [_] (swap! calls inc) "done")
+             (do
+               (open
+                (fn [{:keys [state control delivery conn] :as host} call]
+                  (let [before @state
+                        tx (:max-tx @conn)]
+                    (with-redefs [credit/hold! (fn [& args]
+                                                 (let [amount (apply hold args)]
+                                                   (if (= cut :held) (lost) amount)))
+                                  resource/pay-in! (fn [room spec entry]
+                                                     (when (= cut :after-room) (pay-in room spec entry))
+                                                     (lost))]
+                      (is (= :unavailable (:error (call :ask-model request)))))
+                    (is @(:closed? delivery))
+                    (is (= :denied (:error (call :ask-model (assoc request :command (uuid))))))
+                    (is (= before @state))
+                    (is (nil? @(:active (:models host))))
+                    (is (= (- budget allowance/reserve) (:available (allowance/funds host))))
+                    (let [row (some #(when (= (:command request) (:command %)) %) (journal/events host))]
+                      (reset! admitted (:run row))
+                      (if (= cut :after-room)
+                        (do
+                          (is (= (inc tx) (:max-tx @conn)))
+                          (is (uuid? (:opening-hold row)))
+                          (is (nil? (journal/check-payment! host row)))
+                          (is (thrown? Exception (journal/check-payment! host (assoc row :opening-hold (random-uuid)))))
+                          (is (== allowance/reserve (allowance/balance control))))
+                        (do (is (nil? row)) (is (zero? (allowance/balance control)))))))))
+               (open
+                (fn [{:keys [control] :as host} call]
+                  (is (= budget (:available (allowance/funds host))))
+                  (is (zero? (allowance/balance control)))
+                  (if (= cut :after-room)
+                    (do
+                      (is (string? @admitted))
+                      (is (= :interrupted (:status (turn/receipt host @admitted))))
+                      (is (= @admitted (get-in (call :ask-model request) [:receipt :run])))
+                      (is (= :conflict (:error (call :ask-model (assoc request :text "other"))))))
+                    (is (= {:recorded false} (call :receipt (select-keys request [:command])))))
+                  (is (zero? @calls))))))))))))
 
 (deftest runs-are-bounded-by-money-not-by-calls
   (fixture
@@ -381,8 +435,53 @@
            (is (= :invalid (:error (call :ask-model (assoc request :helper-reserve -1)))))
            (is (zero? (allowance/balance control)))
            (doseq [[extra expected] [[0 allowance/reserve] [2000000 7000000] [20000000 budget]]]
-             (allowance/open! host nil extra)
-             (is (== expected (allowance/balance control)))
-             (allowance/settle! host)
+             (let [args (cond-> (assoc (dissoc request :helper-reserve) :command (uuid))
+                          (pos? extra) (assoc :helper-reserve extra))
+                   run (get-in (call :ask-model args) [:receipt :run])
+                   hold (get-in @(:state host) [:turns run :opening-hold])]
+               (join! host)
+               (is (uuid? hold))
+               (is (= (bigdec expected)
+                      (some #(when (= hold (:id %)) (get-in % [:resources resource/microdollars]))
+                            (resource/top-ups control)))))
              (is (zero? (allowance/balance control)))
              (is (= budget (:available (allowance/funds host)))))))))))
+
+(deftest a-refused-hold-keeps-the-room-open
+  (fixture
+   (fn [open request]
+     (open
+      (fn [{:keys [state control organization room-id delivery] :as host} call]
+        (let [reserve! credit/hold!
+              before @state
+              room (parse-uuid room-id)
+              person (access/id (access/owner host))
+              race! (fn [f]
+                      (let [competing (random-uuid)]
+                        ;; Between the quote and the write another room takes the rest.
+                        (with-redefs [credit/hold!
+                                      (fn [conn req]
+                                        (reserve! conn {:id competing :room (random-uuid) :person person :most budget})
+                                        (reserve! conn req))]
+                          (f))
+                        (is (zero? (:available (allowance/funds host))))
+                        (credit/settle! organization competing 0)))]
+          (race! #(is (= :no-credit (:error (call :ask-model request)))))
+          (is (not @(:closed? delivery)))
+          (is (= before @state))
+          (is (empty? (credit/open-holds @organization room)))
+          (is (zero? (allowance/balance control)))
+          (testing "a refused refill leaves the original payment alone"
+            (let [id (random-uuid)]
+              (reserve! organization {:id id :room room :person person :most 100})
+              (resource/pay-in! control {:id id :who "Owner" :why "Test refill" :microdollars 100})
+              (race! #(allowance/refill! host nil))
+              (is (== 100 (allowance/balance control)))
+              (is (= [id] (mapv :id (credit/open-holds @organization room))))
+              (allowance/settle! host)))
+          (is (= budget (:available (allowance/funds host))))
+          (with-model (constantly "done")
+            (let [run (get-in (call :ask-model request) [:receipt :run])]
+              (is (string? run))
+              (join! host)
+              (is (= :completed (:status (turn/receipt host run))))))))))))

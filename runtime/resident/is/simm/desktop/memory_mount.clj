@@ -8,6 +8,7 @@
             [geschichte.repo :as repo]
             [is.simm.desktop.files :as files]
             [is.simm.desktop.organization :as organization]
+            [is.simm.desktop.projection :as projection]
             [is.simm.memory :as memory]))
 
 (def guide
@@ -47,21 +48,16 @@
       (when-not (= :denied (:reason (ex-data e))) (throw e)))))
 
 (defn- authorizer [room-id incarnation scratch sid organization]
-  ;; A registry commit checks both actions on every mount. Compute one
-  ;; owner view per immutable input. A different snapshot always misses.
-  (let [last-view (volatile! nil)]
+  ;; Dvergr still checks each registered mount at every registry commit.
+  ;; Share only the owner's directory, scoped to this incarnation.
+  (let [slot (atom nil)]
     (fn [db room name system action]
       (when (= [room-id incarnation] [(:id room) (:incarnation room)])
         (cond
           (and (= name sid) (= system scratch)) {:revision scratch}
           (and organization (= name (system-id system)))
-          (let [[prior view] @last-view
-                current (if (identical? prior db)
-                          view
-                          (let [fresh (owner-view db incarnation)]
-                            (vreset! last-view [db fresh])
-                            fresh))]
-            (permission current incarnation system action)))))))
+          (permission (projection/at slot db #(owner-view % incarnation) nil (organization/view-token db))
+                      incarnation system action))))))
 
 (defn world-spec!
   "Initialize a room under the exclusive profile lease. A fresh owner can

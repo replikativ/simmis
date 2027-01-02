@@ -100,6 +100,11 @@ added there.
   propose or to write. A request names the way that it uses. `organization_test/sharing-a-memory-through-a-room`
 * **R4** Access is checked again whenever something is done, and work that is waiting for it is refused.
   Who gets access back does not get back what was refused.
+  A mounted Memory checks its grant at each registry commit. The owner directory
+  and a prepared agent catalog may survive a credit write only when Datahike
+  certifies the same directory inputs. Changed or absent tracking falls back to
+  the current value. Assignment and Memory roots are checked separately.
+  `memory_mount_test/a-hold-preserves-the-directory-but-never-a-withdrawn-grant`
   A plain message is admitted when the room accepts its exact content and place
   in the log under the current grant. Its write may finish after withdrawal.
   This grants no right to read the result, retry, reply or start a Run. Each
@@ -999,7 +1004,10 @@ the others follow. An organization is such a room together with the rooms that f
 ## Agents
 
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
-  It is recorded before it starts. `runs_test/crash-cuts`
+  Before launch, the room writer checks the current workflow owner and commits the
+  opening payment with the command, Run ID and hold ID in one fresh journal slot.
+  A duplicate confirms the original admission and cannot launch the Run again.
+  `runs_test/crash-cuts`, `run_money_test/paid-admission-recovery`
   For an ordinary desktop text request or preview, up to four requests per instance can
   prepare the conversation and open Memory summaries outside admission. A full set
   returns `:busy` without queuing. Preparation grants no rights and spends nothing.
@@ -1165,10 +1173,19 @@ the others follow. An organization is such a room together with the rooms that f
 ## Money
 
 * **M1** Credit is moved and held, never copied, and cannot go below zero. A crash loses none.
+  The organization holds the owner's credit separately. An uncertain opening write
+  stops admission until the room reopens. Recovery checks the payment link of each
+  interrupted admission before settlement. A hold that never reached the room
+  returns in full. Later refills need no new admission. `run_money_test/paid-admission-recovery`
   A subscription's temporary hold may need to cover its full output at list price. The person's
   available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
 * **M2** The owner of a room pays the language models of its agents, and can set a limit for each month.
+  Admission quotes the owner's available credit within that room's limit. Only the
+  organization writer reserves it. The writer recalculates both limits on its current
+  database value for one UTC month, including open holds. It can reserve less than
+  quoted or refuse. A definite refusal leaves the room available.
+  `credit_test/admission-rechecks-spending`, `run_money_test/a-refused-hold-keeps-the-room-open`
   For a settled Run with helpers, the owner sees the total including helpers and the coordinator's
   own charge separately. The total comes from the ledger even when the helper list is shortened.
   `asking_test/a-room-has-its-own-limit`, `run_money_test/the-room-pays-for-the-coordinator-and-its-helpers`

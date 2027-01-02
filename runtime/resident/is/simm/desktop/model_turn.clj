@@ -250,7 +250,7 @@
               room-id (:id control)
               cache (:families models)]
           (delay
-            (let [{:keys [available unfunded budget]} (allowance/funds account)]
+            (let [{:keys [available unfunded budget]} (allowance/funds account admin?)]
               (cond-> (assoc view :unfunded unfunded)
                 admin? (assoc :microdollars available :budget budget
                               :runs (family/recent db room-id cache (:runs view)))))))))))
@@ -336,7 +336,7 @@
                  #(let [r (reconcile control run-id result)]
                     (cond-> r
                       (seq events) (assoc :recent-tools (mapv :tool events) :tool-events events)
-                      (and (= :credit (steps/failure r)) (:limited? (allowance/funds host)))
+                      (and (= :credit (steps/failure r)) (:limited? (allowance/funds host false)))
                       (assoc :room-limit? true))))]
     (incident/at! :record-result id
                   #(journal/record! host fold {:op :model-result :run id
@@ -369,7 +369,9 @@
   ;; Uncertain dispatches must never be retried automatically.
   (doseq [[id turn] (:turns @state)]
     (case (:status turn)
-      (:running :stopping) (result! host id {:status :interrupted :usage-incomplete? true})
+      (:running :stopping) (do
+                             (journal/check-payment! host turn)
+                             (result! host id {:status :interrupted :usage-incomplete? true}))
       :completed (publish! host turn)
       nil))
   ;; Programs outlast the server, which may have stopped while the room changed hands.
@@ -892,7 +894,7 @@
                 ;; prepared read at the independent pre-dispatch check.
                 host (dissoc host :model-inputs)
                 id (random-uuid)
-                {balance :available :keys [unfunded]} (allowance/funds host)
+                {balance :available :keys [unfunded]} (allowance/funds host false)
                 _ (check (nil? unfunded) unfunded)
                 plan (cond-> plan (:wiki-cursor host) (assoc :wiki-cursor (:wiki-cursor host)))
                 limit (:max-microdollars request)
@@ -904,11 +906,7 @@
                            :started (System/currentTimeMillis))]
             (when (:review row)
               ((:discuss! host) (:review row)))
-            (if limit
-              (allowance/open-limited! host limit)
-              (allowance/open! host (get-in plan [:model-spec :model]) (get cmd :helper-reserve 0)))
-            (launch! host (try (journal/record! host fold row)
-                               (catch Throwable e (allowance/try-settle! host) (throw e))))))
+            (launch! host (allowance/admit! host fold row))))
         :steer-model
         (let [turn (get-in @state [:turns run])
               notes (:guidance turn)]

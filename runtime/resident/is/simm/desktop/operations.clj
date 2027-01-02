@@ -1705,10 +1705,10 @@
     (require! (and (identical? state (:state inputs))
                    (= (organization/version (:db inputs)) (organization/version db))
                    (= (:assignment inputs) (model-version @state agent))) :stale)
-    ;; A credit write can replace the organization DB without changing the
-    ;; directory. Use the normal live catalog in that case.
+    ;; A hold can replace the DB without changing the catalog. The
+    ;; assignment, actor and all Memory roots still need their own checks.
     (cond-> (select-keys inputs [:basis :posts])
-      (and (identical? (:db inputs) db)
+      (and (organization/same-view? (:db inputs) db)
            (every? (fn [[id root]] (and root (identical? root (some-> (existing-memory id) deref))))
                    (:roots inputs)))
       (assoc :catalog (:catalog inputs)))))

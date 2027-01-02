@@ -2,6 +2,8 @@
   "Append under the workflow owner's lock. A conflicting position fails closed."
   (:require [clojure.edn :as edn]
             [datahike.api :as dh]
+            [dvergr.resource :as resource]
+            [dvergr.room.store.datahike :as store]
             [dvergr.room.delivery :as delivery]
             [dvergr.room.ownership :as own]
             [hasch.core :as hasch]))
@@ -56,17 +58,40 @@
             :when (= :open (:op row))]
         [workflow (:origin row)]))))
 
-(defn append! [{:keys [conn workflow ticket check-row! projection-tx]} {:keys [position] :as row}]
+(defn check-payment!
+  "On recovery, an interrupted admission must name the payment for its
+   own journal slot. Reading the link never repeats a payment."
+  [{:keys [conn workflow]} {:keys [position opening-hold]}]
+  (let [db @conn
+        slot (:db/id (dh/entity db [:desk/slot (slot-id workflow position)]))]
+    (when-not (and slot (uuid? opening-hold) (= slot (store/pay-in-entry-at db opening-hold)))
+      (throw (ex-info "Run payment and journal slot disagree" {:position position})))))
+
+(defn append! [{:keys [conn workflow ticket check-row! projection-tx opening-payment control]} {:keys [position] :as row}]
   ;; Preserve the original intake slot identities on existing stores.
   (let [encoded (binding [*print-length* nil *print-level* nil] (pr-str row))
         slot (slot-id workflow position)]
     (when-not (= row (edn/read-string encoded)) (throw (ex-info "nonportable" {})))
     (when-not (= workflow (:workflow ticket)) (throw (ex-info "Wrong workflow" {})))
-    ;; Domain preconditions read the same writer snapshot as the append.
-    (own/transact! conn ticket
-                   (cond-> (vec projection-tx)
-                     check-row! (conj [:db.fn/call check-row! workflow row])
-                     true (conj {:desk/workflow workflow :desk/slot slot :desk/event encoded})))))
+    (if (= :ask-model (:op row))
+      ;; One owned event only. Never silently drop a projection or precondition.
+      (do
+        (when-not (and (uuid? (:opening-hold row))
+                       (= (:id opening-payment) (:opening-hold row))
+                       (not check-row!) (empty? projection-tx))
+          (throw (ex-info "Invalid funded admission" {:position position})))
+        (when-not (= :committed
+                     (:status (resource/pay-in! control opening-payment
+                                               {:conn conn :ticket ticket :slot slot :event encoded
+                                                :attributes [:desk/slot :desk/workflow :desk/event]})))
+          (throw (ex-info "Reconstruct an existing admission before delivery" {:position position}))))
+      (do
+        (when opening-payment
+          (throw (ex-info "Only Run admission can receive an opening payment" {:position position})))
+        (own/transact! conn ticket
+                       (cond-> (vec projection-tx)
+                         check-row! (conj [:db.fn/call check-row! workflow row])
+                         true (conj {:desk/workflow workflow :desk/slot slot :desk/event encoded})))))))
 
 (defn acknowledge-duplicate!
   "The caller matched the original command under the admission monitor.
