@@ -999,7 +999,10 @@ the others follow. An organization is such a room together with the rooms that f
 ## Agents
 
 * **A1** Every agent Run is admitted in one place, `model_turn/command!`, for one person, one agent and one payer.
-  It is recorded before it starts. `runs_test/crash-cuts`
+  Before launch, the room writer checks the current workflow owner and commits the
+  opening payment with the command, Run ID and hold ID in one fresh journal slot.
+  A duplicate confirms the original admission and cannot launch the Run again.
+  `runs_test/crash-cuts`, `run_money_test/paid-admission-recovery`
   For an ordinary desktop text request or preview, up to four requests per instance can
   prepare the conversation and open Memory summaries outside admission. A full set
   returns `:busy` without queuing. Preparation grants no rights and spends nothing.
@@ -1165,6 +1168,10 @@ the others follow. An organization is such a room together with the rooms that f
 ## Money
 
 * **M1** Credit is moved and held, never copied, and cannot go below zero. A crash loses none.
+  The organization holds the owner's credit separately. An uncertain opening write
+  stops admission until the room reopens. Recovery checks the payment link of each
+  interrupted admission before settlement. A hold that never reached the room
+  returns in full. Later refills need no new admission. `run_money_test/paid-admission-recovery`
   A subscription's temporary hold may need to cover its full output at list price. The person's
   available credit and the room budget still bound the hold. `models_test/a-subscription-can-need-more-than-the-usual-hold`
   `credit_test/every-coin-is-somewhere`, `credit_test/a-crash-loses-no-money`
